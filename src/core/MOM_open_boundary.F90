@@ -12,7 +12,7 @@ use MOM_cpu_clock,            only : cpu_clock_id, cpu_clock_begin, cpu_clock_en
 use MOM_debugging,            only : hchksum, uvchksum, chksum
 use MOM_diag_mediator,        only : diag_ctrl, time_type
 use MOM_domains,              only : pass_var, pass_vector
-use MOM_domains,              only : create_group_pass, do_group_pass, group_pass_type
+use MOM_domains,              only : create_group_pass, do_group_pass, group_pass_type, MOM_domain_type
 use MOM_domains,              only : To_All, EAST_FACE, NORTH_FACE, SCALAR_PAIR, CGRID_NE, CORNER
 use MOM_dyn_horgrid,          only : dyn_horgrid_type
 use MOM_error_handler,        only : MOM_mesg, MOM_error, FATAL, WARNING, NOTE, is_root_pe
@@ -2292,26 +2292,20 @@ end subroutine parse_for_tracer_reservoirs
 
 !> Do any necessary halo updates on OBC-related fields.
 subroutine open_boundary_halo_update(G, OBC)
-  type(ocean_grid_type),   intent(in) :: G   !< Ocean grid structure
-  type(ocean_OBC_type),    pointer    :: OBC !< Open boundary control structure
+  type(ocean_grid_type), intent(in) :: G   !< Ocean grid structure
+  type(ocean_OBC_type),  pointer    :: OBC !< Open boundary control structure
 
   ! Local variables
   integer :: m
 
   if (.not.associated(OBC)) return
 
-  id_clock_pass = cpu_clock_id('(Ocean OBC halo updates)', grain=CLOCK_ROUTINE)
-  if (OBC%radiation_BCs_exist_globally) call pass_vector(OBC%rx_normal, OBC%ry_normal, G%Domain, &
-                     To_All+Scalar_Pair)
-  if (OBC%oblique_BCs_exist_globally) then
-!   call pass_vector(OBC%rx_oblique_u, OBC%ry_oblique_v, G%Domain, To_All+Scalar_Pair)
-!   call pass_vector(OBC%ry_oblique_u, OBC%rx_oblique_v, G%Domain, To_All+Scalar_Pair)
-!   call pass_vector(OBC%cff_normal_u, OBC%cff_normal_v, G%Domain, To_All+Scalar_Pair)
-    call create_group_pass(OBC%pass_oblique, OBC%rx_oblique_u, OBC%ry_oblique_v, G%Domain, To_All+Scalar_Pair)
-    call create_group_pass(OBC%pass_oblique, OBC%ry_oblique_u, OBC%rx_oblique_v, G%Domain, To_All+Scalar_Pair)
-    call create_group_pass(OBC%pass_oblique, OBC%cff_normal_u, OBC%cff_normal_v, G%Domain, To_All+Scalar_Pair)
+  if (OBC%radiation_BCs_exist_globally) &
+    call pass_vector(OBC%rx_normal, OBC%ry_normal, G%Domain, To_All+Scalar_Pair)
+
+  if (OBC%oblique_BCs_exist_globally) &
     call do_group_pass(OBC%pass_oblique, G%Domain)
-  endif
+
   if (allocated(OBC%tres_x) .and. allocated(OBC%tres_y)) then
     do m=1,OBC%ntr
       call pass_vector(OBC%tres_x(:,:,:,m), OBC%tres_y(:,:,:,m), G%Domain, To_All+Scalar_Pair)
@@ -2325,6 +2319,7 @@ subroutine open_boundary_halo_update(G, OBC)
       call pass_var(OBC%tres_y(:,:,:,m), G%Domain, position=NORTH_FACE)
     enddo
   endif
+
   if (allocated(OBC%h_res_x) .and. allocated(OBC%h_res_y)) then
     call pass_vector(OBC%h_res_x(:,:,:), OBC%h_res_y(:,:,:), G%Domain, To_All+Scalar_Pair)
   elseif (allocated(OBC%h_res_x)) then
@@ -2332,7 +2327,6 @@ subroutine open_boundary_halo_update(G, OBC)
   elseif (allocated(OBC%h_res_y)) then
     call pass_var(OBC%h_res_y(:,:,:), G%Domain, position=NORTH_FACE)
   endif
-
 end subroutine open_boundary_halo_update
 
 logical function open_boundary_query(OBC, apply_open_OBC, apply_specified_OBC, apply_Flather_OBC, &
@@ -5810,7 +5804,7 @@ end subroutine flood_fill2
 
 !> Register OBC segment data for restarts
 subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, restart_CS, &
-                                           use_temperature)
+                                           use_temperature, Domain)
   type(hor_index_type),    intent(in) :: HI !< Horizontal indices
   type(verticalGrid_type), pointer    :: GV !< Container for vertical grid information
   type(unit_scale_type),   intent(in) :: US  !< A dimensional unit scaling type
@@ -5819,6 +5813,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   type(param_file_type),   intent(in) :: param_file !< Parameter file handle
   type(MOM_restart_CS),    intent(inout) :: restart_CS !< MOM restart control structure
   logical,                 intent(in) :: use_temperature !< If true, T and S are used
+  type(MOM_domain_type),   intent(inout) :: Domain !< The domain used for OBC halo updates
   ! Local variables
   type(vardesc) :: vd(2)
   integer       :: m
@@ -5827,6 +5822,8 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   if (.not. associated(OBC)) &
     call MOM_error(FATAL, "open_boundary_register_restarts: Called with "//&
                       "uninitialized OBC control structure")
+
+  id_clock_pass = cpu_clock_id('(Ocean OBC halo updates)', grain=CLOCK_ROUTINE)
 
   ! ### This is a temporary work around for restarts with OBC segments.
   ! This implementation uses 3D arrays solely for restarts. We need
@@ -5871,6 +5868,10 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
                      'v', 'L')
     call register_restart_pair(OBC%cff_normal_u, OBC%cff_normal_v, vd(1), vd(2), .false., &
                                restart_CS, conversion=US%L_T_to_m_s**2)
+
+    call create_group_pass(OBC%pass_oblique, OBC%rx_oblique_u, OBC%ry_oblique_v, Domain, To_All+Scalar_Pair)
+    call create_group_pass(OBC%pass_oblique, OBC%ry_oblique_u, OBC%rx_oblique_v, Domain, To_All+Scalar_Pair)
+    call create_group_pass(OBC%pass_oblique, OBC%cff_normal_u, OBC%cff_normal_v, Domain, To_All+Scalar_Pair)
   endif
 
   if (OBC%thickness_x_reservoirs_used) then

@@ -3237,7 +3237,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     ! This needs the number of tracers and to have called any code that sets whether
     ! reservoirs are used.
     call open_boundary_register_restarts(HI, GV, US, CS%OBC, CS%tracer_Reg, &
-                          param_file, restart_CSp, use_temperature)
+                          param_file, restart_CSp, use_temperature, G%Domain)
 
     ! This call allocates the arrays on the segments for open boundary data, but it must occur
     ! after any calls to call_tracer_register_obc_segments.
@@ -3899,15 +3899,13 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (associated(CS%OBC)) then
-    ! At this point any information related to the tracer reservoirs has either been read from
-    ! the restart file or has been specified in the segments.  Initialize the tracer reservoir
-    ! values from the segments if they have not been set via the restart file.
+    ! Set OBC%tres_[xy] and OBC%h_res_[xy] from the segment reservoirs, except for those read
+    ! from a restart file.  This follows tracer_flow_control_init, which sets the BGC reservoirs.
     call setup_OBC_tracer_reservoirs(G, GV, CS%OBC, restart_CSp)
     call setup_OBC_thickness_reservoirs(G, GV, CS%OBC, restart_CSp)
+    ! Copy OBC%tres_[xy] and OBC%h_res_[xy] (restart values, if read) back to the segments.
     call open_boundary_halo_update(G, CS%OBC)
     call copy_OBC_radiation_coefs(CS%OBC)
-    ! The old code skipped this copy on a new run with OBC_RESERVOIR_INIT_BUG and DIABATIC_FIRST.
-    ! %tres and OBC%tres_x/y now agree here, so the if-guard can be removed.
     call copy_OBC_tracer_reservoirs(CS%OBC)
     call copy_OBC_thickness_reservoirs(CS%OBC, G, GV)
   endif
