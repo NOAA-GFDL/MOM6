@@ -27,7 +27,7 @@ use MOM_regridding,           only : regridding_CS
 use MOM_remapping,            only : remappingSchemesDoc, remappingDefaultScheme, remapping_CS
 use MOM_remapping,            only : initialize_remapping, remapping_core_h, end_remapping
 use MOM_restart,              only : register_restart_field, register_restart_pair
-use MOM_restart,              only : query_initialized, set_initialized, MOM_restart_CS
+use MOM_restart,              only : query_initialized, MOM_restart_CS
 use MOM_string_functions,     only : extract_word, remove_spaces, uppercase, lowercase
 use MOM_tidal_forcing,        only : astro_longitudes, astro_longitudes_init, eq_phase, nodal_fu, tidal_frequency
 use MOM_time_manager,         only : set_date, time_type, time_minus_signed
@@ -76,7 +76,6 @@ public copy_OBC_tracer_reservoirs
 public copy_OBC_thickness_reservoirs
 public update_segment_tracer_reservoirs
 public update_segment_thickness_reservoirs
-public set_initialized_OBC_tracer_reservoirs
 public update_OBC_ramp
 public remap_OBC_fields
 public rotate_OBC_config
@@ -2612,26 +2611,22 @@ subroutine setup_OBC_tracer_reservoirs(G, GV, OBC, restart_CS)
 
         if (segment%is_E_or_W .and. set_tres_x) then
           I = segment%HI%IsdB
-          if (segment%tr_Reg%Tr(m)%is_initialized) then
-            do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
-              OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,j,k)
-            enddo ; enddo
-          else
-            do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
-              OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%t(i,j,k)
-            enddo ; enddo
-          endif
+          do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
+            ! Reviewer note, to be removed: the old OBC%tres_[xy] = %t route, taken for reservoirs that are
+            ! not is_initialized, is replaced by %tres, which now holds the same values in every case:
+            !  * OBC_RESERVOIR_INIT_BUG on a new run: this routine used to be called right after the interior
+            !    fill of %t, before initialize_OBC_tracer_reservoirs.  Now %tres gets that same interior
+            !    fill and initialize_OBC_tracer_reservoirs is skipped, so this later call gives the same values.
+            !  * T/S without external data: %t and %tres are filled from the same interior values.
+            !  * BGC tracers: fill_obgc_segments sets %tres = %t, and neither changes before this call.
+            !  * T/S with external data and OBC_scalar tracers are is_initialized and already used %tres.
+            OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,j,k)
+          enddo ; enddo
         elseif (segment%is_N_or_S .and. set_tres_y) then
           J = segment%HI%JsdB
-          if (segment%tr_Reg%Tr(m)%is_initialized) then
-            do k=1,GV%ke ; do i=segment%HI%isd,segment%HI%ied
-              OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
-            enddo ; enddo
-          else
-            do k=1,GV%ke ; do i=segment%HI%isd,segment%HI%ied
-              OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%t(i,J,k)
-            enddo ; enddo
-          endif
+          do k=1,GV%ke ; do i=segment%HI%isd,segment%HI%ied
+            OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
+          enddo ; enddo
         endif
       endif ; endif
     enddo
@@ -2703,30 +2698,6 @@ subroutine setup_OBC_thickness_reservoirs(G, GV, OBC, restart_CS)
   enddo
 
 end subroutine setup_OBC_thickness_reservoirs
-
-!> Record that the tracer reservoirs have been initialized so that their values are not reset later.
-subroutine set_initialized_OBC_tracer_reservoirs(G, OBC, restart_CS)
-  type(ocean_grid_type),          intent(in)    :: G   !< Ocean grid structure
-  type(ocean_OBC_type),           intent(in)    :: OBC !< Open boundary control structure
-  type(MOM_restart_CS),           intent(inout) :: restart_CS !< MOM restart control structure
-  character(len=12) :: x_var_name, y_var_name
-  integer :: m
-
-  do m=1,OBC%ntr
-    ! Set the names of the reservoirs for this tracer in the restart file
-    if (modulo(G%HI%turns, 2) == 0) then
-      write(x_var_name,'("tres_x_",I3.3)') m
-      write(y_var_name,'("tres_y_",I3.3)') m
-    else
-      write(x_var_name,'("tres_y_",I3.3)') m
-      write(y_var_name,'("tres_x_",I3.3)') m
-    endif
-
-    if (OBC%tracer_x_reservoirs_used(m)) call set_initialized(OBC%tres_x, x_var_name, restart_CS)
-    if (OBC%tracer_y_reservoirs_used(m)) call set_initialized(OBC%tres_y, y_var_name, restart_CS)
-  enddo
-
-end subroutine set_initialized_OBC_tracer_reservoirs
 
 !> Copy radiation and oblique boundary condition coefficients (phase speeds and normalizing
 !! denominator) from the global restart arrays into the per-segment arrays.
@@ -5452,7 +5423,6 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
   integer :: isd, ied, IsdB, IedB, jsd, jed, JsdB, JedB, n, nz, nt
   integer :: i, j, k
   type(OBC_segment_type), pointer :: segment => NULL() ! pointer to segment type list
-  real :: I_scale  ! A factor that unscales the internal units of a tracer, like [ppt S-1 ~> 1] for salinity
 
   if (.not. associated(OBC)) return
   call pass_var(tr_ptr, G%Domain)
@@ -5496,28 +5466,11 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
     ! and initialize_OBC_tracer_reservoirs skips BGC tracers at startup.
     segment%tr_Reg%Tr(nt)%tres(:,:,:) = segment%tr_Reg%Tr(nt)%t(:,:,:)
 
-    if (OBC%reservoir_init_bug) then
-      ! OBC%tres_x and OBC%tres_y should not be set here, but in a subsequent call to setup_OBC_tracer_reservoirs.
-      ! Note that fill_obgc_segments is not called for runs that start from a restart file.
-      I_scale = 1.0
-      if (segment%tr_Reg%Tr(nt)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(nt)%scale
-      if (segment%is_E_or_W) then
-        if (allocated(OBC%tres_x)) then
-          I = segment%HI%IsdB
-          do k=1,nz ; do j=segment%HI%jsd,segment%HI%jed
-            OBC%tres_x(I,j,k,nt) = I_scale * segment%tr_Reg%Tr(nt)%tres(I,j,k)
-          enddo ; enddo
-        endif
-      else  ! segment%is_N_or_S
-        if (allocated(OBC%tres_y)) then
-          J = segment%HI%JsdB
-          do k=1,nz ; do i=segment%HI%isd,segment%HI%ied
-            OBC%tres_y(i,J,k,nt) = I_scale * segment%tr_Reg%Tr(nt)%tres(i,J,k)
-          enddo ; enddo
-        endif
-      endif
-    endif
-
+    ! Reviewer note, to be removed: the OBC_RESERVOIR_INIT_BUG branch that wrote OBC%tres_[xy] here is
+    ! deleted.  It was needed only because the early setup_OBC_tracer_reservoirs call in initialize_MOM
+    ! wrote tres_[xy] before this fill and marked them initialized, so the later setup call skipped them.
+    ! Without the early call, the later setup_OBC_tracer_reservoirs sets tres_[xy] from this %tres with
+    ! the same I_scale, giving the same values.
   enddo ! End of loop over segments.
 end subroutine fill_obgc_segments
 

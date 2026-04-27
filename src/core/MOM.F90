@@ -128,7 +128,6 @@ use MOM_open_boundary,         only : rotate_OBC_config
 use MOM_open_boundary,         only : open_boundary_halo_update, write_OBC_info, chksum_OBC_segments
 use MOM_open_boundary,         only : segment_thickness_reservoir_init
 use MOM_open_boundary,         only : fill_temp_salt_segments, fill_thickness_segments
-use MOM_open_boundary,         only : set_initialized_OBC_tracer_reservoirs
 use MOM_open_boundary,         only : open_boundary_test_extern_h
 use MOM_open_boundary,         only : copy_OBC_radiation_coefs
 use MOM_open_boundary,         only : copy_OBC_tracer_reservoirs, copy_OBC_thickness_reservoirs
@@ -2412,6 +2411,11 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
                                ! time step needs to be updated before it is used.
   logical :: debug_truncations ! If true, turn on diagnostics useful for debugging truncations.
   logical :: obc_debug_test    ! If true, call open_boundary_test_extern_h.
+  logical :: OBC_t_init_from_interior ! If true, OBC external T/S take interior values at initialization
+                               ! for both new simulation and restart.  This flag retains the behaviors
+                               ! for OBC_TEMP_SALT_NEEDED_BUG=True and user OBC cases, which is a bug.
+  logical :: OBC_tres_init_bug ! If true, OBC T/S reservoirs use interior values on a new run
+                               ! without DIABATIC_FIRST.
   integer :: first_direction   ! An integer that indicates which direction is to be
                                ! updated first in directionally split parts of the
                                ! calculation.
@@ -3402,19 +3406,19 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (associated(CS%OBC)) then
+    ! With OBC_RESERVOIR_INIT_BUG, the T/S reservoirs of a new run take interior values even
+    ! where external T/S data exist, unless DIABATIC_FIRST is true.
+    OBC_tres_init_bug = CS%OBC%reservoir_init_bug .and. (.not. CS%diabatic_first) .and. new_sim
+    ! Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or a global user config,
+    ! in which case they take interior values instead.  This is likely a bug or at least should be discouraged.
+    OBC_t_init_from_interior = CS%OBC%ts_needed_bug .or. CS%OBC%user_BCs_set_globally
     if (use_temperature) then
-      ! Set segment T/S [%t] and their reservoirs [%tres] to interior values in two separate calls.
-      ! Those with external data are reset below.
-      call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.false.)
-      call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.true.)
-      if (CS%OBC%reservoir_init_bug .and. is_new_run(restart_CSp)) then
-        ! Set up OBC%trex_x and OBC%tres_y as they have not been read from a restart file.
-        ! When OBC_RESERVOIR_INIT_BUG is false, setup_OBC_tracer_reservoirs() is called from initialize_MOM
-        ! after all tracer package initialization is finished and grid rotation has been dealt with.
-        call setup_OBC_tracer_reservoirs(G, GV, CS%OBC)
-        ! Ensure that the values of the tracer reservoirs that have just been set will not be revised.
-        call set_initialized_OBC_tracer_reservoirs(G, CS%OBC, restart_CSp)
-      endif
+      if (OBC_t_init_from_interior) &
+        ! Interior T/S -> segment%tr_Reg%Tr()%t
+        call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.false.)
+      if (OBC_t_init_from_interior .or. OBC_tres_init_bug) &
+        ! Interior T/S -> segment%tr_Reg%Tr()%tres
+        call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.true.)
     endif
 
     call initialize_user_OBCs(CS%tv, CS%OBC, G, GV, US, param_file, CS%tracer_Reg)
@@ -3441,7 +3445,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     ! BGC data is not read/updated at initialization since OBC%update_OBC_seg_data is false.
     call read_OBC_tracer_data(G, GV, US, CS%OBC, Time, include_bgc=.false.)
     call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
-    call initialize_OBC_tracer_reservoirs(CS%OBC)
+    if (.not. OBC_tres_init_bug) &
+      ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%tres
+      call initialize_OBC_tracer_reservoirs(CS%OBC)
   endif
 
   if (use_ice_shelf .and. CS%debug) then
@@ -3640,7 +3646,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   if (CS%interface_filter) &
     call interface_filter_init(Time, G, GV, US, param_file, diag, CS%CDp, CS%interface_filter_CSp)
 
-  new_sim = is_new_run(restart_CSp)
   if (use_temperature) then
     CS%use_stochastic_EOS = MOM_stoch_eos_init(Time, G, GV, US, param_file, diag, CS%stoch_eos_CS, restart_CSp)
   else
@@ -3874,10 +3879,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     call setup_OBC_thickness_reservoirs(G, GV, CS%OBC, restart_CSp)
     call open_boundary_halo_update(G, CS%OBC)
     call copy_OBC_radiation_coefs(CS%OBC)
-    if (.not. (CS%OBC%reservoir_init_bug .and. new_sim .and. CS%diabatic_first)) &
-      ! The if-guard is needed to preserve old answers with OBC_RESERVOIR_INIT_BUG=True, in which case
-      ! segment T/S reservoir %tres and global restart arrays OBC%tres_x/y have diverged at this point.
-      call copy_OBC_tracer_reservoirs(CS%OBC)
+    ! The old code skipped this copy on a new run with OBC_RESERVOIR_INIT_BUG and DIABATIC_FIRST.
+    ! %tres and OBC%tres_x/y now agree here, so the if-guard can be removed.
+    call copy_OBC_tracer_reservoirs(CS%OBC)
     call copy_OBC_thickness_reservoirs(CS%OBC, G, GV)
   endif
 
