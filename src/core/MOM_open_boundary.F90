@@ -750,7 +750,7 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   call get_param(param_file, mdl, "OBC_RESERVOIR_INIT_BUG", OBC%reservoir_init_bug, &
                  "If true, set the OBC tracer reservoirs at the startup of a new run from the "//&
                  "interior tracer concentrations regardless of properties that may be explicitly "//&
-                 "specified for the reservoir concentrations.", default=.false., do_not_log=.true.)
+                 "specified for the reservoir concentrations.", default=.false.)
   call get_param(param_file, mdl, "OBC_TEMP_SALT_NEEDED_BUG", OBC%ts_needed_bug, &
                  "If true, recover a bug that OBC temperature and salinity can be ignored "//&
                  "even if they are registered tracers in the rest of the model.", default=enable_bugs)
@@ -6787,6 +6787,8 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   OBC%force_bounds_in_subcell = OBC_in%force_bounds_in_subcell
   OBC%om4_remap_via_sub_cells = OBC_in%om4_remap_via_sub_cells
   OBC%remappingScheme = OBC_in%remappingScheme
+  OBC%reservoir_init_bug = OBC_in%reservoir_init_bug
+  OBC%ts_needed_bug = OBC_in%ts_needed_bug
   OBC%exterior_OBC_bug = OBC_in%exterior_OBC_bug
   OBC%hor_index_bug = OBC_in%hor_index_bug
   OBC%segment_end_dz_bug = OBC_in%segment_end_dz_bug
