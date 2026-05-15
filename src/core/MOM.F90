@@ -3237,10 +3237,8 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     if (CS%OBC%use_h_res) &
       call segment_thickness_reservoir_init(GV, US, CS%OBC, param_file)
 
-    ! This needs the number of tracers and to have called any code that sets whether
-    ! reservoirs are used.
-    call open_boundary_register_restarts(HI, GV, US, CS%OBC, CS%tracer_Reg, &
-                          param_file, restart_CSp, use_temperature, G%Domain)
+    ! This must follow all calls that register tracers on the segments.
+    call open_boundary_register_restarts(HI, GV, US, CS%OBC, CS%tracer_Reg, restart_CSp, G%Domain)
 
     ! This call allocates the arrays on the segments for open boundary data, but it must occur
     ! after any calls to call_tracer_register_obc_segments.
