@@ -154,7 +154,6 @@ end type OBC_segment_data_type
 
 !> Tracer on OBC segment data structure, for putting into a segment tracer registry.
 type, public :: OBC_segment_tracer_type
-  logical           :: is_initialized       !< Reservoir values have been set when True
   character(len=32) :: name                 !< Tracer name used for error messages
   integer           :: ntr_index = -1       !< Index of segment tracer in the global tracer registry
   real, allocatable :: t(:,:,:)             !< External tracer concentration array in rescaled
@@ -4998,17 +4997,13 @@ subroutine initialize_OBC_tracer_reservoirs(OBC)
       js_seg = JsdB ; je_seg = JedB ! = js_seg
     endif
 
-    ! If the tracer reservoir has not yet been initialized, then set to external value.
     do m=NUM_PHYS_FIELDS-1, segment%num_fields ! F_T = NUM_PHYS_FIELDS-1 and F_S = NUM_PHYS_FIELDS
       if ((.not. allocated(segment%field(m)%buffer_dst)) .or. &
           (segment%field(m)%bgc_tracer .and. (.not. OBC%update_OBC_seg_data))) cycle
       nt = segment%field(m)%tr_index
-      if (.not. segment%tr_Reg%Tr(nt)%is_initialized) then ! Reservoirs set by OBC_scalar are skipped.
-        do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
-          segment%tr_Reg%Tr(nt)%tres(i,j,k) = segment%field(m)%buffer_dst(i,j,k)
-        enddo ; enddo ; enddo
-        segment%tr_Reg%Tr(nt)%is_initialized = .true.
-      endif
+      do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
+        segment%tr_Reg%Tr(nt)%tres(i,j,k) = segment%field(m)%buffer_dst(i,j,k)
+      enddo ; enddo ; enddo
     enddo ! end tracer field loop
   enddo ! end segment loop
 end subroutine initialize_OBC_tracer_reservoirs
@@ -5225,12 +5220,10 @@ subroutine register_segment_tracer(tr_ptr, ntr_index, param_file, GV, segment, O
 
   if (present(OBC_scalar)) then
     init_value = OBC_scalar
-    segment%tr_Reg%Tr(ntseg)%is_initialized = .true.
     segment%tr_Reg%Tr(ntseg)%resrv_lfac_in  = 0.0
     segment%tr_Reg%Tr(ntseg)%resrv_lfac_out = 0.0
   else
     init_value = 0.0
-    segment%tr_Reg%Tr(ntseg)%is_initialized = .false.
     ! Currently, resrv_lfac_in/out are for BGC tracers only.
     if (present(resrv_lfac_in))  segment%tr_Reg%Tr(ntseg)%resrv_lfac_in  = resrv_lfac_in
     if (present(resrv_lfac_out)) segment%tr_Reg%Tr(ntseg)%resrv_lfac_out = resrv_lfac_out
