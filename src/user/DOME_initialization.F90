@@ -354,21 +354,10 @@ subroutine DOME_OBC_init(param_file, CS, G, GV, US, OBC, tr_Reg)
                  units="degC", default=25.0, scale=US%degC_to_C)
   endif
 
-  ! Store this information for use in setting up the OBC restarts for tracer reservoirs.
-  OBC%ntr = tr_Reg%ntr
-  if (.not. allocated(OBC%tracer_x_reservoirs_used)) then
-    allocate(OBC%tracer_x_reservoirs_used(OBC%ntr))
-    allocate(OBC%tracer_y_reservoirs_used(OBC%ntr))
-    OBC%tracer_x_reservoirs_used(:) = .false.
-    OBC%tracer_y_reservoirs_used(:) = .false.
-    OBC%tracer_y_reservoirs_used(1) = .true.
-  endif
-
   segment => OBC%segment(1)
   if (.not. segment%on_pe) return
 
   ! DOME does not support T/S yet.  With SPONGE = True, DOME_initialize_sponges would also stop.
-  ! With SPONGE = False, load_OBC_tracer_reservoirs would zero the salinity and tr_D1 reservoirs.
   if (get_segment_tracer_index(segment, 'temp') > 0) call MOM_error(FATAL, "DOME_OBC_init: "//&
       "OBC_USER_CONFIG = DOME does not work with ENABLE_THERMODYNAMICS = True.")
 
