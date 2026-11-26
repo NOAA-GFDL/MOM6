@@ -22,6 +22,15 @@ type, abstract :: Recon1d
   logical :: check = .false. !< If true, enable some consistency checking
 
   logical :: debug = .false. !< If true, dump info as calculations are made (do not enable)
+
+  logical :: is_initialized = .false. !< True once init() has been called. Since init() has
+                                      !! intent(out), every init() must set this.
+
+  ! The following declare which properties a reconstruction claims, and so which tests in
+  ! recon1d_properties::check_properties() are applied. They default to true, and a
+  ! reconstruction that does not have a property sets the claim to false in its init().
+  logical :: claims_reflection = .true. !< True if the reconstruction of a reflected column is
+                                        !! the reflection of the reconstruction
 contains
 
   ! The following functions/subroutines are deferred and must be provided specifically by each scheme

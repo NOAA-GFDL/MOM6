@@ -84,6 +84,8 @@ subroutine init(this, n, h_neglect, check)
   this%check = .false.
   if (present(check)) this%check = check
 
+  this%is_initialized = .true.
+
 end subroutine init
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)

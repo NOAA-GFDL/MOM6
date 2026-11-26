@@ -90,6 +90,11 @@ subroutine init(this, n, h_neglect, check)
   this%check = .false.
   if (present(check)) this%check = check
 
+  ! Not reflection symmetric because average() uses the one-sided form of PLM_HYBGEN
+  this%claims_reflection = .false.
+
+  this%is_initialized = .true.
+
 end subroutine init
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
