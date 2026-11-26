@@ -89,6 +89,11 @@ subroutine init(this, n, h_neglect, check)
   this%degree = 2
   allocate( this%poly_coef(n,2) )
 
+  ! Not reflection symmetric because this scheme reproduces the OM4-era PLM
+  this%claims_reflection = .false.
+
+  this%is_initialized = .true.
+
 end subroutine init
 
 !> Calculate a 1D MPLM_WA_poly reconstructions based on h(:) and u(:)

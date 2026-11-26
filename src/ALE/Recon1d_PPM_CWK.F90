@@ -102,6 +102,12 @@ subroutine init(this, n, h_neglect, check)
   this%check = .false.
   if (present(check)) this%check = check
 
+  ! Not reflection symmetric because f() at x=1/2, and average() over intervals centered on
+  ! x=1/2, use the form based on the right edge value
+  this%claims_reflection = .false.
+
+  this%is_initialized = .true.
+
 end subroutine init
 
 !> Calculate a 1D PPM_CWK reconstructions based on h(:) and u(:)

@@ -72,6 +72,8 @@ subroutine init(this, n, h_neglect, check)
 
   allocate( this%u_mean(n) )
 
+  this%is_initialized = .true.
+
 end subroutine init
 
 !> Calculate a 1D PCM reconstructions based on h(:) and u(:)
