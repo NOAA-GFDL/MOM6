@@ -14,7 +14,7 @@
 !! when the grid spacing is variable.
 module Recon1d_PPM_CWK
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_type, only : Recon1d, testing, claim_is_unsupported
 use Recon1d_PLM_CWK, only : PLM_CWK
 
 implicit none ; private
@@ -66,6 +66,9 @@ contains
   procedure :: init_parent => init
   !> Duplicate interface to reconstruct()
   procedure :: reconstruct_parent => reconstruct
+  !> Not reflection symmetric because f() at x=1/2, and average() over intervals centered on
+  !! x=1/2, use the form based on the right edge value
+  procedure, nopass :: claims_reflection => claim_is_unsupported
   !> The fewest cells in a column that PPM_CWK can be used for, which is two
   procedure, nopass :: min_cells => two_cells
 

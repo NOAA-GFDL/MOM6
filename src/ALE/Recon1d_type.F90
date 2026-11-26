@@ -11,6 +11,7 @@ implicit none ; private
 
 public Recon1d
 public testing
+public claim_is_supported, claim_is_unsupported
 
 !> The base class for implementations of 1D reconstructions
 type, abstract :: Recon1d
@@ -59,6 +60,13 @@ contains
   procedure :: remap_to_sub_grid => remap_to_sub_grid
   !> Set debugging
   procedure :: set_debug => a_set_debug
+  ! The following functions declare which properties a reconstruction claims, and so which
+  ! tests in recon1d_properties::check_properties() are applied. They default to
+  ! claim_is_supported() and are bound to claim_is_unsupported() by a reconstruction that does
+  ! not have the property.
+
+  !> True if the reconstruction of a reflected column is the reflection of the reconstruction
+  procedure, nopass :: claims_reflection => claim_is_supported
 
   !> The fewest cells in a column that the reconstruction can be used for
   procedure, nopass :: min_cells => one_cell
@@ -379,6 +387,20 @@ subroutine a_set_debug(this)
   this%debug = .true.
 
 end subroutine a_set_debug
+
+!> Returns true, for binding to the claims_*() procedure of a property the reconstruction has
+logical function claim_is_supported()
+
+  claim_is_supported = .true.
+
+end function claim_is_supported
+
+!> Returns false, for binding to the claims_*() procedure of a property the reconstruction lacks
+logical function claim_is_unsupported()
+
+  claim_is_unsupported = .false.
+
+end function claim_is_unsupported
 
 !> Returns 1, the fewest cells that most reconstructions can be used for, as the default min_cells()
 integer function one_cell()

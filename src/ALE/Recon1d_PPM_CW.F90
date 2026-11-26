@@ -13,7 +13,7 @@
 !! set to PCM. The reconstructions are grid-spacing dependent, and so quasi-forth order in h.
 module Recon1d_PPM_CW
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_type, only : Recon1d, testing, claim_is_unsupported
 use Recon1d_PLM_CW, only : PLM_CW
 
 implicit none ; private
@@ -65,6 +65,9 @@ contains
   procedure :: init_parent => init
   !> Duplicate interface to reconstruct()
   procedure :: reconstruct_parent => reconstruct
+  !> Not reflection symmetric because f() at x=1/2, and average() over intervals centered on
+  !! x=1/2, use the form based on the right edge value
+  procedure, nopass :: claims_reflection => claim_is_unsupported
   !> The fewest cells in a column that PPM_CW can be used for, which is two
   procedure, nopass :: min_cells => two_cells
 
