@@ -23,9 +23,9 @@ implicit none ; private
 
 public PPM_hybgen
 
-!> PPM reconstruction following White and Adcroft, 2008
+!> PPM reconstruction ported from "hybgen" module in Hycom
 !!
-!! Implemented by extending recon1d_ppm_cwk.
+!! Implemented by extending recon1d_ppm_cw.
 !!
 !! The source for the methods ultimately used by this class are:
 !! - init()                 -> recon1d_ppm_cw.init()
@@ -34,7 +34,7 @@ public PPM_hybgen
 !! - f()                    -> recon1d_ppm_cw.f()
 !! - dfdx()                 -> recon1d_ppm_cw.dfdx()
 !! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
-!! - unit_tests()           -> recon1d_ppm_cw.unit_tests()
+!! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_ppm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()

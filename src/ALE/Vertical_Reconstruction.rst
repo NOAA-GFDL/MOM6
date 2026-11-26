@@ -104,6 +104,9 @@ The following table summarizes the newly refactored methods based on the class r
    * - C_PPM_HYBGEN
      - PPM (equivalent to PPM_HYBGEN)
      - :api:`recon1d_ppm_hybgen`
+   * - C_PPM_HYBGEN_V1
+     - PPM (equivalent to PPM_HYBGEN)
+     - :api:`recon1d_ppm_hybgen_v1` (extends :api:`recon1d_ppm_cw`)
    * - C_PPM_H4_2018
      - (equivalent to PPM_H4 with answers circa 2018)
      - :api:`recon1d_ppm_h4_2018`
@@ -262,6 +265,12 @@ The motivation for some of the schemes in the last table was to recover certain 
      - Yes
      - Pass
    * - C_PPM_HYBGEN
+     - Edge values
+     - - forced
+     - Yes
+     - Yes
+     - Pass
+   * - C_PPM_HYBGEN_V1
      - Edge values
      - - forced
      - Yes
