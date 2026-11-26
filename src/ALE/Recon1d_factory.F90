@@ -24,6 +24,7 @@ use Recon1d_MPLM_WA_poly, only : MPLM_WA_poly
 use Recon1d_EMPLM_WA_poly, only : EMPLM_WA_poly
 use Recon1d_PPM_CW, only : PPM_CW
 use Recon1d_PPM_hybgen, only : PPM_hybgen
+use Recon1d_PPM_hybgen_v1, only : PPM_hybgen_v1
 use Recon1d_PPM_CWK, only : PPM_CWK
 use Recon1d_EPPM_CWK, only : EPPM_CWK
 use Recon1d_PPM_H4_2019, only : PPM_H4_2019
@@ -36,7 +37,7 @@ public new_recon1d
 public Recon1d
 public PCM, PLM_CW, PLM_hybgen, PLM_hybgen_poly, PLM_CWK, MPLM_CWK, EMPLM_CWK
 public MPLM_WA, EMPLM_WA, MPLM_WA_poly, EMPLM_WA_poly, PLM_WLS
-public PPM_CW, PPM_hybgen, PPM_CWK, EPPM_CWK, PPM_H4_2019, PPM_H4_2018
+public PPM_CW, PPM_hybgen, PPM_hybgen_v1, PPM_CWK, EPPM_CWK, PPM_H4_2019, PPM_H4_2018
 
 contains
 
@@ -77,6 +78,8 @@ subroutine new_recon1d(recon, scheme, n, h_neglect)
       allocate( PPM_CW :: recon )
     case ("C_PPM_HYBGEN")
       allocate( PPM_hybgen :: recon )
+    case ("C_PPM_HYBGEN_V1")
+      allocate( PPM_hybgen_v1 :: recon )
     case ("C_PPM_CWK")
       allocate( PPM_CWK :: recon )
     case ("C_EPPM_CWK")
