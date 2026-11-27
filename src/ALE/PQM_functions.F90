@@ -84,20 +84,24 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
   ! Local variables
   integer :: k            ! loop index
-  integer :: inflexion_l
-  integer :: inflexion_r
+  logical :: inflection_L   ! True if there is an inflection point at the left edge of a segment
+  logical :: inflection_R   ! True if there is an inflection point at the right edge of a segment
+  logical :: flat_segment   ! True if this segment is piecewise constant
   real    :: u0_l, u0_r     ! edge values [A]
   real    :: u1_l, u1_r     ! edge slopes [A H-1]
   real    :: u_l, u_c, u_r  ! left, center and right cell averages [A]
   real    :: h_l, h_c, h_r  ! left, center and right cell widths [H]
+  real    :: I_hc           ! The inverse of the center width [H]
   real    :: sigma_l, sigma_c, sigma_r ! left, center and right van Leer slopes [A H-1]
   real    :: slope          ! retained PLM slope [A H-1]
   real    :: a, b, c, d, e  ! quartic fit coefficients [A]
   real    :: alpha1, alpha2, alpha3 ! Normalized second derivative coefficients [A]
+  real    :: I_alpha1       ! The inverse of alpha1 [A-1]
   real    :: rho            ! A temporary expression [A2]
   real    :: sqrt_rho       ! The square root of rho [A]
   real    :: gradient1, gradient2 ! Normalized gradients [A]
   real    :: x1, x2         ! Fractional inflection point positions in a cell [nondim]
+  real, parameter :: C1_3 = 1.0 / 3.0  ! One third [nondim]
 
   ! Bound edge values
   call bound_edge_values( N, h, u, edge_values, h_neglect, answer_date=answer_date )
@@ -110,8 +114,9 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
     !if ( h(k) < 1.0 ) cycle
 
-    inflexion_l = 0
-    inflexion_r = 0
+    inflection_L = .false.
+    inflection_R = .false.
+    flat_segment = .false.
 
     ! Get edge values, edge slopes and cell width
     u0_l = edge_values(k,1)
@@ -127,14 +132,15 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
     u_l = u(k-1)
     u_c = u(k)
     u_r = u(k+1)
+    I_hc = 1.0 / max(h_c, h_neglect)
 
     ! Compute limited slope
-    sigma_l = 2.0 * ( u_c - u_l ) / ( h_c + h_neglect )
-    sigma_c = 2.0 * ( u_r - u_l ) / ( h_l + 2.0*h_c + h_r + h_neglect )
-    sigma_r = 2.0 * ( u_r - u_c ) / ( h_c + h_neglect )
+    sigma_l = 2.0 * ( u_c - u_l ) * I_hc
+    sigma_c = 2.0 * ( u_r - u_l ) / max( h_l + 2.0*h_c + h_r, h_neglect )
+    sigma_r = 2.0 * ( u_r - u_c ) * I_hc
 
     if ( (sigma_l * sigma_r) > 0.0 ) then
-      slope = sign( min(abs(sigma_l),abs(sigma_c),abs(sigma_r)), sigma_c )
+      slope = sign( min(abs(sigma_l), abs(sigma_c), abs(sigma_r)), sigma_c )
     else
       slope = 0.0
     endif
@@ -150,15 +156,16 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
       u0_r = u_c
       u1_l = 0.0
       u1_r = 0.0
-      inflexion_l = -1
-      inflexion_r = -1
+      flat_segment = .true.
+      inflection_L = .false.
+      inflection_R = .false.
     endif
 
     ! Edge values are bounded and averaged when discontinuous and not
     ! monotonic, edge slopes are consistent and the cell is not an extremum.
     ! We now need to check and enforce the monotonicity of the quartic within
     ! the cell
-    if ( (inflexion_l == 0) .AND. (inflexion_r == 0) ) then
+    if ( .not.( flat_segment .OR. inflection_L .OR. inflection_R) ) then
 
       a = u0_l
       b = h_c * u1_l
@@ -174,15 +181,16 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
       rho = alpha2 * alpha2 - 4.0 * alpha1 * alpha3
 
-      ! Check whether inflexion points exist
+      ! Check whether inflection points exist
       if (( alpha1 /= 0.0 ) .and. ( rho >= 0.0 )) then
 
         sqrt_rho = sqrt( rho )
 
-        x1 = 0.5 * ( - alpha2 - sqrt_rho ) / alpha1
-        x2 = 0.5 * ( - alpha2 + sqrt_rho ) / alpha1
+        I_alpha1 = 1.0 / alpha1
+        x1 = 0.5 * ( - alpha2 - sqrt_rho ) * I_alpha1
+        x2 = 0.5 * ( - alpha2 + sqrt_rho ) * I_alpha1
 
-        ! Check whether both inflexion points lie in [0,1]
+        ! Check whether both inflection points lie in [0,1]
         if ( (x1 >= 0.0) .AND. (x1 <= 1.0) .AND. &
              (x2 >= 0.0) .AND. (x2 <= 1.0) ) then
 
@@ -192,12 +200,12 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
           ! Check whether one of the gradients is inconsistent
           if ( (gradient1 * slope < 0.0) .OR. &
                (gradient2 * slope < 0.0) ) then
-            ! Decide where to collapse inflexion points
+            ! Decide where to collapse inflection points
             ! (depends on one-sided slopes)
             if ( abs(sigma_l) < abs(sigma_r) ) then
-              inflexion_l = 1
+              inflection_L = .true.
             else
-              inflexion_r = 1
+              inflection_R = .true.
             endif
           endif
 
@@ -209,12 +217,12 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
           ! Check whether the gradient is inconsistent
           if ( gradient1 * slope < 0.0 ) then
-            ! Decide where to collapse inflexion points
+            ! Decide where to collapse inflection points
             ! (depends on one-sided slopes)
             if ( abs(sigma_l) < abs(sigma_r) ) then
-              inflexion_l = 1
+              inflection_L = .true.
             else
-              inflexion_r = 1
+              inflection_R = .true.
             endif
           endif
 
@@ -225,16 +233,16 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
           ! Check whether the gradient is inconsistent
           if ( gradient2 * slope < 0.0 ) then
-            ! Decide where to collapse inflexion points
+            ! Decide where to collapse inflection points
             ! (depends on one-sided slopes)
             if ( abs(sigma_l) < abs(sigma_r) ) then
-              inflexion_l = 1
+              inflection_L = .true.
             else
-              inflexion_r = 1
+              inflection_R = .true.
             endif
           endif
 
-        endif ! end checking where the inflexion points lie
+        endif ! end checking where the inflection points lie
 
       endif ! end checking if alpha1 != 0 AND rho >= 0
 
@@ -249,12 +257,12 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
             ! Check whether the gradient is inconsistent
             if ( gradient1 * slope < 0.0 ) then
-              ! Decide where to collapse inflexion points
+              ! Decide where to collapse inflection points
               ! (depends on one-sided slopes)
               if ( abs(sigma_l) < abs(sigma_r) ) then
-                inflexion_l = 1
+                inflection_L = .true.
               else
-                inflexion_r = 1
+                inflection_R = .true.
               endif
             endif ! check slope consistency
 
@@ -262,60 +270,60 @@ subroutine PQM_limiter( N, h, u, edge_values, edge_slopes, h_neglect, answer_dat
 
       endif ! end check whether we can find the root of the straight line
 
-    endif ! end checking whether to shift inflexion points
+    endif ! end checking whether to shift inflection points
 
-    ! At this point, we know onto which edge to shift inflexion points
-    if ( inflexion_l == 1 ) then
+    ! At this point, we know onto which edge to shift inflection points
+    if ( inflection_L ) then
 
-      ! We modify the edge slopes so that both inflexion points
+      ! We modify the edge slopes so that both inflection points
       ! collapse onto the left edge
-      u1_l = ( 10.0 * u_c - 2.0 * u0_r - 8.0 * u0_l ) / (3.0*h_c + h_neglect )
-      u1_r = ( -10.0 * u_c + 6.0 * u0_r + 4.0 * u0_l ) / ( h_c + h_neglect )
+      u1_l = ( 10.0 * u_c - 2.0 * u0_r - 8.0 * u0_l ) * C1_3 * I_hc
+      u1_r = ( -10.0 * u_c + 6.0 * u0_r + 4.0 * u0_l ) * I_hc
 
       ! One of the modified slopes might be inconsistent. When that happens,
       ! the inconsistent slope is set equal to zero and the opposite edge value
       ! and edge slope are modified in compliance with the fact that both
-      ! inflexion points must still be located on the left edge
+      ! inflection points must still be located on the left edge
       if ( u1_l * slope < 0.0 ) then
 
         u1_l = 0.0
         u0_r = 5.0 * u_c - 4.0 * u0_l
-        u1_r = 20.0 * (u_c - u0_l) / ( h_c + h_neglect )
+        u1_r = 20.0 * (u_c - u0_l) * I_hc
 
       elseif ( u1_r * slope < 0.0 ) then
 
         u1_r = 0.0
-        u0_l = (5.0*u_c - 3.0*u0_r) / 2.0
-        u1_l = 10.0 * (-u_c + u0_r) / (3.0 * h_c + h_neglect)
+        u0_l = (5.0*u_c - 3.0*u0_r) * 0.5
+        u1_l = 10.0 * (-u_c + u0_r) * C1_3 * I_hc
 
       endif
 
-    elseif ( inflexion_r == 1 ) then
+    elseif ( inflection_R ) then
 
-      ! We modify the edge slopes so that both inflexion points
+      ! We modify the edge slopes so that both inflection points
       ! collapse onto the right edge
-      u1_r = ( -10.0 * u_c + 8.0 * u0_r + 2.0 * u0_l ) / (3.0 * h_c + h_neglect)
-      u1_l = ( 10.0 * u_c - 4.0 * u0_r - 6.0 * u0_l ) / (h_c + h_neglect)
+      u1_r = ( -10.0 * u_c + 8.0 * u0_r + 2.0 * u0_l ) * C1_3 * I_hc
+      u1_l = ( 10.0 * u_c - 4.0 * u0_r - 6.0 * u0_l ) * I_hc
 
       ! One of the modified slopes might be inconsistent. When that happens,
       ! the inconsistent slope is set equal to zero and the opposite edge value
       ! and edge slope are modified in compliance with the fact that both
-      ! inflexion points must still be located on the right edge
+      ! inflection points must still be located on the right edge
       if ( u1_l * slope < 0.0 ) then
 
         u1_l = 0.0
-        u0_r = ( 5.0 * u_c - 3.0 * u0_l ) / 2.0
-        u1_r = 10.0 * (u_c - u0_l) / (3.0 * h_c + h_neglect)
+        u0_r = ( 5.0 * u_c - 3.0 * u0_l ) * 0.5
+        u1_r = 10.0 * (u_c - u0_l) * C1_3 * I_hc
 
       elseif ( u1_r * slope < 0.0 ) then
 
         u1_r = 0.0
         u0_l = 5.0 * u_c - 4.0 * u0_r
-        u1_l = 20.0 * ( -u_c + u0_r ) / (h_c + h_neglect)
+        u1_l = 20.0 * ( -u_c + u0_r ) * I_hc
 
       endif
 
-    endif ! clause to check where to collapse inflexion points
+    endif ! clause to check where to collapse inflection points
 
     ! Save edge values and edge slopes for reconstruction
     edge_values(k,1) = u0_l
@@ -395,8 +403,8 @@ subroutine PQM_boundary_extrapolation( N, h, u, edge_values, ppoly_coef )
   u0_l = 3.0 * u0 + 0.5 * u1_r - 2.0 * u0_r
 
   ! Apply the traditional PPM limiter
-  exp1 = (u0_r - u0_l) * (u0 - 0.5*(u0_l+u0_r))
-  exp2 = (u0_r - u0_l) * (u0_r - u0_l) / 6.0
+  exp1 = 6.0 * (u0_r - u0_l) * (u0 - 0.5*(u0_l+u0_r))
+  exp2 = (u0_r - u0_l) * (u0_r - u0_l)
 
   if ( exp1 > exp2 ) then
     u0_l = 3.0 * u0 - 2.0 * u0_r
@@ -453,8 +461,8 @@ subroutine PQM_boundary_extrapolation( N, h, u, edge_values, ppoly_coef )
   u0_r = 3.0 * u1 - 0.5 * u1_l - 2.0 * u0_l
 
   ! Apply the traditional PPM limiter
-  exp1 = (u0_r - u0_l) * (u1 - 0.5*(u0_l+u0_r))
-  exp2 = (u0_r - u0_l) * (u0_r - u0_l) / 6.0
+  exp1 = 6.0 * (u0_r - u0_l) * (u1 - 0.5*(u0_l+u0_r))
+  exp2 = (u0_r - u0_l) * (u0_r - u0_l)
 
   if ( exp1 > exp2 ) then
     u0_l = 3.0 * u1 - 2.0 * u0_r
@@ -507,10 +515,13 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
                                            !! the purpose of cell reconstructions [H]
   ! Local variables
   integer :: i0, i1
-  integer :: inflexion_l
-  integer :: inflexion_r
+  logical :: inflection_L   ! True if there is an inflection point at the left edge of a segment.
+  logical :: inflection_R   ! True if there is an inflection point at the right edge of a segment.
   real    :: u0, u1, um     ! Successive cell averages [A]
   real    :: h0, h1         ! Successive cell thicknesses [H]
+  real    :: h0d, h1d       ! Successive cell thicknesses with a tiny positive minimum value that
+                            ! makes them appropriate for use in the denominator of expressions [H]
+  real    :: I_h0, I_h1     ! Inverse of successive cell thicknesses [H-1]
   real    :: a, b, c, d, e  ! quartic fit coefficients [A]
   real    :: ar, br         ! Temporary variables in [A]
   real    :: beta           ! A rational function coefficient [nondim]
@@ -519,23 +530,27 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
   real    :: u_plm          ! The integrated piecewise linear method slope [A]
   real    :: slope          ! The integrated slope across the cell [A]
   real    :: alpha1, alpha2, alpha3 ! Normalized second derivative coefficients [A]
+  real    :: I_alpha1       ! The inverse of alpha1 [A-1]
   real    :: rho            ! A temporary expression [A2]
   real    :: sqrt_rho       ! The square root of rho [A]
   real    :: gradient1, gradient2 ! Normalized gradients [A]
   real    :: x1, x2         ! Fractional inflection point positions in a cell [nondim]
+  real, parameter :: C1_3 = 1.0 / 3.0  ! One third [nondim]
 
   ! ----- Left boundary (TOP) -----
   i0 = 1
   i1 = 2
-  h0 = h(i0)
-  h1 = h(i1)
+  h0 = h(i0) ; h0d = max(h0, h_neglect)
+  h1 = h(i1) ; h1d = max(h1, h_neglect)
   u0 = u(i0)
   u1 = u(i1)
   um = u0
 
+  I_h0 = 1.0 / h0d
+
   ! Compute real slope and express it w.r.t. local coordinate system
   ! within boundary cell
-  slope = 2.0 * ( u1 - u0 ) / ( ( h0 + h1 ) + h_neglect )
+  slope = 2.0 * ( u1 - u0 ) / ( h0d + h1d )
   slope = slope * h0
 
   ! The right edge value and slope of the boundary cell are taken to be the
@@ -544,12 +559,12 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
   b = ppoly_coef(i1,2)
 
   u0_r = a          ! edge value
-  u1_r = b / (h1 + h_neglect) ! edge slope (w.r.t. global coord.)
+  u1_r = b / h1d    ! edge slope (w.r.t. global coord.)
 
   ! Compute coefficient for rational function based on mean and right
   ! edge value and slope
   if (u1_r /= 0.) then ! HACK by AJA
-    beta = 2.0 * ( u0_r - um ) / ( (h0 + h_neglect)*u1_r) - 1.0
+    beta = 2.0 * ( u0_r - um ) / ( h0d*u1_r) - 1.0
   else
     beta = 0.
   endif ! HACK by AJA
@@ -568,14 +583,14 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
   ! compute corresponding slope.
   if ( abs(um-u0_l) < abs(um-u_plm) ) then
     u1_l = 2.0 * ( br - ar*beta)
-    u1_l = u1_l / (h0 + h_neglect)
+    u1_l = u1_l * I_h0
   else
     u0_l = u_plm
-    u1_l = slope / (h0 + h_neglect)
+    u1_l = slope * I_h0
   endif
 
   ! Monotonize quartic
-  inflexion_l = 0
+  inflection_L = .false.
 
   a = u0_l
   b = h0 * u1_l
@@ -589,26 +604,23 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
 
   rho = alpha2 * alpha2 - 4.0 * alpha1 * alpha3
 
-  ! Check whether inflexion points exist. If so, transform the quartic
-  ! so that both inflexion points coalesce on the left edge.
+  ! Check whether inflection points exist. If so, transform the quartic
+  ! so that both inflection points coalesce on the left edge.
   if (( alpha1 /= 0.0 ) .and. ( rho >= 0.0 )) then
 
     sqrt_rho = sqrt( rho )
 
-    x1 = 0.5 * ( - alpha2 - sqrt_rho ) / alpha1
+    I_alpha1 = 1.0 / alpha1
+    x1 = 0.5 * ( - alpha2 - sqrt_rho ) * I_alpha1
     if ( (x1 > 0.0) .and. (x1 < 1.0) ) then
       gradient1 = 4.0 * e * (x1**3) + 3.0 * d * (x1**2) + 2.0 * c * x1 + b
-      if ( gradient1 * slope < 0.0 ) then
-        inflexion_l = 1
-      endif
+      if ( gradient1 * slope < 0.0 ) inflection_L = .true.
     endif
 
-    x2 = 0.5 * ( - alpha2 + sqrt_rho ) / alpha1
+    x2 = 0.5 * ( - alpha2 + sqrt_rho ) * I_alpha1
     if ( (x2 > 0.0) .and. (x2 < 1.0) ) then
       gradient2 = 4.0 * e * (x2**3) + 3.0 * d * (x2**2) + 2.0 * c * x2 + b
-      if ( gradient2 * slope < 0.0 ) then
-        inflexion_l = 1
-      endif
+      if ( gradient2 * slope < 0.0 ) inflection_L = .true.
     endif
 
   endif
@@ -618,35 +630,33 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
     x1 = - alpha3 / alpha2
     if ( (x1 >= 0.0) .and. (x1 <= 1.0) ) then
       gradient1 = 3.0 * d * (x1**2) + 2.0 * c * x1 + b
-      if ( gradient1 * slope < 0.0 ) then
-        inflexion_l = 1
-      endif
+      if ( gradient1 * slope < 0.0 ) inflection_L = .true.
     endif
 
   endif
 
-  if ( inflexion_l == 1 ) then
+  if ( inflection_L ) then
 
-    ! We modify the edge slopes so that both inflexion points
+    ! We modify the edge slopes so that both inflection points
     ! collapse onto the left edge
-    u1_l = ( 10.0 * um - 2.0 * u0_r - 8.0 * u0_l ) / (3.0*h0 + h_neglect)
-    u1_r = ( -10.0 * um + 6.0 * u0_r + 4.0 * u0_l ) / (h0 + h_neglect)
+    u1_l = ( 10.0 * um - 2.0 * u0_r - 8.0 * u0_l ) * (C1_3 * I_h0)
+    u1_r = ( -10.0 * um + 6.0 * u0_r + 4.0 * u0_l ) * I_h0
 
     ! One of the modified slopes might be inconsistent. When that happens,
     ! the inconsistent slope is set equal to zero and the opposite edge value
     ! and edge slope are modified in compliance with the fact that both
-    ! inflexion points must still be located on the left edge
+    ! inflection points must still be located on the left edge
     if ( u1_l * slope < 0.0 ) then
 
       u1_l = 0.0
       u0_r = 5.0 * um - 4.0 * u0_l
-      u1_r = 20.0 * (um - u0_l) / ( h0 + h_neglect )
+      u1_r = 20.0 * (um - u0_l) * I_h0
 
     elseif ( u1_r * slope < 0.0 ) then
 
       u1_r = 0.0
-      u0_l = (5.0*um - 3.0*u0_r) / 2.0
-      u1_l = 10.0 * (-um + u0_r) / (3.0 * h0 + h_neglect )
+      u0_l = (5.0*um - 3.0*u0_r) * 0.5
+      u1_l = 10.0 * (-um + u0_r) * (C1_3 * I_h0)
 
     endif
 
@@ -674,15 +684,17 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
   ! ----- Right boundary (BOTTOM) -----
   i0 = N-1
   i1 = N
-  h0 = h(i0)
-  h1 = h(i1)
+  h0 = h(i0) ; h0d = max(h0, h_neglect)
+  h1 = h(i1) ; h1d = max(h1, h_neglect)
   u0 = u(i0)
   u1 = u(i1)
   um = u1
 
+  I_h1 = 1.0 / h1d
+
   ! Compute real slope and express it w.r.t. local coordinate system
   ! within boundary cell
-  slope = 2.0 * ( u1 - u0 ) / ( h0 + h1 )
+  slope = 2.0 * ( u1 - u0 ) / ( h0d + h1d )
   slope = slope * h1
 
   ! The left edge value and slope of the boundary cell are taken to be the
@@ -693,7 +705,7 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
   d = ppoly_coef(i0,4)
   e = ppoly_coef(i0,5)
   u0_l = a + b + c + d + e                  ! edge value
-  u1_l = (b + 2*c + 3*d + 4*e) / h0         ! edge slope (w.r.t. global coord.)
+  u1_l = (b + 2*c + 3*d + 4*e) / h0d ! edge slope (w.r.t. global coord.)
 
   ! Compute coefficient for rational function based on mean and left
   ! edge value and slope
@@ -721,14 +733,14 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
   ! compute corresponding slope.
   if ( abs(um-u0_r) < abs(um-u_plm) ) then
     u1_r = 2.0 * ( br - ar*beta ) / ( (1+beta)*(1+beta)*(1+beta) )
-    u1_r = u1_r / h1
+    u1_r = u1_r * I_h1
   else
     u0_r = u_plm
-    u1_r = slope / h1
+    u1_r = slope * I_h1
   endif
 
   ! Monotonize quartic
-  inflexion_r = 0
+  inflection_R = .false.
 
   a = u0_l
   b = h1 * u1_l
@@ -742,26 +754,23 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
 
   rho = alpha2 * alpha2 - 4.0 * alpha1 * alpha3
 
-  ! Check whether inflexion points exist. If so, transform the quartic
-  ! so that both inflexion points coalesce on the right edge.
+  ! Check whether inflection points exist. If so, transform the quartic
+  ! so that both inflection points coalesce on the right edge.
   if (( alpha1 /= 0.0 ) .and. ( rho >= 0.0 )) then
 
     sqrt_rho = sqrt( rho )
 
-    x1 = 0.5 * ( - alpha2 - sqrt_rho ) / alpha1
+    I_alpha1 = 1.0 / alpha1
+    x1 = 0.5 * ( - alpha2 - sqrt_rho ) * I_alpha1
     if ( (x1 > 0.0) .and. (x1 < 1.0) ) then
       gradient1 = 4.0 * e * (x1**3) + 3.0 * d * (x1**2) + 2.0 * c * x1 + b
-      if ( gradient1 * slope < 0.0 ) then
-        inflexion_r = 1
-      endif
+      if ( gradient1 * slope < 0.0 ) inflection_R = .true.
     endif
 
-    x2 = 0.5 * ( - alpha2 + sqrt_rho ) / alpha1
+    x2 = 0.5 * ( - alpha2 + sqrt_rho ) * I_alpha1
     if ( (x2 > 0.0) .and. (x2 < 1.0) ) then
       gradient2 = 4.0 * e * (x2**3) + 3.0 * d * (x2**2) + 2.0 * c * x2 + b
-      if ( gradient2 * slope < 0.0 ) then
-        inflexion_r = 1
-      endif
+      if ( gradient2 * slope < 0.0 ) inflection_R = .true.
     endif
 
   endif
@@ -771,35 +780,33 @@ subroutine PQM_boundary_extrapolation_v1( N, h, u, edge_values, edge_slopes, ppo
     x1 = - alpha3 / alpha2
     if ( (x1 >= 0.0) .and. (x1 <= 1.0) ) then
       gradient1 = 3.0 * d * (x1**2) + 2.0 * c * x1 + b
-      if ( gradient1 * slope < 0.0 ) then
-        inflexion_r = 1
-      endif
+      if ( gradient1 * slope < 0.0 ) inflection_R = .true.
     endif
 
   endif
 
-  if ( inflexion_r == 1 ) then
+  if ( inflection_R ) then
 
-    ! We modify the edge slopes so that both inflexion points
+    ! We modify the edge slopes so that both inflection points
     ! collapse onto the right edge
-    u1_r = ( -10.0 * um + 8.0 * u0_r + 2.0 * u0_l ) / (3.0 * h1)
-    u1_l = ( 10.0 * um - 4.0 * u0_r - 6.0 * u0_l ) / h1
+    u1_r = ( -10.0 * um + 8.0 * u0_r + 2.0 * u0_l ) * C1_3 * I_h1
+    u1_l = ( 10.0 * um - 4.0 * u0_r - 6.0 * u0_l ) * I_h1
 
     ! One of the modified slopes might be inconsistent. When that happens,
     ! the inconsistent slope is set equal to zero and the opposite edge value
     ! and edge slope are modified in compliance with the fact that both
-    ! inflexion points must still be located on the right edge
+    ! inflection points must still be located on the right edge
     if ( u1_l * slope < 0.0 ) then
 
       u1_l = 0.0
-      u0_r = ( 5.0 * um - 3.0 * u0_l ) / 2.0
-      u1_r = 10.0 * (um - u0_l) / (3.0 * h1)
+      u0_r = ( 5.0 * um - 3.0 * u0_l ) * 0.5
+      u1_r = 10.0 * (um - u0_l) * C1_3 * I_h1
 
     elseif ( u1_r * slope < 0.0 ) then
 
       u1_r = 0.0
       u0_l = 5.0 * um - 4.0 * u0_r
-      u1_l = 20.0 * ( -um + u0_r ) / h1
+      u1_l = 20.0 * ( -um + u0_r ) * I_h1
 
     endif
 
