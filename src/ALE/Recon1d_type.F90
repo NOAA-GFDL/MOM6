@@ -60,6 +60,9 @@ contains
   !> Set debugging
   procedure :: set_debug => a_set_debug
 
+  !> The fewest cells in a column that the reconstruction can be used for
+  procedure, nopass :: min_cells => one_cell
+
   ! The following functions usually point to the same implementation as above but
   ! for derived secondary children these allow invocation of the parent class function.
 
@@ -376,6 +379,13 @@ subroutine a_set_debug(this)
   this%debug = .true.
 
 end subroutine a_set_debug
+
+!> Returns 1, the fewest cells that most reconstructions can be used for, as the default min_cells()
+integer function one_cell()
+
+  one_cell = 1
+
+end function one_cell
 
 !> \namespace recon1d_type
 !!
