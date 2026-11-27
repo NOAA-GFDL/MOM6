@@ -40,10 +40,19 @@ contains
   procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the EMPLM_WA_poly reconstruction
   procedure :: unit_tests => unit_tests
+  !> The fewest cells in a column that EMPLM_WA_poly can be used for, which is two
+  procedure, nopass :: min_cells => two_cells
 
 end type EMPLM_WA_poly
 
 contains
+
+!> Returns 2, the fewest cells that EMPLM_WA_poly can be used for
+integer function two_cells()
+
+  two_cells = 2
+
+end function two_cells
 
 !> Calculate a 1D PLM reconstruction based on h(:) and u(:)
 subroutine reconstruct(this, h, u)

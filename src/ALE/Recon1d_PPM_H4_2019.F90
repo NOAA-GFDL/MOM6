@@ -52,6 +52,8 @@ contains
   procedure :: destroy => destroy
   !> Implementation of check reconstruction for the PPM_H4_2019 reconstruction
   procedure :: check_reconstruction => check_reconstruction
+  !> The fewest cells in a column that PPM_H4_2019 can be used for, which is four
+  procedure, nopass :: min_cells => four_cells
   !> Implementation of unit tests for the PPM_H4_2019 reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -63,6 +65,13 @@ contains
 end type PPM_H4_2019
 
 contains
+
+!> Returns 4, the fewest cells that the h4 edge-value estimates can use
+integer function four_cells()
+
+  four_cells = 4
+
+end function four_cells
 
 !> Initialize a 1D PPM_H4_2019 reconstruction for n cells
 subroutine init(this, n, h_neglect, check)
