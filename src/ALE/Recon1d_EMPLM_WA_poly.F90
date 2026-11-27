@@ -42,8 +42,6 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of unit tests for the EMPLM_WA_poly reconstruction
   procedure :: unit_tests => unit_tests
-  !> The fewest cells in a column that EMPLM_WA_poly can be used for, which is two
-  procedure, nopass :: min_cells => two_cells
 
 end type EMPLM_WA_poly
 
@@ -68,13 +66,6 @@ subroutine init(this, n, h_neglect, check)
 
 end subroutine init
 
-!> Returns 2, the fewest cells that EMPLM_WA_poly can be used for
-integer function two_cells()
-
-  two_cells = 2
-
-end function two_cells
-
 !> Calculate a 1D EMPLM_WA_poly reconstruction based on h(:) and u(:)
 !!
 !! This uses the MPLM_WA_poly reconstruction and then the same boundary extrapolation routine as
@@ -95,6 +86,7 @@ subroutine reconstruct(this, h, u)
   call this%reconstruct_parent(h, u)
 
   n = this%n
+  if (n == 1) return ! A single cell is PCM, as for the OM4-era PLM with extrapolation
 
   do k = 1, n
     edge_values(k,1) = this%ul(k)
