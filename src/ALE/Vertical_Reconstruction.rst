@@ -57,7 +57,7 @@ The following table summarizes the OM4-era and Hycom-ported methods and routines
      - regrid_edge_values::edge_values_implicit_h6() regrid_edge_values::edge_slopes_implicit_h5() pqm_functions::pqm_reconstruction() (calls pqm_functions::pqm_limiter()) (opt. pqm_functions::pqm_boundary_extrapolation_v1())
 
 
-The following table summarizes the newly refactored methods based on the class recon1d_type::recon1d. These are also controlled by the runtime parameter ``REMAPPING_SCHEME`` but the branch point is in the form of a type allocation during initialization in mom_remapping::setreconstructiontype().
+The following table summarizes the newly refactored methods based on the class recon1d_type::recon1d. These are also controlled by the runtime parameter ``REMAPPING_SCHEME`` but the branch point is in the form of a type allocation in recon1d_factory::new_recon1d().
 
 .. list-table::
    :header-rows: 1
