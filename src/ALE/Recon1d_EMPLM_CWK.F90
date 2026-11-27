@@ -41,10 +41,19 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of unit tests for the EMPLM_CWK reconstruction
   procedure :: unit_tests => unit_tests
+  !> The fewest cells in a column that EMPLM_CWK can be used for, which is three
+  procedure, nopass :: min_cells => three_cells
 
 end type EMPLM_CWK
 
 contains
+
+!> Returns 3, the fewest cells that EMPLM_CWK can be used for
+integer function three_cells()
+
+  three_cells = 3
+
+end function three_cells
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
 subroutine reconstruct(this, h, u)

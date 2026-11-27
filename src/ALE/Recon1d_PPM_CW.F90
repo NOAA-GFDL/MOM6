@@ -65,10 +65,19 @@ contains
   procedure :: init_parent => init
   !> Duplicate interface to reconstruct()
   procedure :: reconstruct_parent => reconstruct
+  !> The fewest cells in a column that PPM_CW can be used for, which is two
+  procedure, nopass :: min_cells => two_cells
 
 end type PPM_CW
 
 contains
+
+!> Returns 2, the fewest cells that PPM_CW can be used for
+integer function two_cells()
+
+  two_cells = 2
+
+end function two_cells
 
 !> Initialize a 1D PPM_CW reconstruction for n cells
 subroutine init(this, n, h_neglect, check)
