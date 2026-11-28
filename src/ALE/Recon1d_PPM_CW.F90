@@ -318,7 +318,6 @@ logical function unit_tests(this, verbose, stdout, stderr)
   call test%set( stdout=stdout ) ! Sets the stdout channel in test
   call test%set( stderr=stderr ) ! Sets the stderr channel in test
   call test%set( verbose=verbose ) ! Sets the verbosity flag in test
-call test%set( stop_instantly=.true. )
 
   if (verbose) write(stdout,'(a)') 'PPM_CW:unit_tests testing with linear fn'
 
