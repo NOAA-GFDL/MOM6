@@ -957,7 +957,7 @@ subroutine find_TKE_to_Kd(h, tv, dRho_int, N2_lay, j, dt, G, GV, US, CS, &
   Omega2    = CS%omega**2
   dz_neglect = GV%dZ_subroundoff
   grav = GV%g_Earth_Z_T2
-  G_Rho0 = grav / GV%Rho0
+  G_Rho0 = GV%g_Earth_rho_Bous * US%L_to_Z**2
   if (CS%answer_date < 20190101) then
     G_IRho0 = grav * GV%H_to_Z**2 * GV%RZ_to_H
   else
@@ -2194,7 +2194,6 @@ subroutine set_density_ratios(h, tv, kb, G, GV, US, CS, j, ds_dsp1, rho_0)
                                                        !! surface press [R ~> kg m-3].
 
   ! Local variables
-  real :: g_R0                     ! g_R0 is a rescaled version of g/Rho [L2 Z-1 R-1 T-2 ~> m4 kg-1 s-2]
   real :: eps, tmp                 ! nondimensional temporary variables [nondim]
   real :: a(SZK_(GV)), a_0(SZK_(GV)) ! nondimensional temporary variables [nondim]
   real :: p_ref(SZI_(G))           ! an array of tv%P_Ref pressures [R L2 T-2 ~> Pa]
@@ -2225,7 +2224,6 @@ subroutine set_density_ratios(h, tv, kb, G, GV, US, CS, j, ds_dsp1, rho_0)
   enddo
 
   if (CS%bulkmixedlayer) then
-    g_R0 = GV%g_Earth / (GV%Rho0)
     kmb = GV%nk_rho_varies
     eps = 0.1
     do i=is,ie ; p_ref(i) = tv%P_Ref ; enddo
@@ -2240,7 +2238,7 @@ subroutine set_density_ratios(h, tv, kb, G, GV, US, CS, j, ds_dsp1, rho_0)
         k = kb(i)
 
         if (GV%Boussinesq .or. GV%Semi_Boussinesq) then
-          I_Drho = g_R0 / GV%g_prime(k+1)
+          I_Drho = GV%g_Earth_rho_Bous / GV%g_prime(k+1)
         else
           I_Drho = 1.0 / (GV%Rlay(k+1) - GV%Rlay(k))
         endif

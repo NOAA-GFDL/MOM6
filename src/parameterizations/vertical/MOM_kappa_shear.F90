@@ -1006,7 +1006,7 @@ subroutine kappa_shear_column(kappa, tke, dt, nzc, f2, surface_pres, hlay, dz_la
 
   Ri_crit = CS%Rino_crit
   gR0 = GV%H_to_RZ * GV%g_Earth
-  g_R0 = GV%g_Earth_Z_T2 / GV%Rho0
+  g_R0 = GV%g_Earth_rho_Bous * US%L_to_Z**2
   k0dt = dt*CS%kappa_0
 
   I_lz_rescale_sqr = 1.0 ; if (CS%lz_rescale > 0) I_lz_rescale_sqr = 1/(CS%lz_rescale*CS%lz_rescale)

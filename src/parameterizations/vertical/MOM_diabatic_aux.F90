@@ -839,7 +839,7 @@ subroutine applyBoundaryFluxesInOut(CS, G, GV, US, dt, fluxes, optics, nsw, h, t
 
   if (calculate_buoyancy) then
     SurfPressure(:) = 0.0
-    GoRho = GV%g_Earth_Z_T2 / GV%Rho0
+    GoRho = GV%g_Earth_rho_Bous * US%L_to_Z**2
   endif
 
   if (CS%do_brine_plume .and. .not.present(MLD_h)) then

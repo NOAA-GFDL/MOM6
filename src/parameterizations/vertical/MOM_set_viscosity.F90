@@ -2138,7 +2138,12 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   h_neglect = GV%H_subroundoff
   h_tiny = 2.0*GV%Angstrom_H + h_neglect
   dz_neglect = GV%dZ_subroundoff
-  g_H_Rho0 = (GV%g_Earth*GV%H_to_Z) / (GV%Rho0)
+  if (GV%Boussinesq) then
+    g_H_Rho0 = GV%g_Earth_rho_Bous * GV%H_to_Z
+  elseif (GV%semi_Boussinesq .or. (.not.use_EOS)) then
+    ! This is mathematically equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2
+    g_H_Rho0 = GV%g_Earth * GV%H_to_Z / GV%Rho0
+  endif
 
   if (associated(forces%frac_shelf_u) .neqv. associated(forces%frac_shelf_v)) &
     call MOM_error(FATAL, "set_viscous_ML: one of forces%frac_shelf_u and "//&

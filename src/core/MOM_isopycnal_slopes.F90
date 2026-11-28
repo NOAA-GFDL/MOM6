@@ -145,7 +145,6 @@ subroutine calc_isoneutral_slopes(G, GV, US, h, e, tv, dt_kappa_smooth, use_stan
   real :: dz_neglect    ! A change in interface heights that is so small it is usually lost
                         ! in roundoff and can be neglected [Z ~> m].
   logical :: use_EOS    ! If true, density is calculated from T & S using an equation of state.
-  real :: G_Rho0        ! The gravitational acceleration divided by density [L2 Z-1 T-2 R-1 ~> m4 s-2 kg-1]
 
   logical :: present_N2_u, present_N2_v
   logical :: present_drdx_u, present_drdy_v
@@ -192,7 +191,7 @@ subroutine calc_isoneutral_slopes(G, GV, US, h, e, tv, dt_kappa_smooth, use_stan
   present_drdy_v = PRESENT(drdy_v)
   present_N2_u = PRESENT(N2_u)
   present_N2_v = PRESENT(N2_v)
-  G_Rho0 = GV%g_Earth / GV%Rho0
+
   if (present_N2_u) then
     do j=js,je ; do I=is-1,ie
       N2_u(I,j,1) = 0.
@@ -287,11 +286,11 @@ subroutine calc_isoneutral_slopes(G, GV, US, h, e, tv, dt_kappa_smooth, use_stan
   enddo
 
   do I=is-1,ie
-    GxSpV_u(I) = G_Rho0  ! This will be changed if both use_EOS and allocated(tv%SpV_avg) are true
+    GxSpV_u(I) = GV%g_Earth_rho_Bous  ! This will be changed if both use_EOS and allocated(tv%SpV_avg) are true
   enddo
   !$OMP parallel do default(none) shared(nz,is,ie,js,je,IsdB,use_EOS,G,GV,US,pres,T,S,tv,h,e, &
   !$OMP                                  h_neglect,dz_neglect,h_neglect2, &
-  !$OMP                                  present_N2_u,G_Rho0,N2_u,slope_x,dzSxN,EOSdom_u,EOSdom_h1, &
+  !$OMP                                  present_N2_u,N2_u,slope_x,dzSxN,EOSdom_u,EOSdom_h1, &
   !$OMP                                  present_drdx_u,drdx_u,drdz_u, &
   !$OMP                                  local_open_u_BC,dzu,OBC,use_stanley,OBC_friendly) &
   !$OMP                          private(drdiA,drdiB,drdkL,drdkR,pres_u,T_u,S_u,      &
@@ -468,12 +467,12 @@ subroutine calc_isoneutral_slopes(G, GV, US, h, e, tv, dt_kappa_smooth, use_stan
   enddo ; enddo ! end of j-loop
 
   do i=is,ie
-    GxSpV_v(i) = G_Rho0  !This will be changed if both use_EOS and allocated(tv%SpV_avg) are true
+    GxSpV_v(i) = GV%g_Earth_rho_Bous  !This will be changed if both use_EOS and allocated(tv%SpV_avg) are true
   enddo
   ! Calculate the meridional isopycnal slope.
   !$OMP parallel do default(none) shared(nz,is,ie,js,je,IsdB,use_EOS,G,GV,US,pres,T,S,tv, &
   !$OMP                                  h,h_neglect,e,dz_neglect, &
-  !$OMP                                  h_neglect2,present_N2_v,G_Rho0,N2_v,slope_y,dzSyN,EOSdom_v, &
+  !$OMP                                  h_neglect2,present_N2_v,N2_v,slope_y,dzSyN,EOSdom_v, &
   !$OMP                                  present_drdy_v,drdy_v,drdz_v, &
   !$OMP                                  dzv,local_open_v_BC,OBC,use_stanley,OBC_friendly) &
   !$OMP                          private(drdjA,drdjB,drdkL,drdkR,pres_v,T_v,S_v,      &
