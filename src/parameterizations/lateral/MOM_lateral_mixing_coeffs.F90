@@ -707,7 +707,7 @@ subroutine calc_sqg_struct(h, tv, G, GV, US, CS, dt, MEKE, OBC)
         if (associated(tv%p_surf)) then
           do j=js,je ; do i=is,ie ; p_i(i,j) = tv%p_surf(i,j) ; enddo ; enddo
         endif
-        if (.not.allocated(tv%SpV_avg)) GxSpV = GV%g_Earth / GV%Rho0
+        if (.not.allocated(tv%SpV_avg)) GxSpV = GV%g_Earth_rho_Bous
         do K=2,nz ; do j=js,je
           ! Find the derivatives of density with T and S at the interface.
           do i=is,ie

@@ -204,7 +204,13 @@ subroutine wave_speed(h, tv, G, GV, US, cg1, CS, halo_size, use_ebt_mode, mono_N
   nonBous = .not.(GV%Boussinesq .or. GV%semi_Boussinesq)
   H_to_pres = GV%H_to_RZ * GV%g_Earth
   ! Note that g_Rho0 = H_to_pres / GV%Rho0**2
-  if (.not.nonBous) g_Rho0 = GV%g_Earth*GV%H_to_Z / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%g_Earth_rho_Bous * GV%H_to_Z
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to the expression above but could differ at roundoff,
+    ! and it is also equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2.
+    g_Rho0 = GV%g_Earth*GV%H_to_Z / GV%Rho0
+  endif
   use_EOS = associated(tv%eqn_of_state)
 
   better_est = CS%better_cg1_est
@@ -902,7 +908,13 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
 
   nonBous = .not.(GV%Boussinesq .or. GV%semi_Boussinesq)
   H_to_pres = GV%H_to_RZ * GV%g_Earth
-  if (.not.nonBous) g_Rho0 = GV%g_Earth * GV%H_to_Z / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%g_Earth_rho_Bous * GV%H_to_Z
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to the expression above but could differ at roundoff,
+    ! and it is also equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2.
+    g_Rho0 = GV%g_Earth*GV%H_to_Z / GV%Rho0
+  endif
   use_EOS = associated(tv%eqn_of_state)
 
   if (CS%c1_thresh < 0.0) &

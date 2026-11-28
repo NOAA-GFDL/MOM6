@@ -406,7 +406,12 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
   uDml(:) = 0.0 ; vDml(:) = 0.0
   uDml_slow(:) = 0.0 ; vDml_slow(:) = 0.0
   I4dt = 0.25 / dt
-  g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%H_to_Z * GV%g_Earth_rho_Bous
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2
+    g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  endif
   h_neglect = GV%H_subroundoff
   if (CS%front_length>0.) then
     res_upscale = .true.
@@ -898,7 +903,12 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
 
   I4dt = 0.25 / dt
-  g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%H_to_Z * GV%g_Earth_rho_Bous
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2
+    g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  endif
   h_neglect = GV%H_subroundoff
 
   covTS(:) = 0.0 ! Might be in tv% in the future. Not implemented for the time being.
@@ -1356,7 +1366,12 @@ subroutine mixedlayer_restrat_Zhang23(h, u, v, uhtr, vhtr, tv, dt, h_MLD, G, GV,
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
 
   I4dt = 0.25 / dt
-  g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%H_to_Z * GV%g_Earth_rho_Bous
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2
+    g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  endif
   h_neglect = GV%H_subroundoff
   h_min = GV%Angstrom_H
 
@@ -1889,7 +1904,12 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
   h_min = 0.5*GV%Angstrom_H ! This should be GV%Angstrom_H, but that value would change answers.
   uDml(:)    = 0.0 ; vDml(:) = 0.0
   I4dt       = 0.25 / dt
-  g_Rho0     = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  if (GV%Boussinesq) then
+    g_Rho0 = GV%H_to_Z * GV%g_Earth_rho_Bous
+  elseif (GV%semi_Boussinesq) then
+    ! This is mathematically equivalent to GV%H_to_RZ * GV%g_Earth / GV%Rho0**2
+    g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
+  endif
   vonKar_x_pi2 = CS%vonKar * 9.8696
   use_EOS    = associated(tv%eqn_of_state)
   h_neglect  = GV%H_subroundoff
