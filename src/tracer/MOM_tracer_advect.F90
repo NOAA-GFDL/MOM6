@@ -42,6 +42,11 @@ type, public :: tracer_advect_CS ; private
   integer :: max_iterations        !< Safety limit for completing online tracer transport.
   logical :: halo_transport_bug    !< If true, ignore meridional transports in halo columns when selecting work.
   type(group_pass_type) :: pass_uhr_vhr_t_hprev !< A structure used for group passes
+  integer :: answer_date           !< The vintage of the expressions to use for tracer advection.
+                                   !! Values of 20261231 or below recover the original answers for
+                                   !! PPM tracer advection schemes, while higher values use more
+                                   !! efficient forms of the same expressions that replace divisions
+                                   !! by constants with multiplication by their reciprocals.
   integer :: default_advect_scheme = -1 !< Determines which reconstruction to use
 end type tracer_advect_CS
 
@@ -341,7 +346,7 @@ subroutine advect_tracer(h_end, uhtr, vhtr, OBC, dt, G, GV, US, CS, Reg, x_first
       do k=1,nz ; if (domore_k(k) > 0) then
         ! First, advect zonally.
         call advect_x(Reg%Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
-                      isv, iev, jsv-stencil, jev+stencil, k, G, GV, US, &
+                      isv, iev, jsv-stencil, jev+stencil, k, G, GV, US, CS, &
                       flux_type_ctrl, advect_this_tracer, local_advect_scheme, complete_transport)
       endif ; enddo
 
@@ -349,7 +354,7 @@ subroutine advect_tracer(h_end, uhtr, vhtr, OBC, dt, G, GV, US, CS, Reg, x_first
       do k=1,nz ; if (domore_k(k) > 0) then
         !  Next, advect meridionally.
         call advect_y(Reg%Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
-                      isv, iev, jsv, jev, k, G, GV, US, flux_type_ctrl, advect_this_tracer, &
+                      isv, iev, jsv, jev, k, G, GV, US, CS, flux_type_ctrl, advect_this_tracer, &
                       local_advect_scheme, complete_transport)
 
         ! Update domore_k(k) for the next iteration
@@ -365,7 +370,7 @@ subroutine advect_tracer(h_end, uhtr, vhtr, OBC, dt, G, GV, US, CS, Reg, x_first
       do k=1,nz ; if (domore_k(k) > 0) then
         ! First, advect meridionally.
         call advect_y(Reg%Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
-                      isv-stencil, iev+stencil, jsv, jev, k, G, GV, US, &
+                      isv-stencil, iev+stencil, jsv, jev, k, G, GV, US, CS, &
                       flux_type_ctrl, advect_this_tracer, local_advect_scheme, complete_transport)
       endif ; enddo
 
@@ -373,7 +378,7 @@ subroutine advect_tracer(h_end, uhtr, vhtr, OBC, dt, G, GV, US, CS, Reg, x_first
       do k=1,nz ; if (domore_k(k) > 0) then
         ! Next, advect zonally.
         call advect_x(Reg%Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
-                      isv, iev, jsv, jev, k, G, GV, US, flux_type_ctrl, advect_this_tracer, &
+                      isv, iev, jsv, jev, k, G, GV, US, CS, flux_type_ctrl, advect_this_tracer, &
                       local_advect_scheme, complete_transport)
 
         ! Update domore_k(k) for the next iteration
@@ -441,7 +446,7 @@ end subroutine advect_tracer
 !> This subroutine does 1-d flux-form advection in the zonal direction using
 !! a monotonic piecewise linear scheme.
 subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
-                    is, ie, js, je, k, G, GV, US, flux_type, advect_this_tracer,  &
+                    is, ie, js, je, k, G, GV, US, CS, flux_type, advect_this_tracer,  &
                     advect_schemes, complete_transport)
   type(ocean_grid_type),                     intent(inout) :: G    !< The ocean's grid structure
   type(verticalGrid_type),                   intent(in)    :: GV   !< The ocean's vertical grid structure
@@ -463,6 +468,7 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
   integer,                                   intent(in)    :: je  !< The ending tracer j-index to work on
   integer,                                   intent(in)    :: k   !< The k-level to work on
   type(unit_scale_type),                     intent(in)    :: US  !< A dimensional unit scaling type
+  type(tracer_advect_CS),                    intent(in)    :: CS  !< control structure for module
   integer,                                   intent(in)    :: flux_type !< Indicates whether uhtr, vhtr are the flux
                                                                         !! due to the residual (= 0), resolved (= 1),
                                                                         !! or parameterized (= 2) flow
@@ -502,6 +508,8 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
   real :: dA            ! Difference between the reconstruction tracer edge values [conc]
   real :: mA            ! Average of the reconstruction tracer edge values [conc]
   real :: a6            ! Curvature of the reconstruction tracer values [conc]
+  real, parameter :: C1_3 = 1.0/3.0, C1_6 = 1.0/6.0 ! Two rational constants [nondim]
+  real, parameter :: C2_3 = 2.0/3.0 ! A rational constant [nondim]
   logical :: do_i(SZI_(G),SZJ_(G))     ! If true, work on given points.
   logical :: usePLMslope
   integer :: i, j, m, n, i_up, stencil, ntr_id
@@ -656,22 +664,34 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
             ! Implementation of PPM-H3
             Tp = T_tmp(i_up+1,m) ; Tc = T_tmp(i_up,m) ; Tm = T_tmp(i_up-1,m)
 
-            if (advect_schemes(m) == ADVECT_PPMH3) then
-              aL = ( 5.*Tc + ( 2.*Tm - Tp ) )/6. ! H3 estimate
-              aL = max( min(Tc,Tm), aL) ; aL = min( max(Tc,Tm), aL) ! Bound
-              aR = ( 5.*Tc + ( 2.*Tp - Tm ) )/6. ! H3 estimate
-              aR = max( min(Tc,Tp), aR) ; aR = min( max(Tc,Tp), aR) ! Bound
+            if (CS%answer_date <= 20261231) then
+              if (advect_schemes(m) == ADVECT_PPMH3) then
+                aL = ( 5.*Tc + ( 2.*Tm - Tp ) )/6. ! H3 estimate
+                aL = max( min(Tc,Tm), aL) ; aL = min( max(Tc,Tm), aL) ! Bound
+                aR = ( 5.*Tc + ( 2.*Tp - Tm ) )/6. ! H3 estimate
+                aR = max( min(Tc,Tp), aR) ; aR = min( max(Tc,Tp), aR) ! Bound
+              else
+                aL = 0.5 * ((Tm + Tc) + (slope_x(i_up-1,m) - slope_x(i_up,m)) / 3.)
+                aR = 0.5 * ((Tc + Tp) + (slope_x(i_up,m) - slope_x(i_up+1,m)) / 3.)
+              endif
             else
-              aL = 0.5 * ((Tm + Tc) + (slope_x(i_up-1,m) - slope_x(i_up,m)) / 3.)
-              aR = 0.5 * ((Tc + Tp) + (slope_x(i_up,m) - slope_x(i_up+1,m)) / 3.)
+              if (advect_schemes(m) == ADVECT_PPMH3) then
+                aL = ( 5.*Tc + ( 2.*Tm - Tp ) ) * C1_6 ! H3 estimate
+                aL = max( min(Tc,Tm), aL) ; aL = min( max(Tc,Tm), aL) ! Bound
+                aR = ( 5.*Tc + ( 2.*Tp - Tm ) ) * C1_6 ! H3 estimate
+                aR = max( min(Tc,Tp), aR) ; aR = min( max(Tc,Tp), aR) ! Bound
+              else
+                aL = 0.5 * ((Tm + Tc) + (slope_x(i_up-1,m) - slope_x(i_up,m)) * C1_3)
+                aR = 0.5 * ((Tc + Tp) + (slope_x(i_up,m) - slope_x(i_up+1,m)) * C1_3)
+              endif
             endif
 
             dA = aR - aL ; mA = 0.5*( aR + aL )
             if (G%mask2dCu(I_up,j)*G%mask2dCu(I_up-1,j)*(Tp-Tc)*(Tc-Tm) <= 0.) then
               aL = Tc ; aR = Tc ! PCM for local extrema and boundary cells
-            elseif ( dA*(Tc-mA) > (dA*dA)/6. ) then
+            elseif ( 6.*dA*(Tc-mA) > (dA*dA) ) then
               aL = (3.*Tc) - 2.*aR
-            elseif ( dA*(Tc-mA) < - (dA*dA)/6. ) then
+            elseif ( 6.*dA*(Tc-mA) < - (dA*dA) ) then
               aR = (3.*Tc) - 2.*aL
             endif
 
@@ -679,10 +699,10 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
 
             if (uhh(I) >= 0.0) then
               flux_x(I,j,m) = uhh(I)*( aR - 0.5 * CFL(I) * ( &
-                   ( aR - aL ) - a6 * ( 1. - 2./3. * CFL(I) ) ) )
+                   ( aR - aL ) - a6 * ( 1. - C2_3 * CFL(I) ) ) )
             else
               flux_x(I,j,m) = uhh(I)*( aL + 0.5 * CFL(I) * ( &
-                   ( aR - aL ) + a6 * ( 1. - 2./3. * CFL(I) ) ) )
+                   ( aR - aL ) + a6 * ( 1. - C2_3 * CFL(I) ) ) )
             endif
           enddo
         else ! PLM
@@ -863,7 +883,7 @@ end subroutine advect_x
 !> This subroutine does 1-d flux-form advection using a monotonic piecewise
 !! linear scheme.
 subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
-                    is, ie, js, je, k, G, GV, US, flux_type, advect_this_tracer, &
+                    is, ie, js, je, k, G, GV, US, CS, flux_type, advect_this_tracer, &
                     advect_schemes, complete_transport)
   type(ocean_grid_type),                     intent(inout) :: G    !< The ocean's grid structure
   type(verticalGrid_type),                   intent(in)    :: GV   !< The ocean's vertical grid structure
@@ -885,6 +905,7 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
   integer,                                   intent(in)    :: je  !< The ending tracer j-index to work on
   integer,                                   intent(in)    :: k   !< The k-level to work on
   type(unit_scale_type),                     intent(in)    :: US  !< A dimensional unit scaling type
+  type(tracer_advect_CS),                    intent(in)    :: CS  !< control structure for module
   integer,                                   intent(in)    :: flux_type !< Indicates whether uhtr, vhtr are the flux
                                                                   !! due to the residual (= 0), resolved (= 1),
                                                                   !! or parameterized (= 2) flow
@@ -923,6 +944,8 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
   real :: dA            ! Difference between the reconstruction tracer edge values [conc]
   real :: mA            ! Average of the reconstruction tracer edge values [conc]
   real :: a6            ! Curvature of the reconstruction tracer values [conc]
+  real, parameter :: C1_3 = 1.0/3.0, C1_6 = 1.0/6.0 ! Two rational constants [nondim]
+  real, parameter :: C2_3 = 2.0/3.0 ! A rational constant [nondim]
   logical :: do_j_tr(SZJ_(G))   ! If true, calculate the tracer profiles.
   logical :: do_i(SZI_(G), SZJ_(G))     ! If true, work on given points.
   logical :: usePLMslope
@@ -1092,22 +1115,34 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
             ! Implementation of PPM-H3
             Tp = T_tmp(i,m,j_up+1) ; Tc = T_tmp(i,m,j_up) ; Tm = T_tmp(i,m,j_up-1)
 
-            if (advect_schemes(m) == ADVECT_PPMH3) then
-              aL = ( 5.*Tc + ( 2.*Tm - Tp ) )/6. ! H3 estimate
-              aL = max( min(Tc,Tm), aL) ; aL = min( max(Tc,Tm), aL) ! Bound
-              aR = ( 5.*Tc + ( 2.*Tp - Tm ) )/6. ! H3 estimate
-              aR = max( min(Tc,Tp), aR) ; aR = min( max(Tc,Tp), aR) ! Bound
+            if (CS%answer_date <= 20261231) then
+              if (advect_schemes(m) == ADVECT_PPMH3) then
+                aL = ( 5.*Tc + ( 2.*Tm - Tp ) )/6. ! H3 estimate
+                aL = max( min(Tc,Tm), aL) ; aL = min( max(Tc,Tm), aL) ! Bound
+                aR = ( 5.*Tc + ( 2.*Tp - Tm ) )/6. ! H3 estimate
+                aR = max( min(Tc,Tp), aR) ; aR = min( max(Tc,Tp), aR) ! Bound
+              else
+                aL = 0.5 * ((Tm + Tc) + (slope_y(i,m,j_up-1) - slope_y(i,m,j_up)) / 3.)
+                aR = 0.5 * ((Tc + Tp) + (slope_y(i,m,j_up) - slope_y(i,m,j_up+1)) / 3.)
+              endif
             else
-              aL = 0.5 * ((Tm + Tc) + (slope_y(i,m,j_up-1) - slope_y(i,m,j_up)) / 3.)
-              aR = 0.5 * ((Tc + Tp) + (slope_y(i,m,j_up) - slope_y(i,m,j_up+1)) / 3.)
+              if (advect_schemes(m) == ADVECT_PPMH3) then
+                aL = ( 5.*Tc + ( 2.*Tm - Tp ) ) * C1_6 ! H3 estimate
+                aL = max( min(Tc,Tm), aL) ; aL = min( max(Tc,Tm), aL) ! Bound
+                aR = ( 5.*Tc + ( 2.*Tp - Tm ) ) * C1_6 ! H3 estimate
+                aR = max( min(Tc,Tp), aR) ; aR = min( max(Tc,Tp), aR) ! Bound
+              else
+                aL = 0.5 * ((Tm + Tc) + (slope_y(i,m,j_up-1) - slope_y(i,m,j_up)) * C1_3)
+                aR = 0.5 * ((Tc + Tp) + (slope_y(i,m,j_up) - slope_y(i,m,j_up+1)) * C1_3)
+              endif
             endif
 
             dA = aR - aL ; mA = 0.5*( aR + aL )
             if (G%mask2dCv(i,J_up)*G%mask2dCv(i,J_up-1)*(Tp-Tc)*(Tc-Tm) <= 0.) then
               aL = Tc ; aR = Tc ! PCM for local extrema and boundary cells
-            elseif ( dA*(Tc-mA) > (dA*dA)/6. ) then
+            elseif ( 6.*dA*(Tc-mA) > (dA*dA) ) then
               aL = (3.*Tc) - 2.*aR
-            elseif ( dA*(Tc-mA) < - (dA*dA)/6. ) then
+            elseif ( 6.*dA*(Tc-mA) < - (dA*dA) ) then
               aR = (3.*Tc) - 2.*aL
             endif
 
@@ -1115,10 +1150,10 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
 
             if (vhh(i,J) >= 0.0) then
               flux_y(i,m,J) = vhh(i,J)*( aR - 0.5 * CFL(i) * ( &
-                   ( aR - aL ) - a6 * ( 1. - 2./3. * CFL(I) ) ) )
+                   ( aR - aL ) - a6 * ( 1. - C2_3 * CFL(I) ) ) )
             else
               flux_y(i,m,J) = vhh(i,J)*( aL + 0.5 * CFL(i) * ( &
-                   ( aR - aL ) + a6 * ( 1. - 2./3. * CFL(I) ) ) )
+                   ( aR - aL ) + a6 * ( 1. - C2_3 * CFL(I) ) ) )
             endif
           enddo
         else ! PLM
@@ -1324,6 +1359,7 @@ subroutine tracer_advect_init(Time, G, US, param_file, diag, CS)
 # include "version_variable.h"
   character(len=40)  :: mdl = "MOM_tracer_advect" ! This module's name.
   character(len=256) :: mesg    ! Message for error messages.
+  ! integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags.
   logical :: enable_bugs ! If true, keep answer-changing bugs enabled by default.
 
   if (associated(CS)) then
@@ -1358,18 +1394,25 @@ subroutine tracer_advect_init(Time, G, US, param_file, diag, CS)
   call get_param(param_file, mdl, "TRACER_ADVECTION_SCHEME", mesg, &
           desc="The horizontal transport scheme for tracers:\n"//&
           trim(TracerAdvectionSchemeDoc), default='PLM')
+  ! call get_param(param_file, mdl, "DEFAULT_ANSWER_DATE", default_answer_date, &
+  !         "This sets the default value for the various _ANSWER_DATE parameters.", &
+  !         default=99991231)
+  call get_param(param_file, mdl, "TRACER_ADVECT_ANSWER_DATE", CS%answer_date, &
+          "The vintage of the expressions to use for tracer advection.  "//&
+          "Values of 20261231 or below recover the original answers for PPM tracer advection "//&
+          "schemes, while higher values use more efficient forms of the same expressions "//&
+          "that replace divisions by constants with multiplication by their reciprocals.", &
+          default=20261231) !### Change to default=default_answer_date
 
   ! Get the integer value of the tracer scheme
   call set_tracer_advect_scheme(CS%default_advect_scheme, mesg)
 
   if (CS%default_advect_scheme == ADVECT_PPMH3) then
-      call get_param(param_file, mdl, "USE_HUYNH_STENCIL_BUG", &
-        CS%useHuynhStencilBug, &
-        desc="If true, use a stencil width of 2 in PPM:H3 tracer advection. " &
-        // "This is incorrect and will produce regressions in certain " &
-        // "configurations, but may be required to reproduce results in " &
-        // "legacy simulations.", &
-        default=.false.)
+    call get_param(param_file, mdl, "USE_HUYNH_STENCIL_BUG", CS%useHuynhStencilBug, &
+            desc="If true, use a stencil width of 2 in PPM:H3 tracer advection. "//&
+            "This is incorrect and will produce regressions in certain configurations, "//&
+            "but may be required to reproduce results in legacy simulations.", &
+            default=.false.)
   endif
 
   id_clock_advect = cpu_clock_id('(Ocean advect tracer)', grain=CLOCK_MODULE)
