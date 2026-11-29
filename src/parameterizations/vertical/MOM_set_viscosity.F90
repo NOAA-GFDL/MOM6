@@ -119,14 +119,14 @@ type, public :: set_visc_CS ; private
                             !! non-commuting conversion of mean tideamp to mean ustar**3 [nondim]
   logical :: concave_trigonometric_L  !< If true, use trigonometric expressions to determine the
                             !! fractional open interface lengths for concave topography.
-  integer :: answer_date    !< The vintage of the order of arithmetic and expressions
-                            !! in the set viscosity calculations.  Values below
-                            !! 20190101 recover the answers from the end of 2018,
-                            !! while higher values use updated and more robust forms
-                            !! of the same expressions.  Values below 20260704 use
-                            !! the non-reproducible power operator in place of
-                            !! cuberoot() when finding the open distances with
-                            !! CHANNEL_DRAG.
+  integer :: answer_date    !< The vintage of the order of arithmetic and expressions in the set
+                            !! viscosity calculations.  Values below 20190101 recover the answers
+                            !! from the end of 2018, while higher values use updated and more robust
+                            !! forms of the same expressions.  Values below 20260704 use the
+                            !! non-reproducible power operator in place of cuberoot() when finding
+                            !! the open distances with CHANNEL_DRAG.  Values above 20261231 replace
+                            !! several divisions with multiplications by reciprocals and avoid an
+                            !! expression with multiple divisions.
   logical :: debug          !< If true, write verbose checksums for debugging purposes.
   logical :: BBL_use_tidal_bg !< If true, use a tidal background amplitude for the bottom velocity
                             !! when computing the bottom stress.
@@ -707,25 +707,31 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
           ustar(i) = cdrag_sqrt_H_RL * CS%drag_bg_vel * (hwtot / SpV_htot)
         elseif (allocated(tv%SpV_avg)) then ! (.not.CS%linear_drag)
           ustar(i) = cdrag_sqrt_H_RL * hutot / SpV_htot
-        else ! (.not.CS%linear_drag .and. .not.allocated(tv%SpV_avg))
+        elseif (CS%answer_date <= 20261231) then
           ustar(i) = cdrag_sqrt_H * hutot / hwtot
+        else ! (.not.CS%linear_drag .and. .not.allocated(tv%SpV_avg))
+          ustar(i) = cdrag_sqrt_H * hutot * I_hwtot
         endif
 
         umag_avg(i) = hutot * I_hwtot
         h_bbl_drag(i) = hwtot
         dz_bbl_drag(i) = dzwtot
 
-        if (use_BBL_EOS) then ; if (hwtot > 0.0) then
-          T_EOS(i) = Thtot/hwtot ; S_EOS(i) = Shtot/hwtot
+        if (use_BBL_EOS) then
+          if ((CS%answer_date <= 20261231) .and. (hwtot > 0.0)) then
+            T_EOS(i) = Thtot/hwtot ; S_EOS(i) = Shtot/hwtot
+          else
+            T_EOS(i) = Thtot * I_hwtot ; S_EOS(i) = Shtot * I_hwtot
+          endif
         else
           T_EOS(i) = 0.0 ; S_EOS(i) = 0.0
-        endif ; endif
+        endif
 
         ! Diagnostic BBL flow speed at u- and v-points.
         if (CS%id_bbl_u>0 .and. m==1) then
-          if (hwtot > 0.0) CS%bbl_u(I,j) = hutot/hwtot
+          CS%bbl_u(I,j) = hutot * I_hwtot
         elseif (CS%id_bbl_v>0 .and. m==2) then
-          if (hwtot > 0.0) CS%bbl_v(i,J) = hutot/hwtot
+          CS%bbl_v(i,J) = hutot * I_hwtot
         endif
 
       endif ; enddo
@@ -897,9 +903,8 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
       !   xp = 1/2 + sqrt( 1/4 + (2 f h_N/u*)^2 )
       ! To avoid dividing by zero if u*=0 then
       !   xp u* = 1/2 u* + sqrt( 1/4 u*^2 + (2 f h_N)^2 )
-      if (CS%cdrag * u2_bg(i) <= 0.0) then
-        ! This avoids NaNs and overflows, and could be used in all cases,
-        ! but is not bitwise identical to the current code.
+      if ((CS%cdrag * u2_bg(i) <= 0.0) .or. (CS%answer_date > 20261231)) then
+        ! This avoids NaNs and overflows, and can be used in all cases.
         ustH = ustar(i) ; root = sqrt(0.25*ustH**2 + (htot*C2f)**2)
         if (dztot*ustH <= (CS%BBL_thick_min+dz_neglect) * (0.5*ustH + root)) then
           bbl_thick = CS%BBL_thick_min
@@ -2055,6 +2060,7 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   real :: htot_vel  ! Sum of the layer thicknesses up to some point [H ~> m or kg m-2].
   real :: hwtot     ! Sum of the thicknesses used to calculate
                     ! the near-bottom velocity magnitude [H ~> m or kg m-2].
+  real :: I_hwtot   ! The Adcroft reciprocal of hwtot [H-1 ~> m-1 or m2 kg-1].
   real :: hutot     ! Running sum of thicknesses times the velocity
                     ! magnitudes [H L T-1 ~> m2 s-1 or kg m-1 s-1].
   real :: hweight   ! The thickness of a layer that is within Hbbl
@@ -2276,8 +2282,13 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
                   visc%nkml_visc_u(I,j) = real(k_massive(I))
                   do_i(I) = .false.
                 elseif (RiBulk * Uh2 <= (htot(I) + hlay)**2 * gHprime) then
-                  visc%nkml_visc_u(I,j) = real(k-1) + &
-                    ( sqrt(RiBulk * Uh2 / gHprime) - htot(I) ) / hlay
+                  if (CS%answer_date <= 20261231) then
+                    visc%nkml_visc_u(I,j) = real(k-1) + &
+                      ( sqrt(RiBulk * Uh2 / gHprime) - htot(I) ) / hlay
+                  else
+                    visc%nkml_visc_u(I,j) = real(k-1) + &
+                      ( sqrt(RiBulk * Uh2 / gHprime) - htot(I) ) * (2.0*I_2hlay)
+                  endif
                   do_i(I) = .false.
                 endif
               endif
@@ -2369,21 +2380,32 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
           endif
         enddo ; endif
 
+        ! Find the Adcroft reciprocal of the total thickness weights
+        if (use_EOS .or. .not.CS%linear_drag) then
+          I_hwtot = 0.0 ; if ((hwtot > 0.0) .and. (CS%answer_date > 20261231)) I_hwtot = 1.0 / hwtot
+        endif
+
         if ((hwtot <= 0.0) .or. (CS%linear_drag .and. .not.allocated(tv%SpV_avg))) then
           ustar(I) = cdrag_sqrt_H * CS%drag_bg_vel
         elseif (CS%linear_drag .and. allocated(tv%SpV_avg)) then
           ustar(I) = cdrag_sqrt_H_RL * CS%drag_bg_vel * (hwtot / SpV_htot(I))
         elseif (allocated(tv%SpV_avg)) then ! (.not.CS%linear_drag)
           ustar(I) = cdrag_sqrt_H_RL * hutot / SpV_htot(I)
-        else ! (.not.CS%linear_drag .and. .not.allocated(tv%SpV_avg))
+        elseif (CS%answer_date <= 20261231) then
           ustar(I) = cdrag_sqrt_H * hutot / hwtot
+        else ! (.not.CS%linear_drag .and. .not.allocated(tv%SpV_avg))
+          ustar(I) = cdrag_sqrt_H * hutot * I_hwtot
         endif
 
-        if (use_EOS) then ; if (hwtot > 0.0) then
-          T_EOS(I) = Thtot(I)/hwtot ; S_EOS(I) = Shtot(I)/hwtot
+        if (use_EOS) then
+          if ((CS%answer_date <= 20261231) .and. (hwtot > 0.0)) then
+            T_EOS(i) = Thtot(i)/hwtot ; S_EOS(i) = Shtot(i)/hwtot
+          else
+            T_EOS(i) = Thtot(i) * I_hwtot ; S_EOS(i) = Shtot(i) * I_hwtot
+          endif
         else
           T_EOS(I) = 0.0 ; S_EOS(I) = 0.0
-        endif ; endif
+        endif
         ! if (allocated(tv%SpV_avg)) SpV_av(I) = SpVhtot(I) / hwtot
       endif ; enddo ! I-loop
 
@@ -2555,8 +2577,13 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
                   visc%nkml_visc_v(i,J) = real(k_massive(i))
                   do_i(i) = .false.
                 elseif (RiBulk * Uh2 <= (htot(i) + hlay)**2 * gHprime) then
-                  visc%nkml_visc_v(i,J) = real(k-1) + &
-                    ( sqrt(RiBulk * Uh2 / gHprime) - htot(i) ) / hlay
+                  if (CS%answer_date <= 20261231) then
+                    visc%nkml_visc_v(i,J) = real(k-1) + &
+                        ( sqrt(RiBulk * Uh2 / gHprime) - htot(i) ) / hlay
+                  else
+                    visc%nkml_visc_v(i,J) = real(k-1) + &
+                        ( sqrt(RiBulk * Uh2 / gHprime) - htot(i) ) * (2.0*I_2hlay)
+                  endif
                   do_i(i) = .false.
                 endif
               endif
@@ -2648,21 +2675,30 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
           endif
         enddo ; endif
 
+        ! Find the Adcroft reciprocal of the total thickness weights
+        I_hwtot = 0.0 ; if ((hwtot > 0.0) .and. (CS%answer_date > 20261231)) I_hwtot = 1.0 / hwtot
+
         if ((hwtot <= 0.0) .or. (CS%linear_drag .and. .not.allocated(tv%SpV_avg))) then
           ustar(i) = cdrag_sqrt_H * CS%drag_bg_vel
         elseif (CS%linear_drag .and. allocated(tv%SpV_avg)) then
           ustar(i) = cdrag_sqrt_H_RL * CS%drag_bg_vel * (hwtot / SpV_htot(i))
         elseif (allocated(tv%SpV_avg)) then ! (.not.CS%linear_drag)
           ustar(i) = cdrag_sqrt_H_RL * hutot / SpV_htot(i)
-        else ! (.not.CS%linear_drag .and. .not.allocated(tv%SpV_avg))
+        elseif (CS%answer_date <= 20261231) then
           ustar(i) = cdrag_sqrt_H * hutot / hwtot
+        else ! (.not.CS%linear_drag .and. .not.allocated(tv%SpV_avg))
+          ustar(i) = cdrag_sqrt_H * hutot * I_hwtot
         endif
 
-        if (use_EOS) then ; if (hwtot > 0.0) then
-          T_EOS(i) = Thtot(i)/hwtot ; S_EOS(i) = Shtot(i)/hwtot
+        if (use_EOS) then
+          if ((CS%answer_date <= 20261231) .and. (hwtot > 0.0)) then
+            T_EOS(i) = Thtot(i)/hwtot ; S_EOS(i) = Shtot(i)/hwtot
+          else
+            T_EOS(i) = Thtot(i) * I_hwtot ; S_EOS(i) = Shtot(i) * I_hwtot
+          endif
         else
           T_EOS(i) = 0.0 ; S_EOS(i) = 0.0
-        endif ; endif
+        endif
       endif ; enddo ! I-loop
 
       if (use_EOS) then
@@ -3028,16 +3064,14 @@ subroutine set_visc_init(Time, G, GV, US, param_file, diag, visc, CS, restart_CS
                  "This sets the default value for the various _ANSWER_DATE parameters.", &
                  default=99991231)
   call get_param(param_file, mdl, "SET_VISC_ANSWER_DATE", CS%answer_date, &
-                 "The vintage of the order of arithmetic and expressions " // &
-                 "in the set viscosity calculations.  Values below " // &
-                 "20190101 recover the answers from the end of 2018, " // &
-                 "while higher values use updated and more robust forms " // &
-                 "of the same expressions.  Values below 20260704 use " // &
-                 "the non-reproducible power operator in place of " // &
-                 "cuberoot() when finding the open distances with " // &
-                 "CHANNEL_DRAG.", &
-                 default=min(20260703,default_answer_date), &
-                 do_not_log=.not.GV%Boussinesq)
+                 "The vintage of the order of arithmetic and expressions in the set viscosity "//&
+                 "calculations.  Values below 20190101 recover the answers from the end of "//&
+                 "2018, while higher values use updated and more robust forms of the same "//&
+                 "expressions.  Values below 20260704 use the non-reproducible power operator "//&
+                 "in place of cuberoot() when finding the open distances with CHANNEL_DRAG.  "//&
+                 "Values above 20261231 replace several divisions with multiplications by "//&
+                 "reciprocals and avoid an expression with multiple divisions.", &
+                 default=min(20260703, default_answer_date))
   if (.not.GV%Boussinesq) CS%answer_date = max(CS%answer_date, 20230701)
   call get_param(param_file, mdl, "BOTTOMDRAGLAW", CS%bottomdraglaw, &
                  "If true, the bottom stress is calculated with a drag "//&
