@@ -53,6 +53,9 @@ type, public :: wave_speed_CS ; private
                                        !! are simply reported as 0 [L T-1 ~> m s-1].  A non-negative
                                        !! value must be specified via a call to wave_speed_init for
                                        !! the subroutine wave_speeds to be used (but not wave_speed).
+  logical :: wave_speeds_indexing_bug = .false. !< If true, recover a bug in wave_speeds where
+                                       !! higher-mode outputs (u_struct_bot, u_struct_max, int_U2,
+                                       !! int_w2, int_N2w2) are stored at index m instead of m+1.
   type(remapping_CS) :: remap_2018_CS  !< Used for vertical remapping when calculating equivalent barotropic
                                        !! mode structure for answer dates below 20190101.
   type(remapping_CS) :: remap_CS       !< Used for vertical remapping when calculating equivalent barotropic
@@ -876,7 +879,7 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
   logical :: sub_rootfound ! if true, subdivision has located root
   integer :: kc         ! The number of layers in the column after merging
   integer :: sub, sub_it
-  integer :: i, j, k, k2, itt, is, ie, js, je, nz, iint, m, halo
+  integer :: i, j, k, k2, itt, is, ie, js, je, nz, iint, m, m_idx, halo
   real, dimension(SZK_(GV)+1) ::  modal_structure !< Normalized model structure [nondim]
   real, dimension(SZK_(GV)) ::  modal_structure_fder !< Normalized model structure [Z-1 ~> m-1]
   real :: mode_struct(SZK_(GV)+1) ! The mode structure [nondim], but it is also temporarily
@@ -932,9 +935,11 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
   w_struct(:,:,:,:) = 0.0
 
   min_h_frac = tol_Hfrac / real(nz)
-  !$OMP parallel do default(private) shared(is,ie,js,je,nz,h,G,GV,US,CS,use_EOS,nonBous, &
-  !$OMP                                     min_h_frac,H_to_pres,tv,cn,g_Rho0,nmodes,cg1_min2, &
-  !$OMP                                     better_est,tol_solve,tol_merge,c2_scale)
+  !$OMP parallel do default(private) shared(is,ie,js,je,nz,halo,h,G,GV,US,CS,use_EOS,nonBous, &
+  !$OMP                                     min_h_frac,H_to_pres,tv,cn,w_struct,u_struct, &
+  !$OMP                                     u_struct_max,u_struct_bot,Nb,int_w2,int_U2,int_N2w2, &
+  !$OMP                                     g_Rho0,nmodes,cg1_min2,better_est,tol_solve, &
+  !$OMP                                     tol_merge,c2_scale)
   do j=js,je
     !   First merge very thin layers with the one above (or below if they are
     ! at the top).  This also transposes the row order so that columns can
@@ -1503,9 +1508,15 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
                   mode_struct_fder(k) = mode_struct_fder(kc)
                 enddo
 
+                if (CS%wave_speeds_indexing_bug) then
+                  m_idx = m
+                else
+                  m_idx = m + 1
+                endif
+
                 ! now save maximum value and bottom value
-                u_struct_bot(i,j,m) = mode_struct_fder(kc)
-                u_struct_max(i,j,m) = maxval(abs(mode_struct_fder(1:kc)))
+                u_struct_bot(i,j,m_idx) = mode_struct_fder(kc)
+                u_struct_max(i,j,m_idx) = maxval(abs(mode_struct_fder(1:kc)))
 
                 ! Calculate terms for vertically integrated energy equation
                 do k=1,kc
@@ -1517,14 +1528,14 @@ subroutine wave_speeds(h, tv, G, GV, US, nmodes, cn, CS, w_struct, u_struct, u_s
 
                 ! sum over layers for integral of quantities defined at layer points
                 do k=1,kc
-                  int_U2(i,j,m) = int_U2(i,j,m) + mode_struct_fder_sq(k) * Hc(k)
+                  int_U2(i,j,m_idx) = int_U2(i,j,m_idx) + mode_struct_fder_sq(k) * Hc(k)
                 enddo
 
                 ! vertical integration with Trapezoidal rule for quantities on interfaces
                 do K=1,kc
-                  int_w2(i,j,m) = int_w2(i,j,m) + 0.5*(mode_struct_sq(K)+mode_struct_sq(K+1)) * Hc(k)
-                  int_N2w2(i,j,m) = int_N2w2(i,j,m) + 0.5*(mode_struct_sq(K)*N2(K) + &
-                                                           mode_struct_sq(K+1)*N2(K+1)) * Hc(k)
+                  int_w2(i,j,m_idx) = int_w2(i,j,m_idx) + 0.5*(mode_struct_sq(K)+mode_struct_sq(K+1)) * Hc(k)
+                  int_N2w2(i,j,m_idx) = int_N2w2(i,j,m_idx) + 0.5*(mode_struct_sq(K)*N2(K) + &
+                                                                   mode_struct_sq(K+1)*N2(K+1)) * Hc(k)
                 enddo
 
                 ! for w (diag) interpolate onto all interfaces
@@ -1610,7 +1621,7 @@ end subroutine tridiag_det
 !> Initialize control structure for MOM_wave_speed
 subroutine wave_speed_init(CS, GV, use_ebt_mode, mono_N2_column_fraction, mono_N2_depth, remap_answers_2018, &
                            remap_answer_date, better_speed_est, om4_remap_via_sub_cells, &
-                           min_speed, wave_speed_tol, c1_thresh)
+                           min_speed, wave_speed_tol, c1_thresh, wave_speeds_indexing_bug)
   type(wave_speed_CS), intent(inout) :: CS  !< Wave speed control struct
   type(verticalGrid_type), intent(in) :: GV !< Vertical grid structure
   logical, optional, intent(in) :: use_ebt_mode  !< If true, use the equivalent
@@ -1640,6 +1651,9 @@ subroutine wave_speed_init(CS, GV, use_ebt_mode, mono_N2_column_fraction, mono_N
                                        !! below which all higher mode speeds are not calculated but are
                                        !! simply reported as 0 [L T-1 ~> m s-1].  A non-negative value
                                        !! must be specified for wave_speeds to be used (but not wave_speed).
+  logical, optional, intent(in) :: wave_speeds_indexing_bug !< If true, recover a bug in wave_speeds
+                                       !! where higher-mode outputs (u_struct_bot, u_struct_max, int_U2,
+                                       !! int_w2, int_N2w2) are stored at index m instead of m+1.
 
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -1654,7 +1668,7 @@ subroutine wave_speed_init(CS, GV, use_ebt_mode, mono_N2_column_fraction, mono_N
                             mono_N2_depth=mono_N2_depth, better_speed_est=better_speed_est, &
                             min_speed=min_speed, wave_speed_tol=wave_speed_tol, &
                             remap_answers_2018=remap_answers_2018, remap_answer_date=remap_answer_date, &
-                            c1_thresh=c1_thresh)
+                            c1_thresh=c1_thresh, wave_speeds_indexing_bug=wave_speeds_indexing_bug)
 
   ! The following remapping is only used for wave_speed with pre-2019 answers.
   if (CS%remap_answer_date < 20190101) &
@@ -1673,7 +1687,8 @@ end subroutine wave_speed_init
 
 !> Sets internal parameters for MOM_wave_speed
 subroutine wave_speed_set_param(CS, use_ebt_mode, mono_N2_column_fraction, mono_N2_depth, remap_answers_2018, &
-                                remap_answer_date, better_speed_est, min_speed, wave_speed_tol, c1_thresh)
+                                remap_answer_date, better_speed_est, min_speed, wave_speed_tol, c1_thresh, &
+                                wave_speeds_indexing_bug)
   type(wave_speed_CS), intent(inout)  :: CS
                                       !< Control structure for MOM_wave_speed
   logical, optional, intent(in) :: use_ebt_mode  !< If true, use the equivalent
@@ -1701,6 +1716,9 @@ subroutine wave_speed_set_param(CS, use_ebt_mode, mono_N2_column_fraction, mono_
                                        !! below which all higher mode speeds are not calculated but are
                                        !! simply reported as 0 [L T-1 ~> m s-1].  A non-negative value
                                        !! must be specified for wave_speeds to be used (but not wave_speed).
+  logical, optional, intent(in) :: wave_speeds_indexing_bug !< If true, recover a bug in wave_speeds
+                                       !! where higher-mode outputs (u_struct_bot, u_struct_max, int_U2,
+                                       !! int_w2, int_N2w2) are stored at index m instead of m+1.
 
   if (present(use_ebt_mode)) CS%use_ebt_mode = use_ebt_mode
   if (present(mono_N2_column_fraction)) CS%mono_N2_column_fraction = mono_N2_column_fraction
@@ -1717,6 +1735,7 @@ subroutine wave_speed_set_param(CS, use_ebt_mode, mono_N2_column_fraction, mono_
   if (present(min_speed)) CS%min_speed2 = min_speed**2
   if (present(wave_speed_tol)) CS%wave_speed_tol = wave_speed_tol
   if (present(c1_thresh)) CS%c1_thresh = c1_thresh
+  if (present(wave_speeds_indexing_bug)) CS%wave_speeds_indexing_bug = wave_speeds_indexing_bug
 
 end subroutine wave_speed_set_param
 

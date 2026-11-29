@@ -3522,6 +3522,8 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
   logical :: om4_remap_via_sub_cells ! Use the OM4-era ramap_via_sub_cells for calculating the EBT structure
   logical :: enable_bugs  ! If true, the defaults for recently added bug-fix flags are set to
                           ! recreate the bugs, or if false bugs are only used if actively selected.
+  logical :: wave_speeds_indexing_bug ! If true, recover a bug in wave_speeds where higher-mode
+                          ! properties are stored at index m instead of m+1.
   real    :: IGW_c1_thresh ! A threshold first mode internal wave speed below which all higher
                  ! mode speeds are not calculated but simply assigned a speed of 0 [L T-1 ~> m s-1].
   real    :: kappa_h2_factor    ! A roughness scaling factor [nondim]
@@ -3783,6 +3785,12 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
                  "mode speeds are not calculated but are simply reported as 0.  This must be "//&
                  "non-negative for the wave_speeds routine to be used.", &
                  units="m s-1", default=0.01, scale=US%m_s_to_L_T)
+  call get_param(param_file, mdl, "WAVE_SPEEDS_INDEXING_BUG", wave_speeds_indexing_bug, &
+                 "If true, recover a bug that stores higher-mode properties "//&
+                 "(u_struct_bot, u_struct_max, int_U2, int_w2, int_N2w2) in wave_speeds "//&
+                 "one mode index too low (at m instead of m+1), corrupting lower modes "//&
+                 "and leaving the highest mode zero.", &
+                 default=enable_bugs)
   call get_param(param_file, mdl, "REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
                  do_not_log=.true., default=.true.)
   call get_param(param_file, mdl, "INTWAVE_REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
@@ -4233,7 +4241,8 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
 
   ! Initialize the module that calculates the wave speeds.
   call wave_speed_init(CS%wave_speed, GV, c1_thresh=IGW_c1_thresh, &
-                       om4_remap_via_sub_cells=om4_remap_via_sub_cells)
+                       om4_remap_via_sub_cells=om4_remap_via_sub_cells, &
+                       wave_speeds_indexing_bug=wave_speeds_indexing_bug)
 
 end subroutine internal_tides_init
 
