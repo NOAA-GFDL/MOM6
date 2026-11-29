@@ -136,7 +136,7 @@ subroutine remapping_set_param(CS, remapping_scheme, boundary_extrapolation,  &
 
   if (present(remapping_scheme)) then
     call setReconstructionType( remapping_scheme, CS )
-    if (index(trim(remapping_scheme),'C_')>0) then
+    if (index(uppercase(trim(remapping_scheme)),'C_')>0) then
       if (present(nk)) then
         call new_recon1d(CS%reconstruction, remapping_scheme, nk, h_neglect=h_neglect)
       else
