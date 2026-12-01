@@ -139,7 +139,8 @@ subroutine remapping_set_param(CS, remapping_scheme, boundary_extrapolation,  &
     call setReconstructionType( remapping_scheme, CS )
     if (index(uppercase(trim(remapping_scheme)),'C_')>0) then
       if (present(nk)) then
-        call new_recon1d(CS%reconstruction, remapping_scheme, nk, h_neglect=h_neglect)
+        call new_recon1d(CS%reconstruction, remapping_scheme, nk, h_neglect=h_neglect, &
+                         h_neglect_edge=h_neglect_edge)
       else
         call MOM_error( FATAL, 'MOM_remapping, remapping_set_param: '//&
            'Using the Recon1d class for remapping requires nk to be passed' )
@@ -276,9 +277,18 @@ subroutine remapping_core_h(CS, n0, h0, u0, n1, h1, u1, net_err, PCM_cell)
     ! Loop over each target cell summing the integrals from sub-cells within the target cell.
     ! Uses: itgt_start, itgt_end, h1, h_sub, uh_sub, u_sub
     ! Sets: u1, uh_err
-    call remap_sub_to_tgt_grid(n0, n1, h1, h_sub, u_sub, uh_sub, itgt_start, itgt_end, &
-                               CS%force_bounds_in_target, CS%better_force_bounds_in_target, &
-                               CS%offset_tgt_summation, u1, uh_err)
+    if (CS%better_force_bounds_in_target .or. CS%offset_tgt_summation .or. &
+        .not.CS%reconstruction%follows_om4_options) then
+      call remap_sub_to_tgt_grid(n0, n1, h1, h_sub, u_sub, uh_sub, itgt_start, itgt_end, &
+                                 CS%force_bounds_in_target, CS%better_force_bounds_in_target, &
+                                 CS%offset_tgt_summation, u1, uh_err)
+    else
+      ! For the reconstructions that reproduce the OM4-era schemes, without the newer options the
+      ! summation is the same as for the OM4-era schemes, and uses the same code so that the answers
+      ! are identical even with optimizations that do not preserve the order of arithmetic
+      call remap_sub_to_tgt_grid_om4(n0, n1, h1, h_sub, u_sub, uh_sub, itgt_start, itgt_end, &
+                                     CS%force_bounds_in_target, u1, uh_err)
+    endif
 
     ! Include the error remapping from source to sub-cells in the estimate of total remapping error
     uh_err = uh_err + u02_err
