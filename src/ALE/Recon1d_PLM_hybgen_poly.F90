@@ -5,14 +5,17 @@
 !> Piecewise Linear Method 1D reconstruction ported from "hybgen" module in Hycom, reproducing
 !! the OM4-era evaluation of the reconstruction.
 !!
-!! This extends recon1d_plm_hybgen and differs only in average(), which uses the same expressions
-!! as the OM4-era function mom_remapping::average_value_ppoly() so that the answers are bitwise
-!! identical to REMAPPING_SCHEME="PLM_HYBGEN". These expressions, the polynomial form for an
-!! interval and the nearer edge for a vanishing interval (xa=xb), are not reflection symmetric,
-!! unlike those of recon1d_plm_hybgen.
+!! This extends recon1d_plm_hybgen and differs in reconstruct(), which calls the OM4-era
+!! mom_hybgen_remap::hybgen_plm_coefs(), and in average(), which uses the same expressions
+!! as the OM4-era function polynomial_functions::average_value_ppoly(), so that the answers are bitwise
+!! identical to REMAPPING_SCHEME="PLM_HYBGEN", including with optimizations that do not preserve
+!! the order of arithmetic. The expressions of average(), the polynomial form for an interval and
+!! the nearer edge for a vanishing interval (xa=xb), are not reflection symmetric, unlike those
+!! of recon1d_plm_hybgen.
 module Recon1d_PLM_hybgen_poly
 
 use Recon1d_PLM_hybgen, only : PLM_hybgen
+use MOM_hybgen_remap, only : hybgen_plm_coefs
 
 implicit none ; private
 
@@ -22,7 +25,7 @@ public PLM_hybgen_poly
 !!
 !! The source for the methods ultimately used by this class are:
 !! - init()                    *locally defined
-!! - reconstruct()          -> recon1d_plm_hybgen.reconstruct()
+!! - reconstruct()             *locally defined
 !! - average()                 *locally defined
 !! - f()                    -> recon1d_plm_hybgen.f()
 !! - dfdx()                 -> recon1d_plm_hybgen.dfdx()
@@ -38,6 +41,8 @@ type, extends (PLM_hybgen) :: PLM_hybgen_poly
 contains
   !> Implementation of the PLM_hybgen_poly initialization
   procedure :: init => init
+  !> Implementation of the PLM_hybgen_poly reconstruction
+  procedure :: reconstruct => reconstruct
   !> Implementation of the PLM_hybgen_poly average over an interval [A]
   procedure :: average => average
 
@@ -60,10 +65,38 @@ subroutine init(this, n, h_neglect, check)
 
 end subroutine init
 
+!> Calculate a 1D PLM reconstruction using the OM4-era hybgen_plm_coefs()
+!!
+!! The slopes and edge values are calculated with the same code as for
+!! REMAPPING_SCHEME="PLM_HYBGEN" in mom_remapping::build_reconstructions_1d().
+!! If the OM4-era code is retired, the routines called here should be moved rather than copied
+!! or rewritten, keeping their module boundaries, because copies can compile differently.
+subroutine reconstruct(this, h, u)
+  class(PLM_hybgen_poly), intent(inout) :: this !< This reconstruction
+  real,          intent(in)    :: h(*) !< Grid spacing (thickness) [typically H]
+  real,          intent(in)    :: u(*) !< Cell mean values [A]
+  ! Local variables
+  integer :: k, n
+
+  n = this%n
+
+  do k = 1, n
+    this%u_mean(k) = u(k)
+  enddo
+
+  call hybgen_plm_coefs(this%u_mean, h(1:n), this%slp, n, 1, this%h_neglect)
+
+  do k = 1, n
+    this%ul(k) = u(k) - 0.5 * this%slp(k) ! Left edge value of cell k
+    this%ur(k) = u(k) + 0.5 * this%slp(k) ! Right edge value of cell k
+  enddo
+
+end subroutine reconstruct
+
 !> Average between xa and xb for cell k of a 1D PLM reconstruction [A]
 !!
 !! For xb>xa this integrates the polynomial form of the reconstruction. For xa=xb the point value
-!! is evaluated from the nearer edge. Both are as in mom_remapping::average_value_ppoly().
+!! is evaluated from the nearer edge. Both are as in polynomial_functions::average_value_ppoly().
 real function average(this, k, xa, xb)
   class(PLM_hybgen_poly), intent(in) :: this !< This reconstruction
   integer,       intent(in) :: k    !< Cell number
@@ -88,7 +121,8 @@ end function average
 !!
 !! \section section_recon1d_plm_hybgen_poly PLM (hybgen) reproducing OM4-era answers
 !!
-!! This is recon1d_plm_hybgen with the evaluation of averages changed to reproduce the OM4-era
-!! scheme REMAPPING_SCHEME="PLM_HYBGEN" bitwise. Use recon1d_plm_hybgen for new work.
+!! This is recon1d_plm_hybgen with the slopes calculated by hybgen_plm_coefs() and the evaluation
+!! of averages changed to reproduce the OM4-era scheme REMAPPING_SCHEME="PLM_HYBGEN" bitwise. Use
+!! recon1d_plm_hybgen for new work.
 
 end module Recon1d_PLM_hybgen_poly
