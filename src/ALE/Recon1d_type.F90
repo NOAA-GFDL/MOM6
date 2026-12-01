@@ -15,8 +15,12 @@ type, abstract :: Recon1d
   integer :: n = 0 !< Number of cells in column
   real, allocatable, dimension(:) :: u_mean !< Cell mean [A]
   real :: h_neglect = 0. !< A negligibly small width used in cell reconstructions in the same units as h [H]
+  real :: h_neglect_edge = 0. !< A negligibly small width used in edge value estimates, by classes that
+                              !! reproduce OM4-era schemes, in the same units as h [H]
   real :: x_tolerance = 1. * epsilon(1.) !< Solver tolerance for x in element (0,1) [nondim]
   logical :: check = .false. !< If true, enable some consistency checking
+  logical :: follows_om4_options = .false. !< If true, this reconstruction reproduces an OM4-era scheme and
+                              !! follows the OM4-era remapping options. This is only set by new_recon1d().
 
   logical :: debug = .false. !< If true, dump info as calculations are made (do not enable)
 

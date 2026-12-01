@@ -47,12 +47,15 @@ contains
 !! that reproduce the simpler schemes that build_reconstructions_1d() uses in their place.
 !! For n=1, build_reconstructions_1d() uses PCM whereas MPLM_WA_poly is used here; the two are
 !! equivalent because MPLM_WA_poly uses PCM in boundary cells.
-subroutine new_recon1d(recon, scheme, n, h_neglect)
+subroutine new_recon1d(recon, scheme, n, h_neglect, h_neglect_edge)
   class(Recon1d), pointer, intent(out) :: recon  !< The new reconstruction
   character(len=*),        intent(in)  :: scheme !< The name of the reconstruction, e.g. "C_PPM_CW"
   integer,                 intent(in)  :: n      !< Number of cells in the column
   real,          optional, intent(in)  :: h_neglect !< A negligibly small width used in cell
                                                     !! reconstructions [H]
+  real,          optional, intent(in)  :: h_neglect_edge !< A negligibly small width used in edge
+                                                    !! value estimates by the classes that reproduce
+                                                    !! OM4-era schemes [H]
   ! Local variables
   character(len=12) :: n_str ! n, as a label
 
@@ -125,6 +128,15 @@ subroutine new_recon1d(recon, scheme, n, h_neglect)
   endif
 
   call recon%init(n, h_neglect=h_neglect)
+  if (present(h_neglect_edge)) recon%h_neglect_edge = h_neglect_edge
+
+  ! Only the reconstructions that reproduce the OM4-era schemes follow the OM4-era remapping options.
+  ! This includes the reconstructions used for short columns.
+  select case ( uppercase(trim(scheme)) )
+    case ("C_PCM", "C_MPLM_WA_POLY", "C_EMPLM_WA_POLY", "C_PLM_HYBGEN_POLY", &
+          "C_PPM_H4_2019", "C_PPM_H4_2018", "C_PPM_HYBGEN_V1")
+      recon%follows_om4_options = .true.
+  end select
 
 end subroutine new_recon1d
 

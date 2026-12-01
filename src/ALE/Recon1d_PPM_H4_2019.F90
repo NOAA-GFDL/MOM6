@@ -87,6 +87,7 @@ subroutine init(this, n, h_neglect, check)
 
   this%h_neglect = tiny( this%u_mean(1) )
   if (present(h_neglect)) this%h_neglect = h_neglect
+  this%h_neglect_edge = this%h_neglect ! new_recon1d() can set this to a different value
   this%check = .false.
   if (present(check)) this%check = check
 
