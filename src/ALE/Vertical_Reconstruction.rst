@@ -305,4 +305,4 @@ The motivation for some of the class-based schemes was to recover certain numeri
      - Pass
 
 
-The OM4-era schemes calculate values via the function mom_remapping::average_value_ppoly() which uses reconstructions stored as the corresponding polynomial coefficients for PLM and PQM, but uses edge values for PPM. The newer class-based schemes use edge values to store the reconstructions for all schemes (except where replicating the OM4-era schemes).
+The OM4-era schemes calculate values via the function polynomial_functions::average_value_ppoly() which uses reconstructions stored as the corresponding polynomial coefficients for PLM and PQM, but uses edge values for PPM. The newer class-based schemes use edge values to store the reconstructions for all schemes (except where replicating the OM4-era schemes).
