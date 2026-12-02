@@ -11,7 +11,8 @@
 !! identical to REMAPPING_SCHEME="PLM_HYBGEN", including with optimizations that do not preserve
 !! the order of arithmetic. The expressions of average(), the polynomial form for an interval and
 !! the nearer edge for a vanishing interval (xa=xb), are not reflection symmetric, unlike those
-!! of recon1d_plm_hybgen.
+!! of recon1d_plm_hybgen. f() uses the nearer-edge expressions, so that f(k,0.) and f(k,1.) are
+!! bitwise equal to the edge values.
 module Recon1d_PLM_hybgen_poly
 
 use Recon1d_PLM_hybgen, only : PLM_hybgen
@@ -27,7 +28,7 @@ public PLM_hybgen_poly
 !! - init()                    *locally defined
 !! - reconstruct()             *locally defined
 !! - average()                 *locally defined
-!! - f()                    -> recon1d_plm_hybgen.f()
+!! - f()                       *locally defined
 !! - dfdx()                 -> recon1d_plm_hybgen.dfdx()
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()           -> recon1d_plm_hybgen.unit_tests()
@@ -45,6 +46,8 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of the PLM_hybgen_poly average over an interval [A]
   procedure :: average => average
+  !> Implementation of the PLM_hybgen_poly point value [A]
+  procedure :: f => f
 
 end type PLM_hybgen_poly
 
@@ -92,6 +95,26 @@ subroutine reconstruct(this, h, u)
   enddo
 
 end subroutine reconstruct
+
+!> Value of reconstruction at a point in cell k [A]
+!!
+!! This uses the same expressions as the point value in average(), and so as the OM4-era
+!! function polynomial_functions::average_value_ppoly(), evaluating from the nearer edge so that
+!! f(k,0.) and f(k,1.) are bitwise equal to the edge values ul(k) and ur(k).
+real function f(this, k, x)
+  class(PLM_hybgen_poly), intent(in) :: this !< This reconstruction
+  integer,               intent(in) :: k    !< Cell number
+  real,                  intent(in) :: x    !< Non-dimensional position within element [nondim]
+  real :: xc ! Bounded version of x [nondim]
+
+  xc = max( 0., min( 1., x ) )
+  if (xc < 0.5) then
+    f = this%ul(k) + xc * ( this%ur(k) - this%ul(k) )
+  else
+    f = this%ur(k) + ( 1. - xc ) * ( this%ul(k) - this%ur(k) )
+  endif
+
+end function f
 
 !> Average between xa and xb for cell k of a 1D PLM reconstruction [A]
 !!
