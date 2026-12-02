@@ -3524,6 +3524,8 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
                           ! recreate the bugs, or if false bugs are only used if actively selected.
   logical :: wave_speeds_indexing_bug ! If true, recover a bug in wave_speeds where higher-mode
                           ! properties are stored at index m instead of m+1.
+  logical :: wave_speeds_newton_bug ! If true, recover a bug in wave_speeds where higher-mode
+                          ! Newton iterations are unsafeguarded and can escape [xbl, xbr].
   real    :: IGW_c1_thresh ! A threshold first mode internal wave speed below which all higher
                  ! mode speeds are not calculated but simply assigned a speed of 0 [L T-1 ~> m s-1].
   real    :: kappa_h2_factor    ! A roughness scaling factor [nondim]
@@ -3790,6 +3792,12 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
                  "(u_struct_bot, u_struct_max, int_U2, int_w2, int_N2w2) in wave_speeds "//&
                  "one mode index too low (at m instead of m+1), corrupting lower modes "//&
                  "and leaving the highest mode zero.", &
+                 default=enable_bugs)
+  call get_param(param_file, mdl, "WAVE_SPEEDS_NEWTON_BUG", wave_speeds_newton_bug, &
+                 "If true, recover a bug that uses an unsafeguarded Newton iteration for "//&
+                 "higher baroclinic mode eigenvalues (m >= 2) in wave_speeds, allowing "//&
+                 "eigenvalue estimates to escape their brackets and produce unphysically "//&
+                 "large higher-mode wave speeds.", &
                  default=enable_bugs)
   call get_param(param_file, mdl, "REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
                  do_not_log=.true., default=.true.)
@@ -4242,7 +4250,8 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
   ! Initialize the module that calculates the wave speeds.
   call wave_speed_init(CS%wave_speed, GV, c1_thresh=IGW_c1_thresh, &
                        om4_remap_via_sub_cells=om4_remap_via_sub_cells, &
-                       wave_speeds_indexing_bug=wave_speeds_indexing_bug)
+                       wave_speeds_indexing_bug=wave_speeds_indexing_bug, &
+                       wave_speeds_newton_bug=wave_speeds_newton_bug)
 
 end subroutine internal_tides_init
 
