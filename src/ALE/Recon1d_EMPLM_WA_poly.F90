@@ -25,7 +25,7 @@ public EMPLM_WA_poly
 !! - init()                    *locally defined
 !! - reconstruct()          -> recon1d_mplm_wa_poly.reconstruct()
 !! - average()              -> recon1d_mplm_wa_poly.average()
-!! - f()                    -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa -> recon1d_plm_cw.f()
+!! - f()                    -> recon1d_mplm_wa_poly.f()
 !! - dfdx()                 -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa -> recon1d_plm_cw.dfdx()
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
