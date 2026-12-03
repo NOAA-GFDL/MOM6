@@ -38,6 +38,11 @@ type, public :: porous_barrier_CS ; private
   integer :: answer_date            !< The vintage of the porous barrier weight function calculations.
                                     !! Values below 20220806 recover the old answers in which the layer
                                     !! averaged weights are not strictly limited by an upper-bound of 1.0 .
+  logical :: porbar_interface_bug   !< If true, erroneously set the entire column of open layer
+                                    !! widths (used for some lateral viscosities) to open if the sea
+                                    !! surface is not blocked by the porous barriers.  This bug only
+                                    !! impacts solutions with values of PORBAR_ANSWER_DATE of
+                                    !! 20220806 or higher, and it does not impact the open face areas.
   !>@{ Diagnostic IDs
   integer :: id_por_layer_widthU = -1, id_por_layer_widthV = -1, &
              id_por_face_areaU = -1, id_por_face_areaV = -1
@@ -109,13 +114,14 @@ subroutine porous_widths_layer(h, tv, G, GV, US, pbv, CS, eta_bt)
 
   do j=js,je ; do I=Isq,Ieq ; if (G%porous_DavgU(I,j) < dmask) then
     call calc_por_layer(G%porous_DminU(I,j), G%porous_DmaxU(I,j), G%porous_DavgU(I,j), &
-                        eta_u(I,j,nk+1), A_layer_prev(I,j), do_I(I,j))
+                        eta_u(I,j,nk+1), A_layer_prev(I,j))
+    do_I(I,j) = (eta_u(I,j,nk+1) <= G%porous_DmaxU(I,j))
   endif ; enddo ; enddo
 
   if (CS%answer_date < 20220806) then
     do k=nk,1,-1 ; do j=js,je ; do I=Isq,Ieq ; if (G%porous_DavgU(I,j) < dmask) then
       call calc_por_layer(G%porous_DminU(I,j), G%porous_DmaxU(I,j), G%porous_DavgU(I,j), &
-                          eta_u(I,j,K), A_layer, do_I(I,j))
+                          eta_u(I,j,K), A_layer)
       if (eta_u(I,j,K) - eta_u(I,j,K+1) > 0.0) then
         pbv%por_face_areaU(I,j,k) = (A_layer - A_layer_prev(I,j)) / (eta_u(I,j,K) - eta_u(I,j,K+1))
       else
@@ -127,7 +133,8 @@ subroutine porous_widths_layer(h, tv, G, GV, US, pbv, CS, eta_bt)
     do k=nk,1,-1 ; do j=js,je ; do I=Isq,Ieq
       if (do_I(I,j)) then
         call calc_por_layer(G%porous_DminU(I,j), G%porous_DmaxU(I,j), G%porous_DavgU(I,j), &
-                            eta_u(I,j,K), A_layer, do_I(I,j))
+                            eta_u(I,j,K), A_layer)
+        if (eta_u(I,j,K) > G%porous_DmaxU(I,j)) do_I(I,j) = .false.
         if (eta_u(I,j,K) - (eta_u(I,j,K+1)+dz_min) > 0.0) then
           pbv%por_face_areaU(I,j,k) = min(1.0, (A_layer - A_layer_prev(I,j)) / (eta_u(I,j,K) - eta_u(I,j,K+1)))
         else
@@ -145,13 +152,14 @@ subroutine porous_widths_layer(h, tv, G, GV, US, pbv, CS, eta_bt)
 
   do J=Jsq,Jeq ; do i=is,ie ; if (G%porous_DavgV(i,J) < dmask) then
     call calc_por_layer(G%porous_DminV(i,J), G%porous_DmaxV(i,J), G%porous_DavgV(i,J), &
-                        eta_v(i,J,nk+1), A_layer_prev(i,J), do_I(i,J))
+                        eta_v(i,J,nk+1), A_layer_prev(i,J))
+    do_I(i,J) = (eta_v(i,J,nk+1) <= G%porous_DmaxV(i,J))
   endif ; enddo ; enddo
 
   if (CS%answer_date < 20220806) then
     do k=nk,1,-1 ; do J=Jsq,Jeq ; do i=is,ie ; if (G%porous_DavgV(i,J) < dmask) then
       call calc_por_layer(G%porous_DminV(i,J), G%porous_DmaxV(i,J), G%porous_DavgV(i,J), &
-                          eta_v(i,J,K), A_layer, do_I(i,J))
+                          eta_v(i,J,K), A_layer)
       if (eta_v(i,J,K) - eta_v(i,J,K+1) > 0.0) then
         pbv%por_face_areaV(i,J,k) = (A_layer - A_layer_prev(i,J)) / (eta_v(i,J,K) - eta_v(i,J,K+1))
       else
@@ -163,7 +171,8 @@ subroutine porous_widths_layer(h, tv, G, GV, US, pbv, CS, eta_bt)
     do k=nk,1,-1 ; do J=Jsq,Jeq ; do i=is,ie
       if (do_I(i,J)) then
         call calc_por_layer(G%porous_DminV(i,J), G%porous_DmaxV(i,J), G%porous_DavgV(i,J), &
-                            eta_v(i,J,K), A_layer, do_I(i,J))
+                            eta_v(i,J,K), A_layer)
+        if (eta_v(i,J,K) > G%porous_DmaxV(i,J)) do_I(i,J) = .false.
         if (eta_v(i,J,K) - (eta_v(i,J,K+1)+dz_min) > 0.0) then
           pbv%por_face_areaV(i,J,k) = min(1.0, (A_layer - A_layer_prev(i,J)) / (eta_v(i,J,K) - eta_v(i,J,K+1)))
         else
@@ -235,16 +244,23 @@ subroutine porous_widths_interface(h, tv, G, GV, US, pbv, CS, eta_bt)
     if (G%porous_DavgU(I,j) < dmask) do_I(I,j) = .True.
   enddo ; enddo
 
+  if (CS%porbar_interface_bug) then
+    do j=js,je ; do I=Isq,Ieq
+      if (eta_u(I,j,1) > G%porous_DmaxU(I,j)) do_I(I,j) = .false.
+    enddo ; enddo
+  endif
+
   if (CS%answer_date < 20220806) then
     do K=1,nk+1 ; do j=js,je ; do I=Isq,Ieq ; if (G%porous_DavgU(I,j) < dmask) then
       call calc_por_interface(G%porous_DminU(I,j), G%porous_DmaxU(I,j), G%porous_DavgU(I,j), &
-                              eta_u(I,j,K), pbv%por_layer_widthU(I,j,K), do_I(I,j))
+                              eta_u(I,j,K), pbv%por_layer_widthU(I,j,K))
    endif ; enddo ; enddo ; enddo
   else
-    do K=1,nk+1 ; do j=js,je ; do I=Isq,Ieq
+    do K=nk+1,1,-1 ; do j=js,je ; do I=Isq,Ieq
       if (do_I(I,j)) then
         call calc_por_interface(G%porous_DminU(I,j), G%porous_DmaxU(I,j), G%porous_DavgU(I,j), &
-                                eta_u(I,j,K), pbv%por_layer_widthU(I,j,K), do_I(I,j))
+                                eta_u(I,j,K), pbv%por_layer_widthU(I,j,K))
+        if (eta_u(I,j,K) > G%porous_DmaxU(I,j)) do_I(I,j) = .false.
       else
         pbv%por_layer_widthU(I,j,K) = 1.0
       endif
@@ -257,16 +273,23 @@ subroutine porous_widths_interface(h, tv, G, GV, US, pbv, CS, eta_bt)
     if (G%porous_DavgV(i,J) < dmask) do_I(i,J) = .True.
   enddo ; enddo
 
+  if (CS%porbar_interface_bug) then
+    do J=Jsq,Jeq ; do i=is,ie
+      if (eta_v(i,J,1) > G%porous_DmaxV(i,J)) do_I(i,J) = .false.
+    enddo ; enddo
+  endif
+
   if (CS%answer_date < 20220806) then
     do K=1,nk+1 ; do J=Jsq,Jeq ; do i=is,ie ; if (G%porous_DavgV(i,J) < dmask) then
       call calc_por_interface(G%porous_DminV(i,J), G%porous_DmaxV(i,J), G%porous_DavgV(i,J), &
-                              eta_v(i,J,K), pbv%por_layer_widthV(i,J,K), do_I(i,J))
+                              eta_v(i,J,K), pbv%por_layer_widthV(i,J,K))
     endif ; enddo ; enddo ; enddo
   else
-    do K=1,nk+1 ; do J=Jsq,Jeq ; do i=is,ie
+    do K=nk+1,1,-1 ; do J=Jsq,Jeq ; do i=is,ie
       if (do_I(i,J)) then
         call calc_por_interface(G%porous_DminV(i,J), G%porous_DmaxV(i,J), G%porous_DavgV(i,J), &
-                                eta_v(i,J,K), pbv%por_layer_widthV(i,J,K), do_I(i,J))
+                                eta_v(i,J,K), pbv%por_layer_widthV(i,J,K))
+        if (eta_v(i,J,K) > G%porous_DmaxV(i,J)) do_I(i,J) = .false.
       else
         pbv%por_layer_widthV(i,J,K) = 1.0
       endif
@@ -366,25 +389,22 @@ subroutine calc_eta_at_uv(eta_u, eta_v, interp, dmask, h, tv, G, GV, US, eta_bt)
 end subroutine calc_eta_at_uv
 
 !> subroutine to calculate the profile fit (the three parameter fit from Adcroft 2013)
-! of the open face area fraction below a certain depth (eta_layer) in a column
-subroutine calc_por_layer(D_min, D_max, D_avg, eta_layer, A_layer, do_next)
+!! of the open face area fraction below a certain depth (eta_layer) in a column
+subroutine calc_por_layer(D_min, D_max, D_avg, eta_layer, A_layer)
   real,    intent(in)  :: D_min     !< minimum topographic height (deepest) [Z ~> m]
   real,    intent(in)  :: D_max     !< maximum topographic height (shallowest) [Z ~> m]
   real,    intent(in)  :: D_avg     !< mean topographic height [Z ~> m]
   real,    intent(in)  :: eta_layer !< height of interface [Z ~> m]
   real,    intent(out) :: A_layer   !< frac. open face area of below eta_layer [Z ~> m]
-  logical, intent(out) :: do_next   !< False if eta_layer>D_max
 
   ! local variables
   real :: m      ! convenience constant for fit [nondim]
   real :: zeta   ! normalized vertical coordinate [nondim]
 
-  do_next = .True.
   if (eta_layer <= D_min) then
     A_layer = 0.0
   elseif (eta_layer > D_max) then
     A_layer = eta_layer - D_avg
-    do_next = .False.
   else
     m = (D_avg - D_min) / (D_max - D_min)
     zeta = (eta_layer - D_min) / (D_max - D_min)
@@ -398,26 +418,24 @@ subroutine calc_por_layer(D_min, D_max, D_avg, eta_layer, A_layer, do_next)
   endif
 end subroutine calc_por_layer
 
+
 !> subroutine to calculate the profile fit (the three parameter fit from Adcroft 2013)
-! of the open interface fraction at a certain depth (eta_layer) in a column
-subroutine calc_por_interface(D_min, D_max, D_avg, eta_layer, w_layer, do_next)
+!! of the open interface fraction at a certain depth (eta_layer) in a column
+subroutine calc_por_interface(D_min, D_max, D_avg, eta_layer, w_layer)
   real,    intent(in)  :: D_min     !< minimum topographic height (deepest) [Z ~> m]
   real,    intent(in)  :: D_max     !< maximum topographic height (shallowest) [Z ~> m]
   real,    intent(in)  :: D_avg     !< mean topographic height [Z ~> m]
   real,    intent(in)  :: eta_layer !< height of interface [Z ~> m]
   real,    intent(out) :: w_layer   !< frac. open interface width at eta_layer [nondim]
-  logical, intent(out) :: do_next   !< False if eta_layer>D_max
 
   ! local variables
   real :: m, a     ! convenience constants for fit [nondim]
   real :: zeta     ! normalized vertical coordinate [nondim]
 
-  do_next = .True.
   if (eta_layer <= D_min) then
     w_layer = 0.0
   elseif (eta_layer > D_max) then
     w_layer = 1.0
-    do_next = .False.
   else  ! The following option could be refactored for stability and efficiency (with fewer divisions)
     m = (D_avg - D_min) / (D_max - D_min)
     a = (1.0 - m) / m
@@ -445,6 +463,8 @@ subroutine porous_barriers_init(Time, GV, US, param_file, diag, CS)
   ! local variables
   character(len=40) :: mdl = "MOM_porous_barriers"  ! This module's name.
   character(len=20) :: interp_method ! String storing eta interpolation method
+  logical :: enable_bugs  ! If true, the defaults for recently added bug-fix flags are set to
+                          ! recreate the bugs, or if false bugs are only used if actively selected.
   integer :: default_answer_date ! Global answer date
   !> This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -463,6 +483,16 @@ subroutine porous_barriers_init(Time, GV, US, param_file, diag, CS)
                  "strictly limited by an upper-bound of 1.0 .", &
                  default=default_answer_date, do_not_log=.not.GV%Boussinesq)
   if (.not.GV%Boussinesq) CS%answer_date = max(CS%answer_date, 20230701)
+  call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
+                 default=.true., do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "PORBAR_INTERFACE_BUG", CS%porbar_interface_bug, &
+                 "If true, erroneously set the entire column of open layer widths to open if "//&
+                 "the sea surface is not blocked by the porous barriers.  This bug only impacts "//&
+                 "solutions with values of PORBAR_ANSWER_DATE after 20220806, "//&
+                 "and it does not impact the open face areas.", &
+                 default=enable_bugs, do_not_log=(CS%answer_date<20220806) )
+                 !### Change this to default=.false.
+  if ((CS%answer_date<20220806)) CS%porbar_interface_bug = .false.
   call get_param(param_file, mdl, "DEBUG", CS%debug, default=.false.)
   call get_param(param_file, mdl, "PORBAR_MASKING_DEPTH", CS%mask_depth, &
                  "If the effective average depth at the velocity cell is shallower than this "//&
