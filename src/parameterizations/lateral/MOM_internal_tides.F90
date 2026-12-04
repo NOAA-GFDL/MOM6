@@ -908,7 +908,8 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
   if (query_averaging_enabled(CS%diag)) then
     do m=1,CS%nMode ; do fr=1,CS%nFreq
-      if (CS%id_itide_drag_times_En(fr,m) > 0) call post_data(CS%id_itide_drag_times_En(fr,m), drag_scale(:,:,fr,m)*tot_En_mode(:,:,fr,m), CS%diag)
+      if (CS%id_itide_drag_times_En(fr,m) > 0) call post_data(CS%id_itide_drag_times_En(fr,m), &
+                                                              drag_scale(:,:,fr,m)*tot_En_mode(:,:,fr,m), CS%diag)
       if (CS%id_tot_En_over_h(fr,m) > 0) call post_data(CS%id_tot_En_over_h(fr,m), tot_En_over_h(:,:,fr,m), CS%diag)
     enddo ; enddo
   endif
