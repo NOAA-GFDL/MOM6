@@ -4,22 +4,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
-import collections
 import json
-import os
-import re
-import shlex
 import subprocess
 import sys
-
-perf_scanner = re.Scanner([
-  (r'<', lambda scanner, token: token),
-  (r'>', lambda scanner, token: token),
-  (r'\(', lambda scanner, token: token),
-  (r'\)', lambda scanner, token: token),
-  (r'[ \t]+', lambda scanner, token: token),
-  (r'[^<>() \t]+', lambda scanner, token: token),
-])
 
 
 def main():
@@ -41,9 +28,10 @@ def main():
 def parse_perf_report(perf_data_path):
     profile = {}
 
-    cmd = shlex.split(
-        'perf report -s symbol,period -i {}'.format(perf_data_path)
-    )
+    cmd = [
+        'perf', 'report', '--stdio', '--field-separator=;',
+        '-s', 'symbol,period', '-i', perf_data_path,
+    ]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
         event_name = None
         for line in proc.stdout:
@@ -72,55 +60,15 @@ def parse_perf_report(perf_data_path):
 
             # get per-symbol count
             else:
-                tokens, remainder = perf_scanner.scan(line)
-                if remainder:
-                    print('Line could not be tokenized', file=sys.stderr)
-                    print(' line:', repr(line), file=sys.stderr)
-                    print(' tokens:', tokens, file=sys.stderr)
-                    print(' remainder:', remainder, file=sys.stderr)
-                    sys.exit(os.EX_DATAERR)
-
-                # Construct record from tokens
-                # (NOTE: Not a proper grammar, just dumb bracket counting)
-                record = []
-                bracks = 0
-                parens = 0
-
-                for tok in tokens:
-                    if tok == '<':
-                        bracks += 1
-
-                    if tok == '(':
-                        parens += 1
-
-                    rec = record[-1] if record else None
-
-                    inside_bracket = rec and (bracks > 0 or parens > 0)
-                    lead_rec = tok in '<(' and rec and not rec.isspace()
-                    tail_rec = not tok.isspace() and rec and rec[-1] in '>)'
-
-                    if inside_bracket or lead_rec or tail_rec:
-                        record[-1] += tok
-                    else:
-                        record.append(tok)
-
-                    if tok == '>':
-                        bracks -= 1
-                    if tok == ')':
-                        parens -= 1
-
-                # Strip any whitespace tokens
-                record = [rec for rec in record if not rec.isspace()]
-
+                fields = line.split(';')
                 try:
-                    symbol = record[2]
-                    period = int(record[3])
-                except:
+                    symbol = fields[1].strip().split(maxsplit=1)[1]
+                    period = int(fields[2].strip())
+                except (IndexError, ValueError):
                     print("parse_perf.py: Error extracting symbol count",
                           file=sys.stderr)
                     print("line:", repr(line), file=sys.stderr)
-                    print("tokens:", tokens, file=sys.stderr)
-                    print("record:", record, file=sys.stderr)
+                    print("fields:", fields, file=sys.stderr)
                     raise
 
                 profile[event_name]['symbol'][symbol] = period
