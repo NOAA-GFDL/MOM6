@@ -314,6 +314,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
     drag_scale     ! bottom drag scale [T-1 ~> s-1]
   real, dimension(SZI_(G),SZJ_(G)) :: &
     f2_h, &        ! The squared Coriolis parameter interpolated to tracer points [T-2 ~> s-2]
+    beta_h, &      ! |grad(f)| at h-points [L-1 T-1 ~> m-1 s-1]
     tot_vel_btTide2, & ! [L2 T-2 ~> m2 s-2]
     tot_En, &      ! energy summed over angles, modes, frequencies [H Z2 T-2 ~> m3 s-2 or J m-2]
     tot_leak_loss, tot_quad_loss, tot_itidal_loss, tot_Froude_loss, tot_residual_loss, tot_allprocesses_loss, &
@@ -351,6 +352,11 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: HZ2_T2_to_J_m2                             ! unit conversion factor for Energy from internal units
                                                      ! to mks [T2 kg H-1 Z-2 s-2 ~> kg m-3 or 1]
   real :: J_m2_to_HZ2_T2                             ! unit conversion factor for Energy from mks to internal
+  real :: df_dx, df_dy         ! Coriolis gradient components [L-1 T-1 ~> m-1 s-1]
+  real :: freq                 ! Tidal frequency magnitude [T-1 ~> s-1]
+  real :: cn2                  ! Effective squared mode speed [L2 T-2 ~> m2 s-2]
+  real :: Kmin2                ! Airy-scale minimum squared wavenumber [L-2 ~> m-2]
+  real, parameter :: two_thirds = 2.0 / 3.0
                                                      ! units [H Z2 s2 T-2 kg-1 ~> m3 kg-1 or 1]
   character(len=160) :: mesg  ! The text of an error message
   integer :: En_halo_ij_stencil ! The halo size needed for energy advection
@@ -945,29 +951,36 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
   ! Extract the energy for mixing due to wave breaking-----------------------------
   if (CS%apply_Froude_drag) then
-    ! Pick out maximum baroclinic velocity values; calculate Fr=max(u)/cg
+    ! Precompute planetary vorticity gradient |grad(f)| at h-points from corner CoriolisBu
+    do j=js,je ; do i=is,ie
+      df_dx = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I-1,J)) + &
+                     (G%CoriolisBu(I,J-1) - G%CoriolisBu(I-1,J-1))) * G%IdxT(i,j)
+      df_dy = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I,J-1)) + &
+                     (G%CoriolisBu(I-1,J) - G%CoriolisBu(I-1,J-1))) * G%IdyT(i,j)
+      beta_h(i,j) = sqrt(df_dx**2 + df_dy**2)
+    enddo ; enddo
+
+    ! Pick out maximum baroclinic velocity values; calculate Fr=max(u)/c_phase
     do m=1,CS%nMode ; do fr=1,CS%Nfreq
+      freq  = abs(CS%frequency(fr))
       freq2 = CS%frequency(fr)**2
       do j=js,je ; do i=is,ie
-        !id_g = i + G%idg_offset ; jd_g = j + G%jdg_offset ! for debugging
         ! Calculate horizontal phase velocity magnitudes
-        !f2 = 0.25*((G%Coriolis2Bu(I,J) + G%Coriolis2Bu(I-1,J-1)) + &
-        !           (G%Coriolis2Bu(I-1,J) + G%Coriolis2Bu(I,J-1)))
-        Kmag2 = (freq2 - f2_h(i,j)) / ((cn(i,j,m)**2) + (cn_subRO**2))
+        cn2   = (cn(i,j,m)**2) + (cn_subRO**2)
+        Kmag2 = (freq2 - f2_h(i,j)) / cn2
         c_phase = 0.0
         CS%TKE_Froude_loss(i,j,:,fr,m) = 0. ! init for all angles
         if (Kmag2 > 0.0) then
-          c_phase = sqrt(freq2/Kmag2)
+          ! Hard Airy-scale cap: L_Airy = (cn2 / (2*freq*beta))**(1/3)
+          Kmin2 = ((2.0 * freq * beta_h(i,j)) / cn2)**two_thirds
+          Kmag2 = max(Kmag2, Kmin2)
+          c_phase = sqrt(freq2 / Kmag2)
           Fr2_max = (Umax(i,j,fr,m) / c_phase)**2
           ! Dissipate energy if Fr>1; done here with an arbitrary time scale
           if (Fr2_max > 1.0) then
-            ! Calculate effective decay rate [T-1 ~> s-1] if breaking occurs over a time step
-            !loss_rate = (1.0 - Fr2_max) / (Fr2_max * dt)
             do a=1,CS%nAngle
-              ! Determine effective dissipation rate (Wm-2)
-              !CS%TKE_Froude_loss(i,j,a,fr,m) = CS%En(i,j,a,fr,m) * abs(loss_rate)
               En_b = CS%En(i,j,a,fr,m)
-              En_a = CS%En(i,j,a,fr,m)/Fr2_max
+              En_a = CS%En(i,j,a,fr,m) / Fr2_max
               CS%TKE_Froude_loss(i,j,a,fr,m) = (En_b - En_a) * I_dt
               CS%En(i,j,a,fr,m) = En_a
             enddo
@@ -3522,6 +3535,10 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
   logical :: om4_remap_via_sub_cells ! Use the OM4-era ramap_via_sub_cells for calculating the EBT structure
   logical :: enable_bugs  ! If true, the defaults for recently added bug-fix flags are set to
                           ! recreate the bugs, or if false bugs are only used if actively selected.
+  logical :: wave_speeds_indexing_bug ! If true, recover a bug in wave_speeds where higher-mode
+                          ! properties are stored at index m instead of m+1.
+  logical :: wave_speeds_newton_bug ! If true, recover a bug in wave_speeds where higher-mode
+                          ! Newton iterations are unsafeguarded and can escape [xbl, xbr].
   real    :: IGW_c1_thresh ! A threshold first mode internal wave speed below which all higher
                  ! mode speeds are not calculated but simply assigned a speed of 0 [L T-1 ~> m s-1].
   real    :: kappa_h2_factor    ! A roughness scaling factor [nondim]
@@ -3783,6 +3800,18 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
                  "mode speeds are not calculated but are simply reported as 0.  This must be "//&
                  "non-negative for the wave_speeds routine to be used.", &
                  units="m s-1", default=0.01, scale=US%m_s_to_L_T)
+  call get_param(param_file, mdl, "WAVE_SPEEDS_INDEXING_BUG", wave_speeds_indexing_bug, &
+                 "If true, recover a bug that stores higher-mode properties "//&
+                 "(u_struct_bot, u_struct_max, int_U2, int_w2, int_N2w2) in wave_speeds "//&
+                 "one mode index too low (at m instead of m+1), corrupting lower modes "//&
+                 "and leaving the highest mode zero.", &
+                 default=enable_bugs)
+  call get_param(param_file, mdl, "WAVE_SPEEDS_NEWTON_BUG", wave_speeds_newton_bug, &
+                 "If true, recover a bug that uses an unsafeguarded Newton iteration for "//&
+                 "higher baroclinic mode eigenvalues (m >= 2) in wave_speeds, allowing "//&
+                 "eigenvalue estimates to escape their brackets and produce unphysically "//&
+                 "large higher-mode wave speeds.", &
+                 default=enable_bugs)
   call get_param(param_file, mdl, "REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
                  do_not_log=.true., default=.true.)
   call get_param(param_file, mdl, "INTWAVE_REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
@@ -4233,7 +4262,9 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
 
   ! Initialize the module that calculates the wave speeds.
   call wave_speed_init(CS%wave_speed, GV, c1_thresh=IGW_c1_thresh, &
-                       om4_remap_via_sub_cells=om4_remap_via_sub_cells)
+                       om4_remap_via_sub_cells=om4_remap_via_sub_cells, &
+                       wave_speeds_indexing_bug=wave_speeds_indexing_bug, &
+                       wave_speeds_newton_bug=wave_speeds_newton_bug)
 
 end subroutine internal_tides_init
 
