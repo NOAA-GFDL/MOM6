@@ -3000,8 +3000,8 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
   call test_reflection(test, 'C_PLM_CW', n0, ntests, h_neglect)
 ! call test_reflection(test, 'C_PLM_HYBGEN', n0, ntests, h_neglect) ! Fails: asymmetric average()
 ! call test_reflection(test, 'C_PLM_HYBGEN_POLY', n0, ntests, h_neglect) ! Fails by design: reproduces PLM_HYBGEN
-! call test_reflection(test, 'C_MPLM_WA', n0, ntests, h_neglect) ! Fails: see NOAA-GFDL/MOM6#1239
-! call test_reflection(test, 'C_EMPLM_WA', n0, ntests, h_neglect) ! Fails: see NOAA-GFDL/MOM6#1239
+  call test_reflection(test, 'C_MPLM_WA', n0, ntests, h_neglect)
+  call test_reflection(test, 'C_EMPLM_WA', n0, ntests, h_neglect)
 ! call test_reflection(test, 'C_MPLM_WA_POLY', n0, ntests, h_neglect) ! Fails by design: reproduces OM4-era PLM
 ! call test_reflection(test, 'C_EMPLM_WA_POLY', n0, ntests, h_neglect) ! Fails by design: reproduces OM4-era PLM
   call test_reflection(test, 'C_PLM_CWK', n0, ntests, h_neglect)
