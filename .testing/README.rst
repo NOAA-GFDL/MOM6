@@ -366,6 +366,14 @@ different jobs and build variants do not overwrite one another.
 Compiler optimization and initialization flags are retained.  Performance
 timing executables and regression target code are not included in coverage.
 
+Before upload, all reports use the union of executable lines from the standalone
+and unit-test coverage builds.  This keeps the original coverage denominator:
+compiler-inserted debug initializations and bounds checks do not add tracked
+source lines.  Hits from verification jobs still contribute on those executable
+lines, and explicit source initializations remain counted when gcov marks them
+executable in either reference build.  A source file without a reference map
+causes an error rather than being silently omitted.
+
 
 CI configuration
 ================

@@ -702,6 +702,13 @@ jobs:
             tar -xf "$archive" -C "$destination"
           done
 
+      - name: Normalize executable-line accounting
+        run: |
+          python3 .testing/tools/normalize_coverage.py \
+            --reference .testing/coverage/coverage-run-coverage/cov \
+            --reference .testing/coverage/coverage-run-coverage/unit \
+            .testing/coverage
+
       - name: Upload combined coverage to Codecov
         run: |
           make -C .testing codecov
