@@ -355,6 +355,17 @@ the CI, this can be set up through your GitHub account.
 Pull request coverage reports for the CI can be checked at
 https://codecov.io/gh/NOAA-GFDL/MOM6
 
+Linux CI also instruments the symmetric, asymmetric, REPRO, and OpenMP
+executables used by the numerical verification jobs.  Each job generates
+coverage reports after its tests finish.  Reports from grid, layout, rotation,
+restart, NaN, dimensional scaling, OpenMP, and REPRO tests, plus the current-code
+side of PR regression tests, are combined with the standalone and unit-test
+reports in one Codecov upload.  Reports remain separate until upload so that
+different jobs and build variants do not overwrite one another.
+
+Compiler optimization and initialization flags are retained.  Performance
+timing executables and regression target code are not included in coverage.
+
 
 CI configuration
 ================

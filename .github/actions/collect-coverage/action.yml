@@ -1,0 +1,53 @@
+# This file is part of MOM6, the Modular Ocean Model version 6.
+# See the LICENSE file for licensing information.
+# SPDX-License-Identifier: Apache-2.0
+
+name: 'Collect verification coverage'
+description: 'Generate and preserve gcov reports after all test processes have finished'
+
+inputs:
+  builds:
+    description: 'Space-separated build directories under .testing/build'
+    required: true
+  name:
+    description: 'Unique artifact name for this job or matrix entry'
+    default: '${{ github.job }}'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Generate coverage reports
+      shell: bash
+      env:
+        COVERAGE_BUILDS: ${{ inputs.builds }}
+        COVERAGE_NAME: ${{ inputs.name }}
+      run: |
+        shopt -s nullglob
+        for build in $COVERAGE_BUILDS; do
+          report="$GITHUB_WORKSPACE/.testing/coverage/$build"
+          mkdir -p "$report"
+          (
+            cd ".testing/build/$build"
+            data=(*.gcda)
+            if [ "${#data[@]}" -eq 0 ]; then
+              echo "::error::No coverage counters found in .testing/build/$build"
+              exit 1
+            fi
+            gcov -b "${data[@]}" > "$report/gcov.out"
+            reports=(*.gcov)
+            if [ "${#reports[@]}" -eq 0 ]; then
+              echo "::error::gcov generated no reports for $build"
+              exit 1
+            fi
+            for file in "${reports[@]}"; do
+              sed -E 's/^( *[0-9]*)\*:/ \1:/g' "$file" > "$report/$file"
+            done
+          )
+        done
+        tar -cf "coverage-$COVERAGE_NAME.tar" -C .testing/coverage .
+
+    - uses: actions/upload-artifact@v7
+      with:
+        name: coverage-${{ inputs.name }}
+        path: coverage-${{ inputs.name }}.tar
+        retention-days: 1

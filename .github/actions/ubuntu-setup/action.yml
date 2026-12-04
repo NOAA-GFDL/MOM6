@@ -6,6 +6,11 @@ name: 'install-ubuntu-prerequisites'
 
 description: 'Install prerequisites for Ubuntu Linux compilation'
 
+inputs:
+  coverage:
+    description: 'Instrument numerical verification executables without changing their optimization flags'
+    default: 'false'
+
 runs:
   using: 'composite'
   steps:
@@ -33,3 +38,11 @@ runs:
         echo "FCFLAGS_FMS = -g -fbacktrace -O0" >> config.mk
         cat config.mk
         echo "::endgroup::"
+
+    - name: Enable verification coverage
+      if: inputs.coverage == 'true'
+      shell: bash
+      run: |
+        echo "FCFLAGS_DEBUG += --coverage -fprofile-update=atomic" >> .testing/config.mk
+        echo "FCFLAGS_REPRO += --coverage -fprofile-update=atomic" >> .testing/config.mk
+        echo "LDFLAGS_USER += --coverage" >> .testing/config.mk
