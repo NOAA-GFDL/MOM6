@@ -72,11 +72,11 @@ subroutine BFB_set_coord(Rlay, g_prime, GV, US, param_file)
   nz = GV%ke
 
   do k = 1,nz
-    Rlay(k) = (rho_bot - rho_top)/(nz-1)*real(k-1) + rho_top
+    Rlay(k) = ((rho_bot - rho_top)/real(nz-1)) * real(k-1) + rho_top
     if (k==1) then
       g_prime(k) = GV%g_Earth
     elseif (GV%Boussinesq) then
-      g_prime(k) = (Rlay(k) - Rlay(k-1)) * GV%g_Earth / GV%Rho0
+      g_prime(k) = (Rlay(k) - Rlay(k-1)) * GV%g_Earth_rho_Bous
     else
       g_prime(k) = (Rlay(k) - Rlay(k-1)) * GV%g_Earth / (0.5*(Rlay(k) + Rlay(k-1)))
     endif

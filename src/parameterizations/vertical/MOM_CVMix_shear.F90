@@ -98,7 +98,7 @@ subroutine calculate_CVMix_shear(u_H, v_H, h, tv, kd, kv, G, GV, US, CS )
   real :: epsln  !< Threshold to identify vanished layers [H ~> m or kg m-2]
 
   ! some constants
-  GoRho = GV%g_Earth_Z_T2 / GV%Rho0
+  GoRho = GV%g_Earth_rho_Bous * US%L_to_Z**2
   epsln = 1.e-10 * GV%m_to_H
 
   do j = G%jsc, G%jec

@@ -908,7 +908,14 @@ subroutine convective_adjustment(h, u, v, R0, SpV0, Rcv, T, S, eps, d_eb, &
   integer :: is, ie, nz, i, k, k1, nzc, nkmb
 
   is = G%isc ; ie = G%iec ; nz = GV%ke
-  g_H_2Rho0 = (GV%g_Earth_Z_T2 * GV%H_to_Z) / (2.0 * GV%Rho0)
+  if (.not.CS%nonBous_energetics) then
+    if (GV%Boussinesq) then
+      g_H_2Rho0 = 0.5 * GV%g_Earth_rho_Bous * US%L_to_Z**2 * GV%H_to_Z
+    else
+      ! This is mathematically equivalent to 0.5 * GV%H_to_RZ * GV%g_Earth_Z_T2 / GV%Rho0**2
+      g_H_2Rho0 = (GV%g_Earth_Z_T2 * GV%H_to_Z) / (2.0 * GV%Rho0)
+    endif
+  endif
   nzc = nz ; if (present(nz_conv)) nzc = nz_conv
   nkmb = CS%nkml+CS%nkbl
 
@@ -1118,7 +1125,6 @@ subroutine mixedlayer_convection(h, d_eb, htot, Ttot, Stot, uhtot, vhtot,      &
                        ! entrainment [H ~> m or kg m-2].
   real :: h_ent        !   The thickness from a layer that is entrained [H ~> m or kg m-2].
   real :: T_precip     !   The temperature of the precipitation [C ~> degC].
-  real :: C1_3, C1_6   !  1/3 and 1/6 [nondim]
   real :: En_fn, Frac, x1 !  Nondimensional temporary variables [nondim].
   real :: dr, dr0      ! Temporary variables [R H ~> kg m-2 or kg2 m-5] or [H R-1 ~> m4 kg-1 or m].
   real :: dr_ent, dr_comp ! Temporary variables [R H ~> kg m-2 or kg2 m-5].
@@ -1137,14 +1143,22 @@ subroutine mixedlayer_convection(h, d_eb, htot, Ttot, Stot, uhtot, vhtot,      &
                        ! shortwave radiation, integrated over a layer
                        ! [H R ~> kg m-2 or kg2 m-5].
   real :: Idt          ! 1.0/dt [T-1 ~> s-1]
+  real, parameter :: C1_3 = 1.0 / 3.0   ! The rational constant 1/3 [nondim]
+  real, parameter :: C1_6 = 1.0 / 6.0   ! The rational constant 1/6 [nondim]
   integer :: is, ie, nz, i, k, ks, itt, n
   real, dimension(max(nsw,1)) :: &
     C2, &              ! Temporary variable [R H-1 ~> kg m-4 or m-1].
     r_SW_top           ! Temporary variables [H R ~> kg m-2 or kg2 m-5].
 
   Angstrom = GV%Angstrom_H
-  C1_3 = 1.0/3.0 ; C1_6 = 1.0/6.0
-  g_H_2Rho0 = (GV%g_Earth_Z_T2 * GV%H_to_Z) / (2.0 * GV%Rho0)
+  if (.not.CS%nonBous_energetics) then
+    if (GV%Boussinesq) then
+      g_H_2Rho0 = 0.5 * GV%g_Earth_rho_Bous * US%L_to_Z**2 * GV%H_to_Z
+    else
+      ! This is mathematically equivalent to 0.5 * GV%H_to_RZ * GV%g_Earth_Z_T2 / GV%Rho0**2
+      g_H_2Rho0 = (GV%g_Earth_Z_T2 * GV%H_to_Z) / (2.0 * GV%Rho0)
+    endif
+  endif
   Idt = 1.0 / dt
   is = G%isc ; ie = G%iec ; nz = GV%ke
 
@@ -1769,11 +1783,19 @@ subroutine mechanical_entrainment(h, d_eb, htot, Ttot, Stot, uhtot, vhtot, &
                     ! thicknesses [H-1 ~> m-1 or m2 kg-1].
   real :: Hmix_min  ! The minimum mixed layer depth [H ~> m or kg m-2].
   real :: opacity   ! The opacity of a layer in a band of shortwave radiation [H-1 ~> m-1 or m2 kg-1]
-  real :: C1_3, C1_6, C1_24  !  1/3, 1/6, and 1/24. [nondim]
+  real, parameter :: C1_3 = 1.0 / 3.0   ! The rational constant 1/3 [nondim]
+  real, parameter :: C1_6 = 1.0 / 6.0   ! The rational constant 1/6 [nondim]
+  real, parameter :: C1_24 = 1.0 / 24.0 ! The rational constant 1/24 [nondim]
   integer :: is, ie, nz, i, k, ks, itt, n
 
-  C1_3 = 1.0/3.0 ; C1_6 = 1.0/6.0 ; C1_24 = 1.0/24.0
-  g_H_2Rho0 = (GV%g_Earth_Z_T2 * GV%H_to_Z) / (2.0 * GV%Rho0)
+  if (.not.CS%nonBous_energetics) then
+    if (GV%Boussinesq) then
+      g_H_2Rho0 = 0.5 * GV%g_Earth_rho_Bous * US%L_to_Z**2 * GV%H_to_Z
+    else
+      ! This is mathematically equivalent to 0.5 * GV%H_to_RZ * GV%g_Earth_Z_T2 / GV%Rho0**2
+      g_H_2Rho0 = (GV%g_Earth_Z_T2 * GV%H_to_Z) / (2.0 * GV%Rho0)
+    endif
+  endif
   Hmix_min = CS%Hmix_min
   h_neglect = GV%H_subroundoff
   is = G%isc ; ie = G%iec ; nz = GV%ke

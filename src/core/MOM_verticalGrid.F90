@@ -33,6 +33,8 @@ type, public :: verticalGrid_type
   real :: g_Earth_Z_T2 !< The gravitational acceleration in alternatively rescaled units [Z T-2 ~> m s-2]
   real :: Rho0      !< The density used in the Boussinesq approximation or nominal
                     !! density used to convert depths into mass units [R ~> kg m-3].
+  real :: g_Earth_rho_Bous !< The gravitational acceleration divided by the density used
+                    !! in the Boussinesq approximation [L2 R-1 Z-1 T-2 ~> m4 kg-1 s-2]
 
   ! Vertical coordinate descriptions for diagnostics and I/O
   character(len=40) :: zAxisUnits !< The units that vertical coordinates are written in
@@ -178,6 +180,7 @@ subroutine verticalGridInit( param_file, GV, US )
   endif
   ! This is not used:  GV%mks_g_Earth = US%L_T_to_m_s**2*US%m_to_Z * GV%g_Earth
   GV%g_Earth_Z_T2 = US%L_to_Z**2 * GV%g_Earth  ! This would result from scale=US%m_to_Z*US%T_to_s**2.
+  GV%g_Earth_rho_Bous = GV%g_Earth / GV%Rho0   ! This is intended for use only in Boussinesq mode.
 #ifdef STATIC_MEMORY_
   ! Here NK_ is a macro, while nk is a variable.
   call get_param(param_file, mdl, "NK", nk, &
