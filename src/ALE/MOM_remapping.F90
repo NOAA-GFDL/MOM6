@@ -27,6 +27,7 @@ use Recon1d_factory, only : Recon1d, new_recon1d
 use Recon1d_factory, only : PCM, PLM_CW, PLM_hybgen, PLM_hybgen_poly, PLM_CWK, MPLM_CWK, EMPLM_CWK
 use Recon1d_factory, only : MPLM_WA, EMPLM_WA, MPLM_WA_poly, EMPLM_WA_poly, PLM_WLS
 use Recon1d_factory, only : PPM_CW, PPM_hybgen, PPM_hybgen_v1, PPM_CWK, EPPM_CWK, PPM_H4_2019, PPM_H4_2018
+use Recon1d_factory, only : EPPM_H4_2019, EPPM_H4_2018, EPPM_hybgen_v1, EPLM_hybgen_poly
 use Recon1d_properties, only : check_properties
 
 implicit none ; private
@@ -68,6 +69,8 @@ type, public :: remapping_CS ; private
   !> If true, do some debugging as operations proceed
   logical :: debug = .false.
 
+  !> The name of the C_* scheme, used to create the reconstruction again if options that it depends on change
+  character(len=40) :: recon_scheme = ''
   !> The instance of the actual equation of state
   class(Recon1d), pointer :: reconstruction => Null()
 end type
@@ -131,17 +134,20 @@ subroutine remapping_set_param(CS, remapping_scheme, boundary_extrapolation,  &
                                                          !! value calculations in the same units as as the h0
                                                          !! argument to remapping_core_h [H]
   integer, optional,          intent(in)    :: nk !< Number of levels to initialize reconstruction class with
+  ! Local variables
+  logical :: new_recon ! If true, create the Recon1d reconstruction once all the options are set
+  integer :: n_recon ! The number of cells of an existing Recon1d reconstruction
+  real :: h_neg_recon, h_neg_edge_recon ! The negligible widths of an existing Recon1d reconstruction [H]
 
+  new_recon = .false.
   if (present(remapping_scheme)) then
     call setReconstructionType( remapping_scheme, CS )
+    CS%recon_scheme = ''
     if (index(uppercase(trim(remapping_scheme)),'C_')>0) then
-      if (present(nk)) then
-        call new_recon1d(CS%reconstruction, remapping_scheme, nk, h_neglect=h_neglect, &
-                         h_neglect_edge=h_neglect_edge)
-      else
-        call MOM_error( FATAL, 'MOM_remapping, remapping_set_param: '//&
+      if (.not.present(nk)) call MOM_error( FATAL, 'MOM_remapping, remapping_set_param: '//&
            'Using the Recon1d class for remapping requires nk to be passed' )
-      endif
+      CS%recon_scheme = trim(remapping_scheme)
+      new_recon = .true.
     endif
   endif
   if (present(boundary_extrapolation)) then
@@ -183,6 +189,26 @@ subroutine remapping_set_param(CS, remapping_scheme, boundary_extrapolation,  &
   endif
   if (present(h_neglect_edge)) then
     CS%h_neglect_edge = h_neglect_edge
+  endif
+
+  ! The Recon1d reconstruction is created here, after all the options have been set, because the
+  ! class that new_recon1d() chooses for some schemes depends on the boundary extrapolation and
+  ! answer date options. These may also be set by separate calls, so an existing reconstruction is
+  ! created again, with the same number of cells and negligible widths, if they are given.
+  if (new_recon) then
+    call new_recon1d(CS%reconstruction, CS%recon_scheme, nk, h_neglect=h_neglect, &
+                     h_neglect_edge=h_neglect_edge, boundary_extrapolation=CS%boundary_extrapolation, &
+                     answer_date=CS%answer_date)
+  elseif (associated(CS%reconstruction) .and. (present(boundary_extrapolation) .or. &
+          present(answer_date) .or. present(answers_2018))) then
+    n_recon = CS%reconstruction%n
+    h_neg_recon = CS%reconstruction%h_neglect
+    h_neg_edge_recon = CS%reconstruction%h_neglect_edge
+    call CS%reconstruction%destroy()
+    deallocate( CS%reconstruction )
+    call new_recon1d(CS%reconstruction, CS%recon_scheme, n_recon, h_neglect=h_neg_recon, &
+                     h_neglect_edge=h_neg_edge_recon, boundary_extrapolation=CS%boundary_extrapolation, &
+                     answer_date=CS%answer_date)
   endif
 
   ! The Recon1d classes that reproduce the OM4-era schemes also follow the OM4-era sub-cell
@@ -1644,7 +1670,7 @@ subroutine setReconstructionType(string,CS)
     case ("C_PCM", "C_PLM_CW", "C_PLM_HYBGEN", "C_PLM_HYBGEN_POLY", "C_MPLM_WA", "C_EMPLM_WA", &
           "C_MPLM_WA_POLY", "C_EMPLM_WA_POLY", "C_PLM_CWK", "C_MPLM_CWK", "C_EMPLM_CWK", "C_PPM_CW", &
           "C_PPM_HYBGEN", "C_PPM_HYBGEN_V1", "C_PPM_CWK", "C_EPPM_CWK", "C_PPM_H4_2019", &
-          "C_PPM_H4_2018", "C_PLM_WLS")
+          "C_PPM_H4_2018", "C_EPPM_H4_2019", "C_EPPM_H4_2018", "C_PLM_WLS")
       ! The reconstruction itself is created by new_recon1d(), which also needs the number of cells
       CS%remapping_scheme = REMAPPING_VIA_CLASS
     case default
@@ -1664,6 +1690,7 @@ subroutine end_remapping(CS)
     call CS%reconstruction%destroy()
     deallocate( CS%reconstruction )
   endif
+  CS%recon_scheme = ''
   CS%degree = 0
 
 end subroutine end_remapping
@@ -1722,7 +1749,7 @@ subroutine test_preserve_uniform(test, scheme, n0, niter, h_neglect)
   integer, allocatable :: seed(:) ! Random number seed
   character(len=16) :: label ! Generated label
 
-  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, &
+  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                             force_bounds_in_subcell=.true., &
                             force_bounds_in_target=.true., &
                             better_force_bounds_in_target=.true., &
@@ -1783,7 +1810,7 @@ subroutine test_unchanged_grid(test, scheme, n0, niter, h_neglect)
   integer :: iter ! Loop counter
   character(len=16) :: label ! Generated label
 
-  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, &
+  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                             force_bounds_in_subcell=.true., &
                             force_bounds_in_target=.false., &
                             better_force_bounds_in_target=.true., &
@@ -1854,7 +1881,7 @@ subroutine test_reflection(test, scheme, n0, niter, h_neglect)
   integer, allocatable :: seed(:) ! Random number seed
   character(len=16) :: label ! Generated label
 
-  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, &
+  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                             force_bounds_in_subcell=.false., &
                             force_bounds_in_target=.false., &
                             better_force_bounds_in_target=.true., &
@@ -2048,6 +2075,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
   type(PLM_CW) :: PLM_CW_instance
   type(PLM_hybgen) :: PLM_hybgen_instance
   type(PLM_hybgen_poly) :: PLM_hybgen_poly_instance
+  type(EPLM_hybgen_poly) :: EPLM_hybgen_poly_instance
   type(MPLM_WA) :: MPLM_WA_instance
   type(EMPLM_WA) :: EMPLM_WA_instance
   type(MPLM_WA_poly) :: MPLM_WA_poly_instance
@@ -2057,9 +2085,12 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
   type(EMPLM_CWK) :: EMPLM_CWK_instance
   type(PPM_H4_2019) :: PPM_H4_2019_instance
   type(PPM_H4_2018) :: PPM_H4_2018_instance
+  type(EPPM_H4_2019) :: EPPM_H4_2019_instance
+  type(EPPM_H4_2018) :: EPPM_H4_2018_instance
   type(PPM_CW) :: PPM_CW_instance
   type(PPM_hybgen) :: PPM_hybgen_instance
   type(PPM_hybgen_v1) :: PPM_hybgen_v1_instance
+  type(EPPM_hybgen_v1) :: EPPM_hybgen_v1_instance
   type(PPM_CWK) :: PPM_CWK_instance
   type(EPPM_CWK) :: EPPM_CWK_instance
   type(PLM_WLS) :: PLM_WLS_instance
@@ -2684,14 +2715,19 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
   call test%test( PLM_hybgen_instance%unit_tests(verbose, test%stdout, test%stderr), 'PLM_hybgen unit test')
   call test%test( PLM_hybgen_poly_instance%unit_tests(verbose, test%stdout, test%stderr), &
                   'PLM_hybgen_poly unit test')
+  call test%test( EPLM_hybgen_poly_instance%unit_tests(verbose, test%stdout, test%stderr), &
+                  'EPLM_hybgen_poly unit test')
   call test%test( PLM_CW_instance%unit_tests(verbose, test%stdout, test%stderr), 'PLM_CW unit test')
   call test%test( PLM_CWK_instance%unit_tests(verbose, test%stdout, test%stderr), 'PLM_CWK unit test')
   call test%test( MPLM_CWK_instance%unit_tests(verbose, test%stdout, test%stderr), 'MPLM_CWK unit test')
   call test%test( EMPLM_CWK_instance%unit_tests(verbose, test%stdout, test%stderr), 'EMPLM_CWK unit test')
   call test%test( PPM_H4_2019_instance%unit_tests(verbose, test%stdout, test%stderr), 'PPM_H4_2019 unit test')
   call test%test( PPM_H4_2018_instance%unit_tests(verbose, test%stdout, test%stderr), 'PPM_H4_2018 unit test')
+  call test%test( EPPM_H4_2019_instance%unit_tests(verbose, test%stdout, test%stderr), 'EPPM_H4_2019 unit test')
+  call test%test( EPPM_H4_2018_instance%unit_tests(verbose, test%stdout, test%stderr), 'EPPM_H4_2018 unit test')
   call test%test( PPM_hybgen_instance%unit_tests(verbose, test%stdout, test%stderr), 'PPM_hybgen unit test')
   call test%test( PPM_hybgen_v1_instance%unit_tests(verbose, test%stdout, test%stderr), 'PPM_hybgen_v1 unit test')
+  call test%test( EPPM_hybgen_v1_instance%unit_tests(verbose, test%stdout, test%stderr), 'EPPM_hybgen_v1 unit test')
   call test%test( PPM_CW_instance%unit_tests(verbose, test%stdout, test%stderr), 'PPM_CW unit test')
   call test%test( PPM_CWK_instance%unit_tests(verbose, test%stdout, test%stderr), 'PPM_CWK unit test')
   call test%test( EPPM_CWK_instance%unit_tests(verbose, test%stdout, test%stderr), 'EPPM_CWK unit test')
@@ -2712,6 +2748,8 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
                    'PLM_hybgen properties')
   call test%test( check_properties(PLM_hybgen_poly_instance, verbose, test%stdout, test%stderr, 'PLM_hybgen_poly'), &
                    'PLM_hybgen_poly properties')
+  call test%test( check_properties(EPLM_hybgen_poly_instance, verbose, test%stdout, test%stderr, 'EPLM_hybgen_poly'), &
+                   'EPLM_hybgen_poly properties')
   call test%test( check_properties(PLM_CW_instance, verbose, test%stdout, test%stderr, 'PLM_CW'), &
                    'PLM_CW properties')
   call test%test( check_properties(PLM_CWK_instance, verbose, test%stdout, test%stderr, 'PLM_CWK'), &
@@ -2724,10 +2762,16 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
                    'PPM_H4_2019 properties')
   call test%test( check_properties(PPM_H4_2018_instance, verbose, test%stdout, test%stderr, 'PPM_H4_2018'), &
                    'PPM_H4_2018 properties')
+  call test%test( check_properties(EPPM_H4_2019_instance, verbose, test%stdout, test%stderr, 'EPPM_H4_2019'), &
+                   'EPPM_H4_2019 properties')
+  call test%test( check_properties(EPPM_H4_2018_instance, verbose, test%stdout, test%stderr, 'EPPM_H4_2018'), &
+                   'EPPM_H4_2018 properties')
   call test%test( check_properties(PPM_hybgen_instance, verbose, test%stdout, test%stderr, 'PPM_hybgen'), &
                    'PPM_hybgen properties')
   call test%test( check_properties(PPM_hybgen_v1_instance, verbose, test%stdout, test%stderr, 'PPM_hybgen_v1'), &
                    'PPM_hybgen_v1 properties')
+  call test%test( check_properties(EPPM_hybgen_v1_instance, verbose, test%stdout, test%stderr, 'EPPM_hybgen_v1'), &
+                   'EPPM_hybgen_v1 properties')
   call test%test( check_properties(PPM_CW_instance, verbose, test%stdout, test%stderr, 'PPM_CW'), &
                    'PPM_CW properties')
   call test%test( check_properties(PPM_CWK_instance, verbose, test%stdout, test%stderr, 'PPM_CWK'), &
@@ -2808,6 +2852,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
   call test_reflection(test, 'C_PPM_CWK', n0, ntests, h_neglect)
   call test_reflection(test, 'C_EPPM_CWK', n0, ntests, h_neglect)
 ! call test_reflection(test, 'C_PPM_H4_2019', n0, ntests, h_neglect) ! Fails with FMA: reproduces PPM_H4
+! call test_reflection(test, 'C_EPPM_H4_2019', n0, ntests, h_neglect) ! Fails by design: reproduces PPM_H4 extrapolation
 ! call test_reflection(test, 'C_PPM_H4_2018', n0, ntests, h_neglect) ! Fails by design: reproduces OM4-era PPM_H4
   call test_reflection(test, 'C_PLM_WLS', n0, ntests, h_neglect)
 
@@ -2889,7 +2934,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PLM', answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_MPLM_WA_POLY', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_MPLM_WA_POLY', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PLM <-> C_MPLM_WA_poly', &
@@ -2899,10 +2944,20 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PLM', answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_MPLM_WA_POLY', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_MPLM_WA_POLY', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PLM bounded <-> C_MPLM_WA_poly', &
+                             frac_PCM=f_PCM)
+
+    ! PLM + extrapolation <-> C_MPLM_WA_POLY, which follows the boundary extrapolation option
+    call initialize_remapping(CS, 'PLM', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_MPLM_WA_POLY', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PLM extrap <-> C_MPLM_WA_poly', &
                              frac_PCM=f_PCM)
 
     ! PLM + extrapolation <-> C_EMPLM_WA_POLY
@@ -2929,7 +2984,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PPM_H4', answer_date=20180101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_PPM_H4_2018', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_PPM_H4_2018', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 2018 <-> C_PPM_H4_2018', &
@@ -2939,7 +2994,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PPM_H4', answer_date=20180101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_PPM_H4_2018', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_PPM_H4_2018', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 2018 bounded <-> C_PPM_H4_2018', &
@@ -2949,7 +3004,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PPM_H4', answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_PPM_H4_2019', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_PPM_H4_2019', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 <-> C_PPM_H4_2019', &
@@ -2959,17 +3014,77 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PPM_H4', answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_PPM_H4_2019', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_PPM_H4_2019', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 bounded <-> C_PPM_H4_2019', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_H4 (2018 answers with extrapolation) <-> C_PPM_H4_2018, which follows the extrapolation option
+    call initialize_remapping(CS, 'PPM_H4', answer_date=20180101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PPM_H4_2018', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 2018 extrap <-> C_PPM_H4_2018', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_H4 (latest answers with extrapolation) <-> C_PPM_H4_2019, which follows the extrapolation option
+    call initialize_remapping(CS, 'PPM_H4', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PPM_H4_2019', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 extrap <-> C_PPM_H4_2019', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_H4 (2018 answers with extrapolation) <-> C_EPPM_H4_2018
+    call initialize_remapping(CS, 'PPM_H4', answer_date=20180101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_EPPM_H4_2018', nk=n0, h_neglect=h_neglect, &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 2018 extrap <-> C_EPPM_H4_2018', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_H4 (2018 answers with extrapolation and subcell bounds) <-> C_EPPM_H4_2018
+    call initialize_remapping(CS, 'PPM_H4', answer_date=20180101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_EPPM_H4_2018', nk=n0, h_neglect=h_neglect, &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 2018 extrap bounded <-> C_EPPM_H4_2018', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_H4 (latest answers with extrapolation) <-> C_EPPM_H4_2019
+    call initialize_remapping(CS, 'PPM_H4', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_EPPM_H4_2019', nk=n0, h_neglect=h_neglect, &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 extrap <-> C_EPPM_H4_2019', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_H4 (latest answers with extrapolation and subcell bounds) <-> C_EPPM_H4_2019
+    call initialize_remapping(CS, 'PPM_H4', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_EPPM_H4_2019', nk=n0, h_neglect=h_neglect, &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_H4 extrap bounded <-> C_EPPM_H4_2019', &
                              frac_PCM=f_PCM)
 
     ! PLM_HYBGEN (latest answers) <-> C_PLM_hybgen_poly
     call initialize_remapping(CS, 'PLM_HYBGEN', answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_PLM_hybgen_poly', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_PLM_hybgen_poly', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PLM_HYBGEN <-> C_PLM_hybgen_poly', &
@@ -2979,10 +3094,30 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
     call initialize_remapping(CS, 'PLM_HYBGEN', answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
-    call initialize_remapping(CS2, 'C_PLM_hybgen_poly', nk=n0, h_neglect=h_neglect, &
+    call initialize_remapping(CS2, 'C_PLM_hybgen_poly', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PLM_HYBGEN bounded <-> C_PLM_hybgen_poly', &
+                             frac_PCM=f_PCM)
+
+    ! PLM_HYBGEN (latest answers with extrapolation) <-> C_PLM_hybgen_poly
+    call initialize_remapping(CS, 'PLM_HYBGEN', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PLM_hybgen_poly', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PLM_HYBGEN extrap <-> C_PLM_hybgen_poly', &
+                             frac_PCM=f_PCM)
+
+    ! PLM_HYBGEN (latest answers with extrapolation and subcell bounds) <-> C_PLM_hybgen_poly
+    call initialize_remapping(CS, 'PLM_HYBGEN', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PLM_hybgen_poly', nk=n0, h_neglect=h_neglect, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PLM_HYBGEN extrap bounded <-> C_PLM_hybgen_poly', &
                              frac_PCM=f_PCM)
 
     ! PPM_HYBGEN (latest answers) <-> C_PPM_hybgen_v1
@@ -2990,6 +3125,7 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
     call initialize_remapping(CS2, 'C_PPM_HYBGEN_V1', nk=n0, h_neglect=h_neglect, &
+                              answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PPM_HYBGEN <-> C_PPM_hybgen_v1', &
@@ -3000,9 +3136,44 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
                               h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
     call initialize_remapping(CS2, 'C_PPM_HYBGEN_V1', nk=n0, h_neglect=h_neglect, &
+                              answer_date=99990101, boundary_extrapolation=.false., &
                               om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
     call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
                              'n0='//trim(n0_str)//trim(PCM_str)//' PPM_HYBGEN bounded <-> C_PPM_hybgen_v1', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_HYBGEN (latest answers with extrapolation) <-> C_PPM_hybgen_v1
+    call initialize_remapping(CS, 'PPM_HYBGEN', answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PPM_HYBGEN_V1', nk=n0, h_neglect=h_neglect, &
+                              answer_date=99990101, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_HYBGEN extrap <-> C_PPM_hybgen_v1', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_HYBGEN (2018 answers, which only differ for four cells) <-> C_PPM_hybgen_v1
+    call initialize_remapping(CS, 'PPM_HYBGEN', answer_date=20181231, boundary_extrapolation=.false., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PPM_HYBGEN_V1', nk=n0, h_neglect=h_neglect, &
+                              answer_date=20181231, boundary_extrapolation=.false., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.false.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_HYBGEN 2018 <-> C_PPM_hybgen_v1', &
+                             frac_PCM=f_PCM)
+
+    ! PPM_HYBGEN (2018 answers with extrapolation and subcell bounds) <-> C_PPM_hybgen_v1
+    call initialize_remapping(CS, 'PPM_HYBGEN', answer_date=20181231, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true., &
+                              h_neglect=h_neglect, h_neglect_edge=h_neglect_edge)
+    call initialize_remapping(CS2, 'C_PPM_HYBGEN_V1', nk=n0, h_neglect=h_neglect, &
+                              answer_date=20181231, boundary_extrapolation=.true., &
+                              om4_remap_via_sub_cells=(om4==1), force_bounds_in_subcell=.true.)
+    call compare_two_schemes(test, CS, CS2, n0, n1, ntests, &
+                             'n0='//trim(n0_str)//trim(PCM_str)//' PPM_HYBGEN 2018 extrap bounded <-> ' // &
+                             'C_PPM_hybgen_v1', &
                              frac_PCM=f_PCM)
   enddo ; enddo ; enddo ! om4, i_PCM and n0-loops over sub-cell methods, PCM cells and source column sizes
 
