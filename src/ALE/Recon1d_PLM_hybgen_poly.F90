@@ -36,7 +36,7 @@ public PLM_hybgen_poly
 !! - set_PCM_cells()       -> recon1d_plm_hybgen.set_PCM_cells()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_plm_hybgen.init()
-!! - reconstruct_parent()   -> recon1d_plm_hybgen.reconstruct()
+!! - reconstruct_parent()   -> reconstruct()
 type, extends (PLM_hybgen) :: PLM_hybgen_poly
 
 contains
@@ -48,6 +48,9 @@ contains
   procedure :: average => average
   !> Implementation of the PLM_hybgen_poly point value [A]
   procedure :: f => f
+
+  !> Duplicate interface to reconstruct(), for extensions of this class
+  procedure :: reconstruct_parent => reconstruct
 
 end type PLM_hybgen_poly
 
