@@ -11,10 +11,23 @@ Usage
 =====
 
 ``make -j``
-   Build the FMS library and test executables.
+   Build the FMS library, test executables, and test inputs.
+
+``make inputs``
+   Generate all test inputs.  Use ``make inputs.tc4`` for tc4 alone.
+   The serial generators run directly, without an MPI launcher.
 
 ``make -j test``
-   Run the test suite, defined in the ``tc`` directores.
+   Run the test suite, defined in the ``tc`` directories.  Inputs must already
+   exist; tests do not configure, compile, or run the input generators.
+
+   On clusters, run ``make`` on the build node before submitting tests to compute
+   nodes.  When building specific executable targets, also run ``make inputs``.
+   Artifact-based CI must transfer the generated ``tc4/*.nc`` files along with
+   the executables.
+
+``make clean.inputs``
+   Delete the generated inputs and their generator executables.
 
 ``make clean.build``
 	Delete only the MOM6 test executables.
