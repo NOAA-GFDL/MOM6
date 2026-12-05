@@ -58,6 +58,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/ubuntu-setup/
+        with:
+          coverage: 'true'
 
       - name: Compile dependencies
         run: |
@@ -69,7 +71,7 @@ jobs:
         run: make -C .testing -j build/symmetric/MOM6
 
       - name: Prepare artifact
-        run: tar -cf mom6-symmetric.tar .testing/build/symmetric/MOM6
+        run: tar -cf mom6-symmetric.tar .testing/build/symmetric/MOM6 .testing/build/symmetric/*.gcno
 
       - uses: actions/upload-artifact@v7
         with:
@@ -84,6 +86,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/ubuntu-setup/
+        with:
+          coverage: 'true'
 
       - name: Compile dependencies
         run: |
@@ -95,7 +99,7 @@ jobs:
         run: make -C .testing -j build/asymmetric/MOM6
 
       - name: Prepare artifact
-        run: tar -cf mom6-asymmetric.tar .testing/build/asymmetric/MOM6
+        run: tar -cf mom6-asymmetric.tar .testing/build/asymmetric/MOM6 .testing/build/asymmetric/*.gcno
 
       - uses: actions/upload-artifact@v7
         with:
@@ -110,6 +114,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/ubuntu-setup/
+        with:
+          coverage: 'true'
 
       - name: Compile dependencies
         run: |
@@ -121,7 +127,7 @@ jobs:
         run: make -C .testing -j build/repro/MOM6
 
       - name: Prepare artifact
-        run: tar -cf mom6-repro.tar .testing/build/repro/MOM6
+        run: tar -cf mom6-repro.tar .testing/build/repro/MOM6 .testing/build/repro/*.gcno
 
       - uses: actions/upload-artifact@v7
         with:
@@ -136,6 +142,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/ubuntu-setup/
+        with:
+          coverage: 'true'
 
       - name: Compile dependencies
         run: |
@@ -147,7 +155,7 @@ jobs:
         run: make -C .testing -j build/openmp/MOM6
 
       - name: Prepare artifact
-        run: tar -cf mom6-openmp.tar .testing/build/openmp/MOM6
+        run: tar -cf mom6-openmp.tar .testing/build/openmp/MOM6 .testing/build/openmp/*.gcno
 
       - uses: actions/upload-artifact@v7
         with:
@@ -351,6 +359,10 @@ jobs:
           -o build/asymmetric/MOM6 \
           test.grid
 
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric asymmetric
+
   test-layout:
     runs-on: ubuntu-latest
     needs: build-symmetric
@@ -373,6 +385,10 @@ jobs:
           make -C .testing -j \
           -o build/symmetric/MOM6 \
           test.layout
+
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric
 
   test-rotate:
     runs-on: ubuntu-latest
@@ -397,6 +413,10 @@ jobs:
           -o build/symmetric/MOM6 \
           test.rotate
 
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric
+
   test-restart:
     runs-on: ubuntu-latest
     needs: build-symmetric
@@ -420,6 +440,10 @@ jobs:
           -o build/symmetric/MOM6 \
           test.restart
 
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric
+
   test-nan:
     runs-on: ubuntu-latest
     needs: build-symmetric
@@ -442,6 +466,10 @@ jobs:
           make -C .testing -j \
           -o build/symmetric/MOM6 \
           test.nan
+
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric
 
   test-dim:
     runs-on: ubuntu-latest
@@ -476,6 +504,11 @@ jobs:
           -o build/symmetric/MOM6 \
           test.dim.${{ matrix.dim.id }}
 
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric
+          name: test-dim-${{ matrix.dim.id }}
+
   test-openmp:
     runs-on: ubuntu-latest
     needs:
@@ -509,6 +542,10 @@ jobs:
           -o build/openmp/MOM6 \
           test.openmp
 
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric openmp
+
   test-repro:
     runs-on: ubuntu-latest
     needs:
@@ -541,6 +578,10 @@ jobs:
           -o build/symmetric/MOM6 \
           -o build/repro/MOM6 \
           test.repro
+
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric repro
 
   test-regression:
     if: github.event_name == 'pull_request'
@@ -577,6 +618,11 @@ jobs:
           DO_REGRESSION_TESTS=1 \
           test.regression
 
+      # Only the current source tree belongs in this commit's coverage report.
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: symmetric
+
   run-coverage:
     runs-on: ubuntu-latest
     needs: build-coverage
@@ -609,12 +655,65 @@ jobs:
           $(for f in build/unit/test_*; do echo "-o $f"; done) \
           run.cov.unit
 
-      - name: Report coverage to CI
+      - uses: ./.github/actions/collect-coverage
+        with:
+          builds: cov unit
+
+  report-coverage:
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    needs:
+      - run-coverage
+      - test-grid
+      - test-layout
+      - test-rotate
+      - test-restart
+      - test-nan
+      - test-dim
+      - test-openmp
+      - test-repro
+      - test-regression
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download coverage reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: .testing/coverage-artifacts
+          merge-multiple: true
+
+      - name: Unpack coverage reports
         run: |
-          cd .testing && make -j1 \
-          -o build/cov/MOM6 \
-          $(for f in build/unit/test_*; do echo "-o $f"; done) \
-          report.cov report.cov.unit
+          shopt -s nullglob
+          archives=(.testing/coverage-artifacts/coverage-*.tar)
+          expected=14
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            expected=15
+          fi
+          if [ "${#archives[@]}" -ne "$expected" ]; then
+            echo "::error::Expected $expected coverage artifacts, found ${#archives[@]}"
+            exit 1
+          fi
+          for archive in "${archives[@]}"; do
+            destination=".testing/coverage/$(basename "$archive" .tar)"
+            mkdir -p "$destination"
+            tar -xf "$archive" -C "$destination"
+          done
+
+      - name: Normalize executable-line accounting
+        run: |
+          python3 .testing/tools/normalize_coverage.py \
+            --reference .testing/coverage/coverage-run-coverage/cov \
+            --reference .testing/coverage/coverage-run-coverage/unit \
+            .testing/coverage
+
+      - name: Upload combined coverage to Codecov
+        run: |
+          make -C .testing codecov
+          .testing/codecov -t "$CODECOV_TOKEN" -R "$GITHUB_WORKSPACE" \
+            -s .testing/coverage -f "*.gcov" -Z
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
