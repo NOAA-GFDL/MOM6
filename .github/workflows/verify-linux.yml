@@ -68,8 +68,11 @@ jobs:
       - name: Compile MOM6 with symmetric indexing
         run: make -C .testing -j build/symmetric/MOM6
 
+      - name: Generate test inputs
+        run: make -C .testing -j inputs
+
       - name: Prepare artifact
-        run: tar -cf mom6-symmetric.tar .testing/build/symmetric/MOM6
+        run: tar -cf mom6-symmetric.tar .testing/build/symmetric/MOM6 .testing/tc4/*.nc
 
       - uses: actions/upload-artifact@v7
         with:
@@ -279,6 +282,9 @@ jobs:
       - name: Compile MOM6 with code coverage
         run: make -C .testing -j build/cov/MOM6
 
+      - name: Generate test inputs
+        run: make -C .testing -j inputs
+
       - name: Compile MOM6 unit tests
         run: |
           make -C .testing -j build/unit/test_MOM_file_parser
@@ -291,7 +297,8 @@ jobs:
           .testing/build/cov/MOM6 \
           .testing/build/cov/*.gcno \
           .testing/build/unit/test_* \
-          .testing/build/unit/*.gcno
+          .testing/build/unit/*.gcno \
+          .testing/tc4/*.nc
 
       - uses: actions/upload-artifact@v7
         with:
