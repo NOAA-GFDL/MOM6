@@ -1817,6 +1817,10 @@ end subroutine setReconstructionType
 subroutine end_remapping(CS)
   type(remapping_CS), intent(inout) :: CS !< Remapping control structure
 
+  if (associated(CS%reconstruction)) then
+    call CS%reconstruction%destroy()
+    deallocate( CS%reconstruction )
+  endif
   CS%degree = 0
 
 end subroutine end_remapping
@@ -1904,7 +1908,7 @@ subroutine test_recon_consistency(test, scheme, n0, niter, h_neglect)
   write(label,'(I0)') niter
   call test%test( error, trim(label)//' consistency tests of '//scheme )
 
-  call remapCS%reconstruction%destroy()
+  call end_remapping(remapCS)
 
 end subroutine test_recon_consistency
 
@@ -1962,6 +1966,8 @@ subroutine test_preserve_uniform(test, scheme, n0, niter, h_neglect)
   write(label,'(I0)') niter
   call test%test( error, trim(label)//' uniformity tests of '//scheme )
 
+  call end_remapping(remapCS)
+
 end subroutine test_preserve_uniform
 
 !> Test that remapping to the same grid preserves answers
@@ -2015,7 +2021,7 @@ subroutine test_unchanged_grid(test, scheme, n0, niter, h_neglect)
   write(label,'(I0)') niter
   call test%test( error, trim(label)//' unchanged grid tests of '//scheme )
 
-  call remapCS%reconstruction%destroy()
+  call end_remapping(remapCS)
 
 end subroutine test_unchanged_grid
 

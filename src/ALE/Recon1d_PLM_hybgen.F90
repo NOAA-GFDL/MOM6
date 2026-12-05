@@ -265,7 +265,7 @@ end function average
 subroutine destroy(this)
   class(PLM_hybgen), intent(inout) :: this !< This reconstruction
 
-  deallocate( this%u_mean, this%ul, this%ur )
+  deallocate( this%u_mean, this%ul, this%ur, this%slp )
 
 end subroutine destroy
 
