@@ -41,9 +41,9 @@ type, extends (PLM_CW) :: MPLM_WA
 contains
   !> Implementation of the MPLM_WA reconstruction
   procedure :: reconstruct => reconstruct
-  !> Not checked because MOM_remapping:test_recon_consistency fails abysmally, e.g.
-  !! using intel/2023.2.0 on gaea at iter=6 with um~0.581492556923472, ul~0.402083491713151
-  !! and ur~0.749082615698503
+  !> Not checked because the random-column consistency test (formerly in MOM_remapping) fails
+  !! abysmally, e.g. using intel/2023.2.0 on gaea at iter=6 with um~0.581492556923472,
+  !! ul~0.402083491713151 and ur~0.749082615698503
   procedure, nopass :: check_mean_of_edges => claim_is_unsupported
   !> The monotonized slopes order the edge values across edges
   procedure, nopass :: check_edges_ordered => claim_is_supported

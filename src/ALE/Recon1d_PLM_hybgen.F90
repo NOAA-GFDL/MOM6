@@ -59,8 +59,8 @@ contains
   procedure :: destroy => destroy
   !> Not reflection symmetric because average() uses the one-sided form of PLM_HYBGEN
   procedure, nopass :: claims_reflection => claim_is_unsupported
-  !> Not checked because MOM_remapping:test_recon_consistency failed with Intel/2023.2.0
-  !! on gaea at iter=84 and iter=161
+  !> Not checked because the random-column consistency test (formerly in MOM_remapping) failed
+  !! with Intel/2023.2.0 on gaea at iter=84 and iter=161
   procedure, nopass :: check_edges_bounded => claim_is_unsupported
   !> PLM is not globally monotonic, so the edge values are not ordered across edges
   procedure, nopass :: check_edges_ordered => claim_is_unsupported

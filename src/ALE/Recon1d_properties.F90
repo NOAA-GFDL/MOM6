@@ -6,8 +6,9 @@
 !!
 !! The tests are written once, against the public interface of class(Recon1d), and apply to all
 !! reconstructions. Which properties are tested is declared by each reconstruction through its
-!! claims_*() procedures. The reconstructions declare their properties, and the generic tests
-!! of them, with their reporting through numerical_testing_type, are here.
+!! claims_*() procedures, and the consistency checks that apply through its check_*()
+!! procedures and check_reconstruction(). The reconstructions declare their properties, and the
+!! generic tests of them, with their reporting through numerical_testing_type, are here.
 module Recon1d_properties
 
 use numerical_testing_type, only : testing
@@ -22,7 +23,9 @@ contains
 !> Runs the generic property tests that apply to all reconstructions and returns True for
 !! any fails, False otherwise
 !!
-!! The claimed properties, reflection, h scaling and u scaling, are tested.
+!! The claimed properties (reflection, h scaling and u scaling) are tested, followed by the
+!! reconstruction's own consistency checks, check_reconstruction(), which apply to all
+!! reconstructions.
 !!
 !! Each property is only tested if the reconstruction claims it. The state of the
 !! reconstruction is replaced, and the state of the random number generator is restored
@@ -96,11 +99,53 @@ logical function check_properties(recon, verbose, stdout, stderr, label)
     enddo
   endif
 
+  call random_seed( put=seed ) ! So that the columns do not depend on the tests above
+  do n = recon%min_cells(), 12
+    write(n_str,'(i0)') n
+    call test%test( test_consistency(recon, n, 300, stdout), 'consistency, n='//trim(n_str) )
+  enddo
+
   call random_seed( put=saved_seed )
 
   check_properties = test%summarize( trim(label)//':check_properties' )
 
 end function check_properties
+
+!> Returns true if check_reconstruction() finds an inconsistency in the reconstruction of any of
+!! niter random columns
+!!
+!! The columns have random cell means, and random thicknesses of which about 5% are zero.
+logical function test_consistency(recon, n, niter, stdout)
+  class(Recon1d), intent(inout) :: recon  !< The reconstruction to test
+  integer,        intent(in)    :: n      !< Number of cells in the column
+  integer,        intent(in)    :: niter  !< Number of random columns to try
+  integer,        intent(in)    :: stdout !< I/O channel for stdout
+  ! Local variables
+  real :: h(n) ! Thicknesses of the column [H]
+  real :: u(n) ! Cell means of the column [A]
+  integer :: iter, k
+
+  call recon%init(n, h_neglect=1.e-30)
+
+  test_consistency = .false.
+  do iter = 1, niter
+    call random_number( h ) ! In range 0-1
+    h(:) = max(0., h(:) - 0.05) ! Make 5% of values equal to zero
+    call random_number( u ) ! In range 0-1
+
+    call recon%reconstruct(h, u)
+    if (recon%check_reconstruction(h, u)) then ! Write the details of the first fail only
+      test_consistency = .true.
+      write(stdout,'(a,i0)') 'test_consistency: iter=', iter
+      write(stdout,*) ' h=', h
+      write(stdout,*) ' u=', u
+      write(stdout,*) ' f at left edges=', (recon%f(k, 0.), k=1,n)
+      write(stdout,*) ' f at right edges=', (recon%f(k, 1.), k=1,n)
+      exit
+    endif
+  enddo
+
+end function test_consistency
 
 !> Returns true if the reconstruction of a reflected column is not, bitwise, the reflection of
 !! the reconstruction of the original column

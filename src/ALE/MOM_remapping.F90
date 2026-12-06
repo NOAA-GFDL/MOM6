@@ -1800,56 +1800,6 @@ subroutine test_reintegrate(test, msg, nsrc, h_src, uh_src, ndest, h_dest, uh_tr
 
 end subroutine test_reintegrate
 
-!> Test class-based remapping for internal consistency on random data
-subroutine test_recon_consistency(test, scheme, n0, niter, h_neglect)
-  type(testing),      intent(inout) :: test    !< Unit testing convenience functions
-  character(len=*),   intent(in)    :: scheme  !< Name of scheme to use
-  integer,            intent(in)    :: n0      !< Number of source cells
-  integer,            intent(in)    :: niter   !< Number of randomized columns to try
-  real,               intent(in)    :: h_neglect !< A negligibly small width used in cell reconstructions [H]
-  ! Local
-  type(remapping_CS) :: remapCS !< Remapping control structure
-  real :: h0(n0) ! Source grid [H but really nondim]
-  real :: u0(n0) ! Source values [A]
-  logical :: error ! Indicates a divergence
-  integer :: iter ! Loop counter
-  integer :: seed_size ! Number of integers used by seed
-  integer, allocatable :: seed(:) ! Random number seed
-  character(len=16) :: label ! Generated label
-
-  call initialize_remapping(remapCS, scheme, nk=n0, h_neglect=h_neglect, &
-                            force_bounds_in_subcell=.false. )
-
-  call random_seed(size=seed_size)
-  allocate( seed(seed_Size) )
-  seed(:) = 102030405 ! Repeatable sequences
-  call random_seed(put=seed)
-
-  error = .false.
-  do iter = 1, niter
-    call random_number( h0 ) ! In range 0-1
-    h0(:) = max(0., h0(:) - 0.05) ! Make 5% of values equal to zero
-    call random_number( u0 ) ! In range 0-1
-
-    call remapCS%reconstruction%reconstruct(h0, u0)
-    if ( remapCS%reconstruction%check_reconstruction(h0, u0) ) then
-      if ( .not. error ) then ! Only dump first error
-        print *,'iter=',iter
-        print *,'h0',h0
-        print *,'u0',u0
-      endif
-      error = .true.
-    endif
-
-  enddo
-
-  write(label,'(I0)') niter
-  call test%test( error, trim(label)//' consistency tests of '//scheme )
-
-  call end_remapping(remapCS)
-
-end subroutine test_recon_consistency
-
 !> Test that remapping a uniform field remains uniform
 subroutine test_preserve_uniform(test, scheme, n0, niter, h_neglect)
   type(testing),      intent(inout) :: test    !< Unit testing convenience functions
@@ -2867,26 +2817,6 @@ logical function remapping_unit_tests(verbose, num_comp_samp)
   call random_seed(put=seed)
 
   n0 = 9
-
-  ! Internal consistency
-  call test_recon_consistency(test, 'C_PCM', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PLM_CW', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PLM_HYBGEN', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PLM_HYBGEN_POLY', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_MPLM_WA', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_EMPLM_WA', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_MPLM_WA_poly', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_EMPLM_WA_poly', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PLM_CWK', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_MPLM_CWK', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_EMPLM_CWK', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PPM_H4_2018', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PPM_H4_2019', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PPM_HYBGEN', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PPM_CW', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PPM_CWK', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_EPPM_CWK', n0, ntests, h_neglect)
-  call test_recon_consistency(test, 'C_PLM_WLS', n0, ntests, h_neglect)
 
   call test_preserve_uniform(test, 'PCM', n0, ntests, h_neglect)
   call test_preserve_uniform(test, 'C_PCM', n0, ntests, h_neglect)

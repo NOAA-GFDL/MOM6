@@ -39,8 +39,8 @@ type, extends (MPLM_WA_poly) :: EMPLM_WA_poly
 contains
   !> Implementation of the EMPLM_WA_poly reconstruction with boundary extrapolation
   procedure :: reconstruct => reconstruct
-  !> Not checked because MOM_remapping:test_recon_consistency fails in the presence of
-  !! vanished layers, e.g. intel/2023.2.0 on gaea at iter=26
+  !> Not checked because the random-column consistency test (formerly in MOM_remapping) fails in
+  !! the presence of vanished layers, e.g. intel/2023.2.0 on gaea at iter=26
   procedure, nopass :: check_edges_bounded => claim_is_unsupported
   !> The OM4-era extrapolation into the first and last cells uses the cell means rather than
   !! the edge values, so is not consistent with their neighbors
