@@ -26,7 +26,7 @@ public PLM_hybgen_poly, testing
 !! - average()                 *locally defined
 !! - f()                    -> recon1d_plm_hybgen.f()
 !! - dfdx()                 -> recon1d_plm_hybgen.dfdx()
-!! - check_reconstruction() -> recon1d_plm_hybgen.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()           -> recon1d_plm_hybgen.unit_tests()
 !! - destroy()              -> recon1d_plm_hybgen.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()

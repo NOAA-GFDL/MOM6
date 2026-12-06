@@ -28,7 +28,7 @@ public EPPM_CWK, testing
 !! - average()              -> recon1d_ppm_cwk.average()
 !! - f()                    -> recon1d_ppm_cwk.f()
 !! - dfdx()                 -> recon1d_ppm_cwk.dfdx()
-!! - check_reconstruction() -> recon1d_ppm_cwk.check_reconstruction()
+!! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_ppm_cwk.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()

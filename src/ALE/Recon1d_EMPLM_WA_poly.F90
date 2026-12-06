@@ -12,6 +12,7 @@
 module Recon1d_EMPLM_WA_poly
 
 use Recon1d_MPLM_WA_poly, only : MPLM_WA_poly, testing
+use Recon1d_type, only : claim_is_unsupported
 
 implicit none ; private
 
@@ -25,7 +26,9 @@ public EMPLM_WA_poly
 !! - average()              -> recon1d_mplm_wa_poly.average()
 !! - f()                    -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
+!! - check_edges_bounded()  *locally bound to recon1d_type.claim_is_unsupported()
+!! - check_end_cells()      *locally bound to recon1d_type.claim_is_unsupported()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()       *locally defined
@@ -36,8 +39,12 @@ type, extends (MPLM_WA_poly) :: EMPLM_WA_poly
 contains
   !> Implementation of the EMPLM_WA_poly reconstruction with boundary extrapolation
   procedure :: reconstruct => reconstruct
-  !> Implementation of check reconstruction for the EMPLM_WA_poly reconstruction
-  procedure :: check_reconstruction => check_reconstruction
+  !> Not checked because MOM_remapping:test_recon_consistency fails in the presence of
+  !! vanished layers, e.g. intel/2023.2.0 on gaea at iter=26
+  procedure, nopass :: check_edges_bounded => claim_is_unsupported
+  !> The OM4-era extrapolation into the first and last cells uses the cell means rather than
+  !! the edge values, so is not consistent with their neighbors
+  procedure, nopass :: check_end_cells => claim_is_unsupported
   !> Implementation of unit tests for the EMPLM_WA_poly reconstruction
   procedure :: unit_tests => unit_tests
   !> The fewest cells in a column that EMPLM_WA_poly can be used for, which is two
@@ -107,52 +114,6 @@ real elemental pure function PLM_extrapolate_slope(h_l, h_c, h_neglect, u_l, u_c
   PLM_extrapolate_slope = 2.0 * ( u_c - left_edge )
 
 end function PLM_extrapolate_slope
-
-!> Checks the EMPLM_WA_poly reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(EMPLM_WA_poly), intent(in) :: this !< This reconstruction
-  real,                 intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,                 intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check implied curvature
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! These two checks fail MOM_remapping:test_recon_consistency in the presence of vanished layers
-  ! e.g. intel/2023.2.0 on gaea at iter=26
-
-! ! Check bounding of right edges, w.r.t. the cell means
-! do K = 1, this%n-1
-!   if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-! ! Check bounding of left edges, w.r.t. the cell means
-! do K = 2, this%n
-!   if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-  ! Check order of u, ur, ul
-  ! Note that in the OM4-era implementation, we were not consistent for top and bottom layers due
-  ! extrapolation using cell means rather than edge values, hence reduced range for K
-  do K = 2, this%n-2
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  do K = 3, this%n-1
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
 
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
