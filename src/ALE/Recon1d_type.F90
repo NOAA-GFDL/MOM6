@@ -67,6 +67,8 @@ contains
 
   !> True if the reconstruction of a reflected column is the reflection of the reconstruction
   procedure, nopass :: claims_reflection => claim_is_supported
+  !> True if the reconstruction is unchanged when the thicknesses, and h_neglect, are scaled
+  procedure, nopass :: claims_h_scaling => claim_is_supported
 
   !> The fewest cells in a column that the reconstruction can be used for
   procedure, nopass :: min_cells => one_cell
