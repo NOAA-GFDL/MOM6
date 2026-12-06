@@ -5,6 +5,8 @@
 !> Finite volume pressure gradient (integrated by quadrature or analytically)
 module MOM_PressureForce_FV
 
+#include "do_concurrent_compat.h"
+
 use MOM_debugging, only : hchksum, uvchksum
 use MOM_diag_mediator, only : post_data, register_diag_field
 use MOM_diag_mediator, only : safe_alloc_ptr, diag_ctrl, time_type
@@ -104,6 +106,8 @@ type, public :: PressureForce_FV_CS ; private
   integer :: id_sal_v = -1 !< Diagnostic identifier
   integer :: id_tides_u = -1 !< Diagnostic identifier
   integer :: id_tides_v = -1 !< Diagnostic identifier
+  integer :: nkblock
+    !< Vertical block size for pressure integrals; 0 uses the full column.
   type(SAL_CS), pointer :: SAL_CSp => NULL() !< SAL control structure
   type(tidal_forcing_CS), pointer :: tides_CSp => NULL() !< Tides control structure
 end type PressureForce_FV_CS
@@ -982,8 +986,6 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   real, dimension(SZI_(G)) :: &
     Rho_cv_BL   ! The coordinate potential density in the deepest variable
                 ! density near-surface layer [R ~> kg m-3].
-  real, dimension(SZI_(G),SZJ_(G)) :: &
-    dz_geo      ! The change in geopotential thickness through a layer [L2 T-2 ~> m2 s-2].
   real, dimension(SZI_(G),SZJ_(G),SZK_(GV)+1) :: &
     pa          ! The pressure anomaly (i.e. pressure + g*RHO_0*e) at the
                 ! the interface atop a layer [R L2 T-2 ~> Pa].
@@ -1101,9 +1103,13 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   integer, dimension(2) :: EOSdom_u ! The i-computational domain for the equation of state at u-velocity points
   integer, dimension(2) :: EOSdom_v ! The i-computational domain for the equation of state at v-velocity points
   integer :: is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz, nkmb
+  integer :: nkk            ! Number of vertical levels in each pressure integral block.
+  logical :: apply_SAL_or_tides_after_pa
   integer :: i, j, k, m
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
+  nkk = CS%nkblock
+  if (nkk == 0) nkk = nz
   nkmb=GV%nk_rho_varies
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
   EOSdom(1) = Isq - (G%isd-1) ;  EOSdom(2) = G%iec+1 - (G%isd-1)
@@ -1113,6 +1119,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   if (.not.CS%initialized) call MOM_error(FATAL, &
        "MOM_PressureForce_FV_Bouss: Module must be initialized before it is used.")
 
+  apply_SAL_or_tides_after_pa = (CS%calculate_SAL .or. CS%tides) .and. CS%tides_answer_date>20250131
   use_p_atm = associated(p_atm)
   use_EOS = associated(tv%eqn_of_state)
   do i=Isq,Ieq+1 ; p0(i) = 0.0 ; enddo
@@ -1143,9 +1150,16 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     MassWt_u(:,:,:) = 0.0 ; MassWt_v(:,:,:) = 0.0
   endif
 
-  do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+  !$omp target data map(to: G, GV, CS, h, G%bathyT, G%meanSL, G%IdxCu, G%IdyCv, GV%Rlay) &
+  !$omp   map(tofrom: PFu, PFv) map(alloc: e)
+  !$omp target enter data map(to: p_atm) if (use_p_atm)
+  if (present(eta)) then
+    !$omp target enter data map(to: eta)
+  endif
+
+  do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
     e(i,j,nz+1) = -G%bathyT(i,j)
-  enddo ; enddo
+  enddo
 
   ! The following two if-blocks are used to recover old answers for self-attraction and loading
   ! (SAL) and tides only. The old algorithm moves interface heights before density calculations,
@@ -1154,6 +1168,8 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
 
   ! Calculate and add SAL geopotential anomaly to interface height (old answers)
   if (CS%calculate_SAL .and. CS%tides_answer_date<=20250131) then
+    !$omp target update from(e(:,:,nz+1))
+
     !$OMP parallel do default(shared)
     do j=Jsq,Jeq+1
       do i=Isq,Ieq+1
@@ -1171,10 +1187,14 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
         e(i,j,nz+1) = e(i,j,nz+1) - e_sal(i,j)
       enddo ; enddo
     endif
+
+    !$omp target update to(e(:,:,nz+1))
   endif
 
   ! Calculate and add tidal geopotential anomaly to interface height (old answers)
   if (CS%tides .and. CS%tides_answer_date<=20250131) then
+    !$omp target update from(e(:,:,nz+1))
+
     if (CS%tides_answer_date>20230630) then ! answers_date between [20230701, 20250131]
       call calc_tidal_forcing(CS%Time, e_tidal_eq, e_tidal_sal, G, US, CS%tides_CSp)
      !$OMP parallel do default(shared)
@@ -1190,14 +1210,20 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
         e(i,j,nz+1) = e(i,j,nz+1) - e_sal_and_tide(i,j)
       enddo ; enddo
     endif
+
+    !$omp target update to(e(:,:,nz+1))
   endif
 
-  !$OMP parallel do default(shared)
-  do j=Jsq,Jeq+1 ; do k=nz,1,-1 ; do i=Isq,Ieq+1
-    e(i,j,K) = e(i,j,K+1) + h(i,j,k)*GV%H_to_Z
-  enddo ; enddo ; enddo
+  do concurrent (j=Jsq:Jeq+1) DO_LOCALITY(local(k))
+    do k=nz,1,-1
+      do concurrent (i=Isq:Ieq+1)
+        e(i,j,K) = e(i,j,K+1) + h(i,j,k)*GV%H_to_Z
+      enddo
+    enddo
+  enddo
 
   if (use_EOS) then
+    !$omp target update from(e)
     if (nkmb>0) then
       ! With a bulk mixed layer, replace the T & S of any layers that are lighter than the buffer
       ! layer with the properties of the buffer layer.  These layers will be massless anyway, and
@@ -1247,36 +1273,42 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   ! Set the surface boundary conditions on pressure anomaly and its horizontal
   ! integrals, assuming that the surface pressure anomaly varies linearly
   ! in x and y.
+  !$omp target enter data map(alloc: pa)
   if (use_p_atm) then
-    !$OMP parallel do default(shared)
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+    do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
       pa(i,j,1) = GxRho_ref * (e(i,j,1) - G%Z_ref) + p_atm(i,j)
-    enddo ; enddo
+    enddo
   else
-    !$OMP parallel do default(shared)
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+    do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
       pa(i,j,1) = GxRho_ref * (e(i,j,1) - G%Z_ref)
-    enddo ; enddo
+    enddo
   endif
 
-  if (CS%use_SSH_in_Z0p .and. use_p_atm) then
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
-      Z_0p(i,j) = e(i,j,1) + p_atm(i,j) * I_g_rho
-    enddo ; enddo
-  elseif (CS%use_SSH_in_Z0p) then
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
-      Z_0p(i,j) = e(i,j,1)
-    enddo ; enddo
-  else
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
-      Z_0p(i,j) = G%meanSL(i,j)
-    enddo ; enddo
+  if (use_EOS) then
+    !$omp target data map(alloc: Z_0p)
+    if (CS%use_SSH_in_Z0p .and. use_p_atm) then
+      do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
+        Z_0p(i,j) = e(i,j,1) + p_atm(i,j) * I_g_rho
+      enddo
+    elseif (CS%use_SSH_in_Z0p) then
+      do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
+        Z_0p(i,j) = e(i,j,1)
+      enddo
+    else
+      do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
+        Z_0p(i,j) = G%meanSL(i,j)
+      enddo
+    endif
+
+    !$omp target update from(Z_0p)
+    !$omp end target data
   endif
 
-  do k=1,nz
-    ! Calculate 4 integrals through the layer that are required in the
-    ! subsequent calculation.
-    if (use_EOS) then
+  !$omp target enter data map(alloc: dpa, intz_dpa, intx_dpa, inty_dpa)
+  ! Calculate 4 integrals through the layer that are required in the
+  ! subsequent calculation.
+  if (use_EOS) then
+    do k=1,nz
       ! The following routine computes the integrals that are needed to
       ! calculate the pressure gradient force. Linear profiles for T and S are
       ! assumed when regridding is activated. Otherwise, the previous version
@@ -1316,31 +1348,23 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
         call diagnose_mass_weight_Z(e(:,:,K), e(:,:,K+1), G%bathyT, e(:,:,1), dz_neglect, CS%MassWghtInterp, &
                                     G%HI, MassWt_u(:,:,k), MassWt_v(:,:,k), &
                                     MassWghtInterpVanOnly=CS%MassWghtInterpVanOnly, h_nv=CS%h_nonvanished)
-    else
-      !$OMP parallel do default(shared)
-      do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
-        dz_geo(i,j) = GV%g_Earth * GV%H_to_Z*h(i,j,k)
-        dpa(i,j,k) = (GV%Rlay(k) - rho_ref) * dz_geo(i,j)
-        intz_dpa(i,j,k) = 0.5*(GV%Rlay(k) - rho_ref) * dz_geo(i,j)*h(i,j,k)
-      enddo ; enddo
-      !$OMP parallel do default(shared)
-      do j=js,je ; do I=Isq,Ieq
-        intx_dpa(I,j,k) = 0.5*(GV%Rlay(k) - rho_ref) * (dz_geo(i,j) + dz_geo(i+1,j))
-      enddo ; enddo
-      !$OMP parallel do default(shared)
-      do J=Jsq,Jeq ; do i=is,ie
-        inty_dpa(i,J,k) = 0.5*(GV%Rlay(k) - rho_ref) * (dz_geo(i,j) + dz_geo(i,j+1))
-      enddo ; enddo
-    endif
-  enddo
+    enddo ! k-loop for EOS density integrals
+    !$omp target update to(dpa, intz_dpa, intx_dpa, inty_dpa)
+  else
+    call int_Rlay_dz(h, rho_ref, dpa, intz_dpa, intx_dpa, inty_dpa, G, GV, nkk)
+  endif
 
   ! Set the pressure anomalies at the interfaces.
-  do k=1,nz
-    !$OMP parallel do default(shared)
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
-      pa(i,j,K+1) = pa(i,j,K) + dpa(i,j,k)
-    enddo ; enddo
+  do concurrent (j=Jsq:Jeq+1) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=Isq:Ieq+1)
+        pa(i,j,K+1) = pa(i,j,K) + dpa(i,j,k)
+      enddo
+    enddo
   enddo
+  !$omp target exit data map(delete: dpa)
+
+  !$omp target update from(e, pa) if (apply_SAL_or_tides_after_pa)
 
   ! Calculate and add SAL geopotential anomaly to interface height (new answers)
   if (CS%calculate_SAL .and. CS%tides_answer_date>20250131) then
@@ -1380,7 +1404,11 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     enddo ; endif
   endif
 
+  !$omp target update to(e, pa) if (apply_SAL_or_tides_after_pa)
+
   if (CS%correction_intxpa .or. CS%reset_intxpa_integral) then
+    !$omp target update from(e, pa)
+
     ! Determine surface temperature and salinity for use in the pressure gradient corrections
     if (use_ALE .and. (CS%Recon_Scheme > 0)) then
       do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
@@ -1393,6 +1421,7 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     endif
   endif
 
+  !$omp target enter data map(alloc: intx_pa, inty_pa)
   if (CS%correction_intxpa) then
     ! Determine surface density for use in the pressure gradient corrections
     !$OMP parallel do default(shared) private(p_surf_EOS)
@@ -1529,37 +1558,40 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
                     symmetric=G%Domain%symmetric, scalar_pair=.true., unscale=US%RL2_T2_to_Pa)
     endif
 
+    !$omp target update to(intx_pa, inty_pa)
   else
     ! Set the surface boundary conditions on the horizontally integrated pressure anomaly,
     ! assuming that the surface pressure anomaly varies linearly in x and y.
     ! If there is an ice-shelf or icebergs, this linear variation would need to be applied
     ! to an interior interface.
-    !$OMP parallel do default(shared)
-    do j=js,je ; do I=Isq,Ieq
+    do concurrent (j=js:je, I=Isq:Ieq)
       intx_pa(I,j,1) = 0.5*(pa(i,j,1) + pa(i+1,j,1))
-    enddo ; enddo
-    !$OMP parallel do default(shared)
-    do J=Jsq,Jeq ; do i=is,ie
+    enddo
+    do concurrent (J=Jsq:Jeq, i=is:ie)
       inty_pa(i,J,1) = 0.5*(pa(i,j,1) + pa(i,j+1,1))
-    enddo ; enddo
+    enddo
   endif
 
-  do k=1,nz
-    !$OMP parallel do default(shared)
-    do j=js,je ; do I=Isq,Ieq
-      intx_pa(I,j,K+1) = intx_pa(I,j,K) + intx_dpa(I,j,k)
-    enddo ; enddo
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=Isq:Ieq)
+        intx_pa(I,j,K+1) = intx_pa(I,j,K) + intx_dpa(I,j,k)
+      enddo
+    enddo
   enddo
-  do k=1,nz
-    !$OMP parallel do default(shared)
-    do J=Jsq,Jeq ; do i=is,ie
-      inty_pa(i,J,K+1) = inty_pa(i,J,K) + inty_dpa(i,J,k)
-    enddo ; enddo
+  do concurrent (J=Jsq:Jeq) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        inty_pa(i,J,K+1) = inty_pa(i,J,K) + inty_dpa(i,J,k)
+      enddo
+    enddo
   enddo
 
   if (CS%reset_intxpa_integral) then
     ! Having stored the pressure gradient info, we can work out where the first nonvanished layers is
     ! reset intxpa there, then adjust intxpa throughout the water column.
+
+    !$omp target update from(intx_pa, inty_pa)
 
     ! Zero out the 2-d arrays that will be set from various reference interfaces.
     T_int_W(:,:) = 0.0 ; S_int_W(:,:) = 0.0 ; p_int_W(:,:) = 0.0
@@ -1788,60 +1820,66 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
     do K=1,nz+1 ; do J=Jsq,Jeq ; do i=is,ie
       inty_pa(i,J,K) = inty_pa(i,J,K) + inty_pa_cor_ri(i,J)
     enddo ; enddo ; enddo
+
+    !$omp target update to(intx_pa, inty_pa)
   endif ! intx_pa and inty_pa have now been reset to reflect the properties of an unimpeded interface.
 
   ! Compute pressure gradient in x direction
-  !$OMP parallel do default(shared)
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
     PFu(I,j,k) = (((pa(i,j,K)*h(i,j,k) + intz_dpa(i,j,k)) - &
                    (pa(i+1,j,K)*h(i+1,j,k) + intz_dpa(i+1,j,k))) + &
                   ((h(i+1,j,k) - h(i,j,k)) * intx_pa(I,j,K) - &
                    (e(i+1,j,K+1) - e(i,j,K+1)) * intx_dpa(I,j,k) * GV%Z_to_H)) * &
                  ((2.0*I_Rho0*G%IdxCu(I,j)) / &
                   ((h(i,j,k) + h(i+1,j,k)) + h_neglect))
-  enddo ; enddo ; enddo
+  enddo
 
   ! Compute pressure gradient in y direction
-  !$OMP parallel do default(shared)
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
     PFv(i,J,k) = (((pa(i,j,K)*h(i,j,k) + intz_dpa(i,j,k)) - &
                    (pa(i,j+1,K)*h(i,j+1,k) + intz_dpa(i,j+1,k))) + &
                   ((h(i,j+1,k) - h(i,j,k)) * inty_pa(i,J,K) - &
                    (e(i,j+1,K+1) - e(i,j,K+1)) * inty_dpa(i,J,k) * GV%Z_to_H)) * &
                  ((2.0*I_Rho0*G%IdyCv(i,J)) / &
                   ((h(i,j,k) + h(i,j+1,k)) + h_neglect))
-  enddo ; enddo ; enddo
+  enddo
 
-  ! Calculate SAL geopotential anomaly and add its gradient to pressure gradient force
-  if (CS%calculate_SAL .and. CS%tides_answer_date>20230630 .and. CS%bq_sal_tides) then
-    !$OMP parallel do default(shared)
-    do k=1,nz
-      do j=js,je ; do I=Isq,Ieq
+  !$omp target update from(intx_dpa, inty_dpa) if (CS%calculate_SAL .or. CS%tides)
+  !$omp target exit data map(delete: pa, intz_dpa, intx_dpa, inty_dpa, intx_pa, inty_pa)
+
+  !$omp target enter data map(to: e_sal) if (CS%calculate_SAL)
+  !$omp target enter data map(to: e_tidal_eq, e_tidal_sal, e_sal_and_tide) if (CS%tides)
+
+  if (CS%tides_answer_date>20230630 .and. CS%bq_sal_tides) then
+    ! Calculate SAL geopotential anomaly and add its gradient to pressure
+    ! gradient force
+    if (CS%calculate_SAL) then
+      do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
         PFu(I,j,k) = PFu(I,j,k) + (e_sal(i+1,j) - e_sal(i,j)) * GV%g_Earth * G%IdxCu(I,j)
-      enddo ; enddo
-      do J=Jsq,Jeq ; do i=is,ie
+      enddo
+      do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
         PFv(i,J,k) = PFv(i,J,k) + (e_sal(i,j+1) - e_sal(i,j)) * GV%g_Earth * G%IdyCv(i,J)
-      enddo ; enddo
-    enddo
-  endif
+      enddo
+    endif
 
-  ! Calculate tidal geopotential anomaly and add its gradient to pressure gradient force
-  if (CS%tides .and. CS%tides_answer_date>20230630 .and. CS%bq_sal_tides) then
-    !$OMP parallel do default(shared)
-    do k=1,nz
-      do j=js,je ; do I=Isq,Ieq
+    ! Calculate tidal geopotential anomaly and add its gradient to pressure
+    ! gradient force
+    if (CS%tides) then
+      do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
         PFu(I,j,k) = PFu(I,j,k) + ((e_tidal_eq(i+1,j) + e_tidal_sal(i+1,j)) &
-          - (e_tidal_eq(i,j) + e_tidal_sal(i,j))) * GV%g_Earth * G%IdxCu(I,j)
-      enddo ; enddo
-      do J=Jsq,Jeq ; do i=is,ie
+            - (e_tidal_eq(i,j) + e_tidal_sal(i,j))) * GV%g_Earth * G%IdxCu(I,j)
+      enddo
+      do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
         PFv(i,J,k) = PFv(i,J,k) + ((e_tidal_eq(i,j+1) + e_tidal_sal(i,j+1)) &
-          - (e_tidal_eq(i,j) + e_tidal_sal(i,j))) * GV%g_Earth * G%IdyCv(i,J)
-      enddo ; enddo
-    enddo
+            - (e_tidal_eq(i,j) + e_tidal_sal(i,j))) * GV%g_Earth * G%IdyCv(i,J)
+      enddo
+    endif
   endif
 
   if (CS%GFS_scale < 1.0) then
     ! Adjust the Montgomery potential to make this a reduced gravity model.
+    !$omp target data map(alloc: dM)
+
     if (use_EOS) then
       !$OMP parallel do default(shared)
       do j=Jsq,Jeq+1
@@ -1856,55 +1894,62 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
           dM(i,j) = (CS%GFS_scale - 1.0) * (G_Rho0 * rho_in_situ(i)) * (e(i,j,1) - G%Z_ref)
         enddo
       enddo
+      !$omp target update to(dM)
     else
-      !$OMP parallel do default(shared)
-      do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+      do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
         dM(i,j) = (CS%GFS_scale - 1.0) * (G_Rho0 * GV%Rlay(1)) * (e(i,j,1) - G%Z_ref)
-      enddo ; enddo
+      enddo
     endif
 
-    !$OMP parallel do default(shared)
-    do k=1,nz
-      do j=js,je ; do I=Isq,Ieq
-        PFu(I,j,k) = PFu(I,j,k) - (dM(i+1,j) - dM(i,j)) * G%IdxCu(I,j)
-      enddo ; enddo
-      do J=Jsq,Jeq ; do i=is,ie
-        PFv(i,J,k) = PFv(i,J,k) - (dM(i,j+1) - dM(i,j)) * G%IdyCv(i,J)
-      enddo ; enddo
+    do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
+      PFu(I,j,k) = PFu(I,j,k) - (dM(i+1,j) - dM(i,j)) * G%IdxCu(I,j)
     enddo
+
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
+      PFv(i,J,k) = PFv(i,J,k) - (dM(i,j+1) - dM(i,j)) * G%IdyCv(i,J)
+    enddo
+
+    !$omp end target data
   endif
 
   if (present(pbce)) then
+    !$omp target update from(e) if (use_EOS)
     call set_pbce_Bouss(e, tv_tmp, G, GV, US, rho0_set_pbce, CS%GFS_scale, pbce)
   endif
 
   if (present(eta)) then
     ! eta is the sea surface height relative to a time-invariant geoid, for comparison with
     ! what is used for eta in btstep.  See how e was calculated about 200 lines above.
-    !$OMP parallel do default(shared)
-    do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+    do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
       eta(i,j) = e(i,j,1)*GV%Z_to_H
-    enddo ; enddo
+    enddo
+
     if (CS%tides .and. (.not.CS%bq_sal_tides)) then
       if (CS%tides_answer_date>20230630) then
-        !$OMP parallel do default(shared)
-        do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+        do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
           eta(i,j) = eta(i,j) + (e_tidal_eq(i,j)+e_tidal_sal(i,j))*GV%Z_to_H
-        enddo ; enddo
+        enddo
       else
-        !$OMP parallel do default(shared)
-        do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+        do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
           eta(i,j) = eta(i,j) + e_sal_and_tide(i,j)*GV%Z_to_H
-        enddo ; enddo
+        enddo
       endif
     endif
+
     if (CS%calculate_SAL .and. (CS%tides_answer_date>20230630) .and. (.not.CS%bq_sal_tides)) then
-      !$OMP parallel do default(shared)
-      do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
+      do concurrent (j=Jsq:Jeq+1, i=Isq:Ieq+1)
         eta(i,j) = eta(i,j) + e_sal(i,j)*GV%Z_to_H
-      enddo ; enddo
+      enddo
     endif
   endif
+
+  if (present(eta)) then
+    !$omp target exit data map(from: eta)
+  endif
+  !$omp target exit data map(release: p_atm) if (use_p_atm)
+  !$omp target exit data map(release: e_sal) if (CS%calculate_SAL)
+  !$omp target exit data map(release: e_tidal_eq, e_tidal_sal, e_sal_and_tide) if (CS%tides)
+  !$omp end target data
 
   if (CS%use_stanley_pgf) then
     ! Calculated diagnostics related to the Stanley parameterization
@@ -2016,6 +2061,65 @@ subroutine PressureForce_FV_Bouss(h, tv, PFu, PFv, G, GV, US, CS, ALE_CSp, ADp, 
   endif
 end subroutine PressureForce_FV_Bouss
 
+
+!> Calculates pressure anomaly integrals for uniform-density layers using
+!! vertical blocks.
+subroutine int_Rlay_dz(h, rho_ref, dpa, intz_dpa, intx_dpa, inty_dpa, G, GV, nkk)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  real, intent(in) :: h(SZI_(G),SZJ_(G),SZK_(GV))
+    !< Layer thickness [H ~> m or kg m-2]
+  real, intent(in) :: rho_ref
+    !< Reference density subtracted from layer density [R ~> kg m-3]
+  real, intent(inout) :: dpa(SZI_(G),SZJ_(G),SZK_(GV))
+    !< Pressure anomaly change across each layer [R L2 T-2 ~> Pa]
+  real, intent(inout) :: intz_dpa(SZI_(G),SZJ_(G),SZK_(GV))
+    !< Vertical pressure anomaly integral [R L2 H T-2 ~> Pa m]
+  real, intent(inout) :: intx_dpa(SZIB_(G),SZJ_(G),SZK_(GV))
+    !< Zonal integral divided by grid spacing [R L2 T-2 ~> Pa]
+  real, intent(inout) :: inty_dpa(SZI_(G),SZJB_(G),SZK_(GV))
+    !< Meridional integral divided by grid spacing [R L2 T-2 ~> Pa]
+  integer, intent(in) :: nkk
+    !< Number of vertical levels in each block [nondim]
+
+  real :: dz_geo(SZI_(G),SZJ_(G),nkk)
+    ! Geopotential thickness change through a layer [L2 T-2 ~> m2 s-2]
+  integer :: is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz
+    ! Computational domain bounds
+  integer :: i, j, k, kk
+    ! Horizontal, vertical and block-local indices.
+  integer :: ksb, keb, kke
+    ! First/last layer and number of layers in the current block.
+
+  is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
+  Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
+
+  !$omp target data map(alloc: dz_geo)
+  do ksb=1,nz,nkk
+    keb = min(ksb + nkk - 1, nz)
+    kke = keb - ksb + 1
+
+    do concurrent (kk=1:kke, j=Jsq:Jeq+1, i=Isq:Ieq+1) DO_LOCALITY(local(k))
+      k = ksb + kk - 1
+      dz_geo(i,j,kk) = GV%g_Earth * GV%H_to_Z*h(i,j,k)
+      dpa(i,j,k) = (GV%Rlay(k) - rho_ref) * dz_geo(i,j,kk)
+      intz_dpa(i,j,k) = 0.5*(GV%Rlay(k) - rho_ref) * dz_geo(i,j,kk)*h(i,j,k)
+    enddo
+    do concurrent (kk=1:kke, j=js:je, I=Isq:Ieq) DO_LOCALITY(local(k))
+      k = ksb + kk - 1
+      intx_dpa(I,j,k) = 0.5*(GV%Rlay(k) - rho_ref) * (dz_geo(i,j,kk) + dz_geo(i+1,j,kk))
+    enddo
+    do concurrent (kk=1:kke, J=Jsq:Jeq, i=is:ie) DO_LOCALITY(local(k))
+      k = ksb + kk - 1
+      inty_dpa(i,J,k) = 0.5*(GV%Rlay(k) - rho_ref) * (dz_geo(i,j,kk) + dz_geo(i,j+1,kk))
+    enddo
+  enddo ! ksb-loop over vertical blocks
+  !$omp end target data
+end subroutine int_Rlay_dz
+
+
 !> Initializes the finite volume pressure gradient control structure
 subroutine PressureForce_FV_init(Time, G, GV, US, param_file, diag, CS, ADp, SAL_CSp, tides_CSp)
   type(time_type), target,    intent(in)    :: Time !< Current model time
@@ -2056,6 +2160,13 @@ subroutine PressureForce_FV_init(Time, G, GV, US, param_file, diag, CS, ADp, SAL
 
   mdl = "MOM_PressureForce_FV"
   call log_version(param_file, mdl, version, "")
+  call get_param(param_file, mdl, "PRESSURE_NKBLOCK", CS%nkblock, &
+                 "Number of vertical levels per block for pressure integrals. "//&
+                 "A value of 0 uses the full vertical column.", &
+                 default=1, layoutParam=.true.)
+  if (CS%nkblock < 0) &
+    call MOM_error(FATAL, "MOM_PressureForce_FV_init: PRESSURE_NKBLOCK must be nonnegative.")
+
   call get_param(param_file, mdl, "DEBUG", CS%debug, &
                  "If true, write out verbose debugging data.", &
                  default=.false., debuggingParam=.true., do_not_log=.true.)
@@ -2232,6 +2343,7 @@ subroutine PressureForce_FV_init(Time, G, GV, US, param_file, diag, CS, ADp, SAL
 
   CS%GFS_scale = 1.0
   if (GV%g_prime(1) /= GV%g_Earth) CS%GFS_scale = GV%g_prime(1) / GV%g_Earth
+
 
   call log_param(param_file, mdl, "GFS / G_EARTH", CS%GFS_scale, units="nondim")
 
