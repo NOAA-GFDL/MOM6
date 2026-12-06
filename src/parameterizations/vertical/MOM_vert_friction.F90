@@ -3,7 +3,6 @@
 ! SPDX-License-Identifier: Apache-2.0
 
 #include "do_concurrent_compat.h"
-#include "legacy_ifort_compat.h"
 
 !> Implements vertical viscosity (vertvisc)
 module MOM_vert_friction
@@ -258,6 +257,8 @@ subroutine vertFPmix(ui, vi, uold, vold, hbl_h, h, forces, dt, lpost, Cemp_NL, G
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB ; nz = GV%ke
+
+  !$omp target update from(h, CS%h_u, CS%h_v)
 
   pi = 4. * atan2(1.,1.)
   Irho0 = 1.0 / GV%Rho0
@@ -597,17 +598,6 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
 
   ! Local variables
 
-  real :: b1
-    ! A variable used by the tridiagonal solver [H-1 ~> m-1 or m2 kg-1].
-  real :: c1(SZK_(GV))
-    ! A variable used by the tridiagonal solver [nondim].
-  real :: d1
-    ! d1=1-c1 is used by the tridiagonal solver [nondim].
-  real :: Ray
-    ! Ray is the Rayleigh-drag velocity [H T-1 ~> m s-1 or Pa s m-1]
-  real :: b_denom_1
-    ! The first term in the denominator of b1 [H ~> m or kg m-2].
-
   real :: Hmix             ! The mixed layer thickness over which stress
                            ! is applied with direct_stress [H ~> m or kg m-2].
   real :: I_Hmix           ! The inverse of Hmix [H-1 ~> m-1 or m2 kg-1].
@@ -620,7 +610,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
                            ! by the density [H L T-1 ~> m2 s-1 or kg m-1 s-1].
   real :: accel_underflow  ! An acceleration magnitude that is so small that values that are less
                            ! than this are diagnosed as 0 [L T-2 ~> m s-2].
-  real :: zDS, h_a         ! Temporary thickness variables used with direct_stress [H ~> m or kg m-2]
+  real :: zDS              ! Accumulated thickness used with direct_stress [H ~> m or kg m-2]
+  real :: h_a              ! Layer thickness used with direct_stress [H ~> m or kg m-2]
   real :: hfr              ! Temporary ratio of thicknesses used with direct_stress [nondim]
   real :: surface_stress(SZIB_(G), SZJB_(G))
     ! The same as stress, unless the wind stress is applied as a body force
@@ -636,6 +627,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   logical :: lfpmix
 
   integer :: i, j, k, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz, n
+  integer :: nIIB, njj, nii, nJJB ! Resolved horizontal block sizes at u- and v-points
+
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB ; nz = GV%ke
 
@@ -645,10 +638,42 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   if (.not.CS%initialized) call MOM_error(FATAL,"MOM_vert_friction(visc): "// &
          "Module must be initialized before it is used.")
 
+  !$omp target data map(tofrom: u, v) map(to: h, G, GV, CS, forces, visc, ADp, &
+  !$omp   G%mask2dCu, G%mask2dCv, G%areaCu, G%areaCv, G%IareaT, forces%taux, forces%tauy, &
+  !$omp   CS%a_u, CS%a_v, CS%a_u_gl90, CS%a_v_gl90, CS%h_u, CS%h_v)
+  !$omp target enter data map(to: ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
+  !$omp target enter data map(to: ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
+  !$omp target enter data map(to: ADp%du_dt_str) if (associated(ADp%du_dt_str))
+  !$omp target enter data map(to: ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
+  !$omp target enter data map(to: ADp%dv_dt_visc_gl90) if (associated(ADp%dv_dt_visc_gl90))
+  !$omp target enter data map(to: ADp%dv_dt_str) if (associated(ADp%dv_dt_str))
+  !$omp target enter data map(to: visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target enter data map(to: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
+  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target enter data map(to: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
+  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp target enter data map(to: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
+  if (present(taux_bot)) then
+    !$omp target enter data map(to: taux_bot)
+  endif
+  if (present(tauy_bot)) then
+    !$omp target enter data map(to: tauy_bot)
+  endif
+
   if (CS%id_GLwork > 0) then
-    allocate(KE_u(G%IsdB:G%IedB,G%jsd:G%jed,GV%ke), source=0.0)
-    allocate(KE_v(G%isd:G%ied,G%JsdB:G%JedB,GV%ke), source=0.0)
-    allocate(KE_term(G%isd:G%ied,G%jsd:G%jed,GV%ke), source=0.0)
+    allocate(KE_u(G%IsdB:G%IedB,G%jsd:G%jed,GV%ke))
+    allocate(KE_v(G%isd:G%ied,G%JsdB:G%JedB,GV%ke))
+    allocate(KE_term(G%isd:G%ied,G%jsd:G%jed,GV%ke))
+    !$omp target enter data map(alloc: KE_u, KE_v, KE_term)
+    do concurrent (k=1:nz, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
+      KE_u(I,j,k) = 0.0
+    enddo
+    do concurrent (k=1:nz, J=G%JsdB:G%JedB, i=G%isd:G%ied)
+      KE_v(i,J,k) = 0.0
+    enddo
+    do concurrent (k=1:nz, j=G%jsd:G%jed, i=G%isd:G%ied)
+      KE_term(i,j,k) = 0.0
+    enddo
     if (.not.G%symmetric) &
       call create_group_pass(CS%pass_KE_uv, KE_u, KE_v, G%Domain, To_North+To_East)
   endif
@@ -672,7 +697,6 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   endif
   lfpmix = .false.
   if ( present(fpmix) ) lfpmix = fpmix
-
   !   Update the zonal velocity component using a modification of a standard
   ! tridiagonal solver.
 
@@ -680,40 +704,42 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   ! includes Stokes.
   ! When mixing down Eulerian current + Stokes drift add before calling solver
   if (DoStokesMixing) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq, G%mask2dCu(I,j) > 0.)
       u(I,j,k) = u(I,j,k) + Waves%Us_x(I,j,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   if (lfpmix) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq, G%mask2dCu(I,j) > 0.)
       u(I,j,k) = u(I,j,k) - Waves%Us_x(I,j,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   if (associated(ADp%du_dt_visc)) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq)
       ADp%du_dt_visc(I,j,k) = u(I,j,k)
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   if (associated(ADp%du_dt_visc_gl90)) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq)
       ADp%du_dt_visc_gl90(I,j,k) = u(I,j,k)
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   if (associated(ADp%du_dt_str)) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq)
       ADp%du_dt_str(I,j,k) = 0.0
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   !   One option is to have the wind stress applied as a body force
   ! over the topmost Hmix fluid.  If DIRECT_STRESS is not defined,
   ! the wind stress is applied as a stress boundary condition.
+  !$omp target enter data map(alloc: surface_stress)
   if (CS%direct_stress) then
-    do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
+    do concurrent (j=G%jsc:G%jec, I=Isq:Ieq, G%mask2dCu(I,j) > 0.) &
+        DO_LOCALITY(local(k,zDS,stress,h_a,hfr))
       surface_stress(I,j) = 0.0
       zDS = 0.0
       stress = dt_Rho0 * forces%taux(I,j)
@@ -721,14 +747,14 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
         h_a = 0.5 * (h(i,j,k) + h(i+1,j,k)) + h_neglect
         hfr = 1.0 ; if ((zDS+h_a) > Hmix) hfr = (Hmix - zDS) / h_a
         u(I,j,k) = u(I,j,k) + I_Hmix * hfr * stress
-        if (associated(ADp%du_dt_str)) ADp%du_dt_str(i,J,k) = (I_Hmix * hfr * stress) * Idt
+        if (associated(ADp%du_dt_str)) ADp%du_dt_str(I,j,k) = (I_Hmix * hfr * stress) * Idt
         zDS = zDS + h_a ; if (zDS >= Hmix) exit
       enddo
-    endif ; enddo ; enddo
+    enddo
   else
-    do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (j=G%jsc:G%jec, I=Isq:Ieq)
       surface_stress(I,j) = dt_Rho0 * (G%mask2dCu(I,j)*forces%taux(I,j))
-    enddo ; enddo
+    enddo
   endif
 
   ! perform forward elimination on the tridiagonal system
@@ -757,183 +783,104 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   ! c1(k) is -c'_(k - 1)
   ! and the right-hand-side is destructively updated to be d'_k
 
-  do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
-    Ray = 0.
-    if (allocated(visc%Ray_u)) Ray = visc%Ray_u(I,j,1)
-
-    b_denom_1 = CS%h_u(I,j,1) + dt * (Ray + CS%a_u(I,j,1))
-    b1 = 1. / (b_denom_1 + dt * CS%a_u(I,j,2))
-    d1 = b_denom_1 * b1
-    u(I,j,1) = b1 * (CS%h_u(I,j,1) * u(I,j,1) + surface_stress(I,j))
-
-    if (associated(ADp%du_dt_str)) then
-      ADp%du_dt_str(I,j,1) = b1 * (CS%h_u(I,j,1) * ADp%du_dt_str(I,j,1) + surface_stress(I,j) * Idt)
-    endif
-
-    do k=2,nz
-      if (allocated(visc%Ray_u)) Ray = visc%Ray_u(I,j,k)
-
-      c1(k) = dt * CS%a_u(I,j,K) * b1
-      b_denom_1 = CS%h_u(I,j,k) + dt * (Ray + CS%a_u(I,j,K) * d1)
-      b1 = 1. / (b_denom_1 + dt * CS%a_u(I,j,K+1))
-      d1 = b_denom_1 * b1
-      u(I,j,k) = (CS%h_u(I,j,k) * u(I,j,k) + dt * CS%a_u(I,j,K) * u(I,j,k-1)) * b1
-
-      if (associated(ADp%du_dt_str)) then
-        ADp%du_dt_str(I,j,k) = (CS%h_u(I,j,k) * ADp%du_dt_str(I,j,k) &
-            + dt * CS%a_u(I,j,K) * ADp%du_dt_str(I,j,k-1)) * b1
-      endif
-
-      ! Preserve classic ifort rounding in the forward solve.
-      IFORT_ONLY(if (dt < 0) exit)
-    enddo
-
-    if (associated(ADp%du_dt_str)) then
-      if (abs(ADp%du_dt_str(I,j,nz)) < accel_underflow) &
-        ADp%du_dt_str(I,j,nz) = 0.
-    endif
-
-    do k=nz-1,1,-1
-      u(I,j,k) = u(I,j,k) + c1(k+1) * u(I,j,k+1)
-
-      if (associated(ADp%du_dt_str)) then
-        ADp%du_dt_str(I,j,k) = ADp%du_dt_str(I,j,k) + c1(k+1) * ADp%du_dt_str(I,j,k+1)
-
-        if (abs(ADp%du_dt_str(I,j,k)) < accel_underflow) &
-          ADp%du_dt_str(I,j,k) = 0.0
-      endif
-    enddo
-  endif ; enddo ; enddo
+  nIIB = CS%niblock
+  if (nIIB == 0) nIIB = Ieq - Isq + 1
+  njj = CS%njblock
+  if (njj == 0) njj = je - js + 1
+  call vertvisc_solve_u(u, surface_stress, visc, ADp, dt, Idt, accel_underflow, G, GV, CS, nIIB, njj)
 
   ! compute vertical velocity tendency that arises from GL90 viscosity;
   ! follow tridiagonal solve method as above; to avoid corrupting u,
   ! use ADp%du_dt_visc_gl90 as a placeholder for updated u (due to GL90) until last do loop
   if ((CS%id_du_dt_visc_gl90 > 0) .or. (CS%id_GLwork > 0)) then
     if (associated(ADp%du_dt_visc_gl90)) then
-      do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
-        b_denom_1 = CS%h_u(I,j,1)  ! CS%a_u_gl90(I,j,1) is zero
-        b1 = 1.0 / (b_denom_1 + dt * CS%a_u_gl90(I,j,2))
-        d1 = b_denom_1 * b1
-
-        ADp%du_dt_visc_gl90(I,j,1) = b1 * (CS%h_u(I,j,1) * ADp%du_dt_visc_gl90(I,j,1))
-
-        do k=2,nz
-          c1(k) = dt * CS%a_u_gl90(I,j,K) * b1
-          b_denom_1 = CS%h_u(I,j,k) + dt * (CS%a_u_gl90(I,j,K)*d1)
-          b1 = 1.0 / (b_denom_1 + dt * CS%a_u_gl90(I,j,K+1))
-          d1 = b_denom_1 * b1
-
-          ADp%du_dt_visc_gl90(I,j,k) = (CS%h_u(I,j,k) * ADp%du_dt_visc_gl90(I,j,k) &
-              + dt * CS%a_u_gl90(I,j,K) * ADp%du_dt_visc_gl90(I,j,k-1)) * b1
-        enddo
-
-        ! back substitute to solve for new velocities, held by ADp%du_dt_visc_gl90
-        do k=nz-1,1,-1
-          ADp%du_dt_visc_gl90(I,j,k) = &
-              ADp%du_dt_visc_gl90(I,j,k) + c1(k+1) * ADp%du_dt_visc_gl90(I,j,k+1)
-        enddo
-
-        do k=1,nz
-          ! now fill ADp%du_dt_visc_gl90(I,j,k) with actual velocity tendency due to GL90;
-          ! note that on RHS: ADp%du_dt_visc(I,j,k) holds the original velocity value u(I,j,k)
-          ! and ADp%du_dt_visc_gl90(I,j,k) the updated velocity due to GL90
-          ADp%du_dt_visc_gl90(I,j,k) = &
-              (ADp%du_dt_visc_gl90(I,j,k) - ADp%du_dt_visc(I,j,k)) * Idt
-
-          if (abs(ADp%du_dt_visc_gl90(I,j,k)) < accel_underflow) then
-            ADp%du_dt_visc_gl90(I,j,k) = 0.0
-          endif
-        enddo
-
-        ! to compute energetics, we need to multiply by u*h, where u is original velocity before
-        ! velocity update; note that ADp%du_dt_visc(I,j,k) holds the original velocity value u(I,j,k)
-        if (CS%id_GLwork > 0) then
-          do k=1,nz
-            KE_u(I,j,k) = ADp%du_dt_visc(I,j,k) * CS%h_u(I,j,k) * G%areaCu(I,j) * ADp%du_dt_visc_gl90(I,j,k)
-          enddo
-        endif
-      endif ; enddo ; enddo
+      call vertvisc_gl90_u(ADp, KE_u, dt, Idt, accel_underflow, (CS%id_GLwork > 0), G, GV, CS, nIIB, njj)
     endif
   endif
 
   if (associated(ADp%du_dt_visc)) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq)
       ADp%du_dt_visc(I,j,k) = (u(I,j,k) - ADp%du_dt_visc(I,j,k)) * Idt
 
       if (abs(ADp%du_dt_visc(I,j,k)) < accel_underflow) &
         ADp%du_dt_visc(I,j,k) = 0.0
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   if (allocated(visc%taux_shelf)) then
-    do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (j=G%jsc:G%jec, I=Isq:Ieq)
       visc%taux_shelf(I,j) = -GV%H_to_RZ * CS%a1_shelf_u(I,j) * u(I,j,1) ! - u_shelf?
-    enddo ; enddo
+    enddo
   endif
 
   if (present(taux_bot)) then
-    do j=G%jsc,G%jec ; do I=Isq,Ieq
+    do concurrent (j=G%jsc:G%jec, I=Isq:Ieq)
       taux_bot(I,j) = GV%H_to_RZ * (u(I,j,nz) * CS%a_u(I,j,nz+1))
-    enddo ; enddo
+    enddo
 
     if (allocated(visc%Ray_u)) then
-      do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq
-        taux_bot(I,j) = taux_bot(I,j) + GV%H_to_RZ * (visc%Ray_u(I,j,k) * u(I,j,k))
-      enddo ; enddo ; enddo
+      do concurrent (j=G%jsc:G%jec) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (I=Isq:Ieq)
+            taux_bot(I,j) = taux_bot(I,j) + GV%H_to_RZ * (visc%Ray_u(I,j,k) * u(I,j,k))
+          enddo
+        enddo
+      enddo
     endif
   endif
 
   ! When mixing down Eulerian current + Stokes drift subtract after calling solver
   if (DoStokesMixing) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq, G%mask2dCu(I,j) > 0.)
       u(I,j,k) = u(I,j,k) - Waves%Us_x(I,j,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   if (lfpmix) then
-    do k=1,nz ; do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
+    do concurrent (k=1:nz, j=G%jsc:G%jec, I=Isq:Ieq, G%mask2dCu(I,j) > 0.)
       u(I,j,k) = u(I,j,k) + Waves%Us_x(I,j,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   ! == Now work on the meridional velocity component.
 
   ! When mixing down Eulerian current + Stokes drift add before calling solver
   if (DoStokesMixing) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie, G%mask2dCv(i,J) > 0.)
       v(i,j,k) = v(i,j,k) + Waves%Us_y(i,j,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   if (lfpmix) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie, G%mask2dCv(i,J) > 0.)
       v(i,j,k) = v(i,j,k) - Waves%Us_y(i,j,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   if (associated(ADp%dv_dt_visc)) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
       ADp%dv_dt_visc(i,J,k) = v(i,J,k)
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   if (associated(ADp%dv_dt_visc_gl90)) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
       ADp%dv_dt_visc_gl90(i,J,k) = v(i,J,k)
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   if (associated(ADp%dv_dt_str)) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
       ADp%dv_dt_str(i,J,k) = 0.0
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   !   One option is to have the wind stress applied as a body force
   ! over the topmost Hmix fluid.  If DIRECT_STRESS is not defined,
   ! the wind stress is applied as a stress boundary condition.
   if (CS%direct_stress) then
-    do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
+    do concurrent (J=Jsq:Jeq, i=is:ie, G%mask2dCv(i,J) > 0.) &
+        DO_LOCALITY(local(k,zDS,stress,h_a,hfr))
       surface_stress(i,J) = 0.0
       zDS = 0.0
       stress = dt_Rho0 * forces%tauy(i,J)
@@ -944,148 +891,68 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
         if (associated(ADp%dv_dt_str)) ADp%dv_dt_str(i,J,k) = (I_Hmix * hfr * stress) * Idt
         zDS = zDS + h_a ; if (zDS >= Hmix) exit
       enddo
-    endif ; enddo ; enddo
+    enddo
   else
-    do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (J=Jsq:Jeq, i=is:ie)
       surface_stress(i,J) = dt_Rho0 * (G%mask2dCv(i,J) * forces%tauy(i,J))
-    enddo ; enddo
+    enddo
   endif
 
-  do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
-    Ray = 0.
-    if (allocated(visc%Ray_v)) Ray = visc%Ray_v(i,J,1)
-
-    b_denom_1 = CS%h_v(i,J,1) + dt * (Ray + CS%a_v(i,J,1))
-    b1 = 1.0 / (b_denom_1 + dt*CS%a_v(i,J,2))
-    d1 = b_denom_1 * b1
-    v(i,J,1) = b1 * (CS%h_v(i,J,1) * v(i,J,1) + surface_stress(i,J))
-
-    if (associated(ADp%dv_dt_str)) then
-      ADp%dv_dt_str(i,J,1) = b1 * (CS%h_v(i,J,1) * ADp%dv_dt_str(i,J,1) + surface_stress(i,J) * Idt)
-    endif
-
-    do k=2,nz
-      if (allocated(visc%Ray_v)) Ray = visc%Ray_v(i,J,k)
-
-      c1(k) = dt * CS%a_v(i,J,K) * b1
-      b_denom_1 = CS%h_v(i,J,k) + dt * (Ray + CS%a_v(i,J,K) * d1)
-      b1 = 1. / (b_denom_1 + dt * CS%a_v(i,J,K+1))
-      d1 = b_denom_1 * b1
-      v(i,J,k) = (CS%h_v(i,J,k) * v(i,J,k) + dt * CS%a_v(i,J,K) * v(i,J,k-1)) * b1
-
-      if (associated(ADp%dv_dt_str)) then
-        ADp%dv_dt_str(i,J,k) = (CS%h_v(i,J,k) * ADp%dv_dt_str(i,J,k) &
-            + dt * CS%a_v(i,J,K) * ADp%dv_dt_str(i,J,k-1)) * b1
-      endif
-
-      ! Preserve classic ifort rounding in the forward solve.
-      IFORT_ONLY(if (dt < 0) exit)
-    enddo
-
-    if (associated(ADp%dv_dt_str)) then
-      if (abs(ADp%dv_dt_str(i,J,nz)) < accel_underflow) &
-        ADp%dv_dt_str(i,J,nz) = 0.0
-    endif
-
-    do k=nz-1,1,-1
-      v(i,J,k) = v(i,J,k) + c1(k+1) * v(i,J,k+1)
-
-      if (associated(ADp%dv_dt_str)) then
-        ADp%dv_dt_str(i,J,k) = ADp%dv_dt_str(i,J,k) + c1(k+1) * ADp%dv_dt_str(i,J,k+1)
-
-        if (abs(ADp%dv_dt_str(i,J,k)) < accel_underflow) &
-          ADp%dv_dt_str(i,J,k) = 0.0
-      endif
-    enddo
-  endif ; enddo ; enddo
+  nii = CS%niblock
+  if (nii == 0) nii = ie - is + 1
+  nJJB = CS%njblock
+  if (nJJB == 0) nJJB = Jeq - Jsq + 1
+  call vertvisc_solve_v(v, surface_stress, visc, ADp, dt, Idt, accel_underflow, G, GV, CS, nii, nJJB)
 
   ! compute vertical velocity tendency that arises from GL90 viscosity;
   ! follow tridiagonal solve method as above; to avoid corrupting v,
   ! use ADp%dv_dt_visc_gl90 as a placeholder for updated v (due to GL90) until last do loop
   if ((CS%id_dv_dt_visc_gl90 > 0) .or. (CS%id_GLwork > 0)) then
     if (associated(ADp%dv_dt_visc_gl90)) then
-      do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
-        b_denom_1 = CS%h_v(i,J,1)  ! CS%a_v_gl90(i,J,1) is zero
-        b1 = 1.0 / (b_denom_1 + dt*CS%a_v_gl90(i,J,2))
-        d1 = b_denom_1 * b1
-        ADp%dv_dt_visc_gl90(I,J,1) = b1 * (CS%h_v(i,J,1) * ADp%dv_dt_visc_gl90(i,J,1))
-
-        do k=2,nz
-          c1(k) = dt * CS%a_v_gl90(i,J,K) * b1
-          b_denom_1 = CS%h_v(i,J,k) + dt * (CS%a_v_gl90(i,J,K) * d1)
-          b1 = 1.0 / (b_denom_1 + dt * CS%a_v_gl90(i,J,K+1))
-          d1 = b_denom_1 * b1
-          ADp%dv_dt_visc_gl90(i,J,k) = (CS%h_v(i,J,k) * ADp%dv_dt_visc_gl90(i,J,k) &
-              + dt * CS%a_v_gl90(i,J,K) * ADp%dv_dt_visc_gl90(i,J,k-1)) * b1
-        enddo
-
-        ! back substitute to solve for new velocities, held by ADp%dv_dt_visc_gl90
-        do k=nz-1,1,-1
-          ADp%dv_dt_visc_gl90(i,J,k) = ADp%dv_dt_visc_gl90(i,J,k) + c1(k+1) * ADp%dv_dt_visc_gl90(i,J,k+1)
-        enddo
-      endif ; enddo ; enddo
-
-      do k=1,nz
-        do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
-          ! now fill ADp%dv_dt_visc_gl90(i,J,k) with actual velocity tendency due to GL90;
-          ! note that on RHS: ADp%dv_dt_visc(i,J,k) holds the original velocity value v(i,J,k)
-          ! and ADp%dv_dt_visc_gl90(i,J,k) the updated velocity due to GL90
-          ADp%dv_dt_visc_gl90(i,J,k) = (ADp%dv_dt_visc_gl90(i,J,k) - ADp%dv_dt_visc(i,J,k)) * Idt
-
-          if (abs(ADp%dv_dt_visc_gl90(i,J,k)) < accel_underflow) &
-            ADp%dv_dt_visc_gl90(i,J,k) = 0.0
-        endif ; enddo ; enddo
-      enddo
-
-      ! to compute energetics, we need to multiply by v*h, where u is original velocity before
-      ! velocity update; note that ADp%dv_dt_visc(I,j,k) holds the original velocity value v(i,J,k)
-      if (CS%id_GLwork > 0) then
-        do k=1,nz
-          do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
-            ! note that on RHS: ADp%dv_dt_visc(I,j,k) holds the original velocity value v(I,j,k)
-            KE_v(I,j,k) = ADp%dv_dt_visc(i,J,k) * CS%h_v(i,J,k) * G%areaCv(i,J) * ADp%dv_dt_visc_gl90(i,J,k)
-          endif ; enddo ; enddo
-        enddo
-      endif
+      call vertvisc_gl90_v(ADp, KE_v, dt, Idt, accel_underflow, (CS%id_GLwork > 0), G, GV, CS, nii, nJJB)
     endif
   endif
 
   if (associated(ADp%dv_dt_visc)) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
       ADp%dv_dt_visc(i,J,k) = (v(i,J,k) - ADp%dv_dt_visc(i,J,k))*Idt
       if (abs(ADp%dv_dt_visc(i,J,k)) < accel_underflow) ADp%dv_dt_visc(i,J,k) = 0.0
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   if (allocated(visc%tauy_shelf)) then
-    do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (J=Jsq:Jeq, i=is:ie)
       visc%tauy_shelf(i,J) = -GV%H_to_RZ * CS%a1_shelf_v(i,J) * v(i,J,1) ! - v_shelf?
-    enddo ; enddo
+    enddo
   endif
 
   if (present(tauy_bot)) then
-    do J=Jsq,Jeq ; do i=is,ie
+    do concurrent (J=Jsq:Jeq, i=is:ie)
       tauy_bot(i,J) = GV%H_to_RZ * (v(i,J,nz) * CS%a_v(i,J,nz+1))
-    enddo ; enddo
+    enddo
 
     if (allocated(visc%Ray_v)) then
-      do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
-        tauy_bot(i,J) = tauy_bot(i,J) + GV%H_to_RZ * (visc%Ray_v(i,J,k)*v(i,J,k))
-      enddo ; enddo ; enddo
+      do concurrent (J=Jsq:Jeq) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (i=is:ie)
+            tauy_bot(i,J) = tauy_bot(i,J) + GV%H_to_RZ * (visc%Ray_v(i,J,k)*v(i,J,k))
+          enddo
+        enddo
+      enddo
     endif
   endif
 
   ! When mixing down Eulerian current + Stokes drift subtract after calling solver
   if (DoStokesMixing) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie, G%mask2dCv(i,J) > 0.)
       v(i,J,k) = v(i,J,k) - Waves%Us_y(i,J,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   if (lfpmix) then
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
+    do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie, G%mask2dCv(i,J) > 0.)
       v(i,J,k) = v(i,J,k) + Waves%Us_y(i,J,k)
-    endif ; enddo ; enddo ; enddo
+    enddo
   endif
 
   ! Calculate the KE source from GL90 vertical viscosity [H L2 T-3 ~> m3 s-3].
@@ -1094,18 +961,41 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   ! and thicknesses used in the vertical solver, but rather uses a time-mean
   ! barotropic transport [uv]h.
   if (CS%id_GLwork > 0) then
-    if (.not.G%symmetric) &
+    if (.not.G%symmetric) then
+      !$omp target update from(KE_u, KE_v)
       call do_group_pass(CS%pass_KE_uv, G%domain)
-    do k=1,nz
-      do j=js,je ; do i=is,ie
-        KE_term(i,j,k) = 0.5 * G%IareaT(i,j) &
-            * (KE_u(I,j,k) + KE_u(I-1,j,k) + KE_v(i,J,k) + KE_v(i,J-1,k))
-      enddo ; enddo
+      !$omp target update to(KE_u, KE_v)
+    endif
+    do concurrent (k=1:nz, j=js:je, i=is:ie)
+      KE_term(i,j,k) = 0.5 * G%IareaT(i,j) &
+          * (KE_u(I,j,k) + KE_u(I-1,j,k) + KE_v(i,J,k) + KE_v(i,J-1,k))
     enddo
+    !$omp target update from(KE_term)
     call post_data(CS%id_GLwork, KE_term, CS%diag)
+    !$omp target exit data map(release: KE_u, KE_v, KE_term)
   endif
 
+  !$omp target exit data map(release: surface_stress)
+  !$omp target exit data map(from: ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
+  !$omp target exit data map(from: ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
+  !$omp target exit data map(from: ADp%du_dt_str) if (associated(ADp%du_dt_str))
+  !$omp target exit data map(from: ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
+  !$omp target exit data map(from: ADp%dv_dt_visc_gl90) if (associated(ADp%dv_dt_visc_gl90))
+  !$omp target exit data map(from: ADp%dv_dt_str) if (associated(ADp%dv_dt_str))
+  !$omp target exit data map(from: visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target exit data map(from: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
+  !$omp target exit data map(release: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target exit data map(release: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
+  !$omp target exit data map(release: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp target exit data map(release: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
+  if (present(taux_bot)) then
+    !$omp target exit data map(from: taux_bot)
+  endif
+  if (present(tauy_bot)) then
+    !$omp target exit data map(from: tauy_bot)
+  endif
   call vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS)
+  !$omp end target data
 
   ! Here the velocities associated with open boundary conditions are applied.
   if (associated(OBC)) then
@@ -1177,8 +1067,484 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
         call post_product_v(CS%id_dv_dt_str_visc_rem, ADp%dv_dt_str, ADp%visc_rem_v, G, nz, CS%diag)
     endif
   endif
-
 end subroutine vertvisc
+
+
+!> Solve vertical viscosity at zonal velocity points in horizontal blocks.
+!! Forward elimination and back substitution retain their serial vertical order.
+subroutine vertvisc_solve_u(u, surface_stress, visc, ADp, dt, Idt, accel_underflow, G, GV, CS, nIIB, njj)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  real, intent(inout) :: u(SZIB_(G),SZJ_(G),SZK_(GV))
+    !< Zonal velocity [L T-1 ~> m s-1]
+  real, intent(in) :: surface_stress(SZIB_(G),SZJB_(G))
+    !< Applied surface stress times the time step divided by density
+    !! [H L T-1 ~> m2 s-1 or kg m-1 s-1]
+  type(vertvisc_type), intent(in) :: visc
+    !< Viscosities and bottom drag
+  type(accel_diag_ptrs), intent(in) :: ADp
+    !< Acceleration diagnostic pointers
+  real, intent(in) :: dt
+    !< Time step [T ~> s]
+  real, intent(in) :: Idt
+    !< Inverse time step [T-1 ~> s-1]
+  real, intent(in) :: accel_underflow
+    !< Acceleration cutoff [L T-2 ~> m s-2]
+  type(vertvisc_CS), intent(in) :: CS
+    !< Vertical viscosity control structure
+  integer, intent(in) :: nIIB
+    !< Zonal block size at zonal velocity points
+  integer, intent(in) :: njj
+    !< Meridional block size at zonal velocity points
+
+  real :: c1(nIIB,njj,SZK_(GV))
+    ! Tridiagonal back substitution coefficient [nondim]
+  real :: b1(nIIB,njj)
+    ! Inverse denominator [H-1 ~> m-1 or m2 kg-1]
+  real :: d1(nIIB,njj)
+    ! Elimination factor [nondim]
+  real :: Ray
+    ! Rayleigh-drag velocity [H T-1 ~> m s-1 or Pa s m-1]
+  real :: b_denom_1
+    ! First term in the denominator of b1 [H ~> m or kg m-2]
+  logical :: do_ij(nIIB,njj)
+    ! Wet-point mask
+  logical :: have_Ray, have_str
+    ! Availability of Rayleigh drag and stress diagnostics
+  integer :: I, j, k, IsbB, IebB, jsb, jeb, II, jj, IIe, jje, nz
+    ! Global and block-local indices and bounds
+
+  nz = GV%ke
+  have_Ray = allocated(visc%Ray_u)
+  have_str = associated(ADp%du_dt_str)
+
+  !$omp target enter data map(alloc: c1, b1, d1, do_ij)
+
+  do jsb=G%jsc,G%jec,njj ; do IsbB=G%IscB,G%IecB,nIIB
+    IebB = min(IsbB + nIIB - 1, G%IecB)
+    jeb = min(jsb + njj - 1, G%jec)
+    IIe = IebB - IsbB + 1
+    jje = jeb - jsb + 1
+
+    do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j,Ray,b_denom_1))
+      I = IsbB + II - 1
+      j = jsb + jj - 1
+
+      do_ij(II,jj) = (G%mask2dCu(I,j) > 0.)
+      if (do_ij(II,jj)) then
+        Ray = 0.
+        if (have_Ray) Ray = visc%Ray_u(I,j,1)
+        b_denom_1 = CS%h_u(I,j,1) + dt * (Ray + CS%a_u(I,j,1))
+        b1(II,jj) = 1. / (b_denom_1 + dt * CS%a_u(I,j,2))
+        d1(II,jj) = b_denom_1 * b1(II,jj)
+        u(I,j,1) = b1(II,jj) * (CS%h_u(I,j,1) * u(I,j,1) + surface_stress(I,j))
+        if (have_str) &
+          ADp%du_dt_str(I,j,1) = b1(II,jj) * (CS%h_u(I,j,1) * ADp%du_dt_str(I,j,1) + surface_stress(I,j) * Idt)
+      endif
+    enddo
+
+    do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+      do k=2,nz
+        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,Ray,b_denom_1))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          if (do_ij(II,jj)) then
+            Ray = 0.
+            if (have_Ray) Ray = visc%Ray_u(I,j,k)
+            c1(II,jj,k) = dt * CS%a_u(I,j,K) * b1(II,jj)
+            b_denom_1 = CS%h_u(I,j,k) + dt * (Ray + CS%a_u(I,j,K) * d1(II,jj))
+            b1(II,jj) = 1. / (b_denom_1 + dt * CS%a_u(I,j,K+1))
+            d1(II,jj) = b_denom_1 * b1(II,jj)
+            u(I,j,k) = (CS%h_u(I,j,k) * u(I,j,k) + dt * CS%a_u(I,j,K) * u(I,j,k-1)) * b1(II,jj)
+            if (have_str) &
+              ADp%du_dt_str(I,j,k) = (CS%h_u(I,j,k) * ADp%du_dt_str(I,j,k) &
+                  + dt * CS%a_u(I,j,K) * ADp%du_dt_str(I,j,k-1)) * b1(II,jj)
+          endif
+        enddo
+      enddo
+
+      if (have_str) then
+        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          if (do_ij(II,jj)) then
+            if (abs(ADp%du_dt_str(I,j,nz)) < accel_underflow) ADp%du_dt_str(I,j,nz) = 0.
+          endif
+        enddo
+      endif
+
+      do k=nz-1,1,-1
+        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          if (do_ij(II,jj)) then
+            u(I,j,k) = u(I,j,k) + c1(II,jj,k+1) * u(I,j,k+1)
+            if (have_str) then
+              ADp%du_dt_str(I,j,k) = ADp%du_dt_str(I,j,k) + c1(II,jj,k+1) * ADp%du_dt_str(I,j,k+1)
+              if (abs(ADp%du_dt_str(I,j,k)) < accel_underflow) ADp%du_dt_str(I,j,k) = 0.0
+            endif
+          endif
+        enddo
+      enddo
+    enddo
+  enddo ; enddo
+  !$omp target exit data map(release: c1, b1, d1, do_ij)
+end subroutine vertvisc_solve_u
+
+
+!> Solve vertical viscosity at meridional velocity points in horizontal blocks.
+!! Forward elimination and back substitution retain their serial vertical order.
+subroutine vertvisc_solve_v(v, surface_stress, visc, ADp, dt, Idt, accel_underflow, G, GV, CS, nii, nJJB)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  real, intent(inout) :: v(SZI_(G),SZJB_(G),SZK_(GV))
+    !< Meridional velocity [L T-1 ~> m s-1]
+  real, intent(in) :: surface_stress(SZIB_(G),SZJB_(G))
+    !< Applied surface stress times the time step divided by density
+    !! [H L T-1 ~> m2 s-1 or kg m-1 s-1]
+  type(vertvisc_type), intent(in) :: visc
+    !< Viscosities and bottom drag
+  type(accel_diag_ptrs), intent(in) :: ADp
+    !< Acceleration diagnostic pointers
+  real, intent(in) :: dt
+    !< Time step [T ~> s]
+  real, intent(in) :: Idt
+    !< Inverse time step [T-1 ~> s-1]
+  real, intent(in) :: accel_underflow
+    !< Acceleration cutoff [L T-2 ~> m s-2]
+  type(vertvisc_CS), intent(in) :: CS
+    !< Vertical viscosity control structure
+  integer, intent(in) :: nii
+    !< Zonal block size at meridional velocity points
+  integer, intent(in) :: nJJB
+    !< Meridional block size at meridional velocity points
+
+  real :: c1(nii,nJJB,SZK_(GV))
+    ! Tridiagonal back substitution coefficient [nondim]
+  real :: b1(nii,nJJB)
+    ! Inverse denominator [H-1 ~> m-1 or m2 kg-1]
+  real :: d1(nii,nJJB)
+    ! Elimination factor [nondim]
+  real :: Ray
+    ! Rayleigh-drag velocity [H T-1 ~> m s-1 or Pa s m-1]
+  real :: b_denom_1
+    ! First term in the denominator of b1 [H ~> m or kg m-2]
+  logical :: do_ij(nii,nJJB)
+    ! Wet-point mask
+  logical :: have_Ray, have_str
+    ! Availability of Rayleigh drag and stress diagnostics
+  integer :: i, J, k, isb, ieb, JsbB, JebB, ii, JJ, iie, JJe, nz
+    ! Global and block-local indices and bounds
+
+  nz = GV%ke
+  have_Ray = allocated(visc%Ray_v)
+  have_str = associated(ADp%dv_dt_str)
+  !$omp target enter data map(alloc: c1, b1, d1, do_ij)
+
+  do JsbB=G%JscB,G%JecB,nJJB ; do isb=G%isc,G%iec,nii
+    ieb = min(isb + nii - 1, G%iec)
+    JebB = min(JsbB + nJJB - 1, G%JecB)
+    iie = ieb - isb + 1
+    JJe = JebB - JsbB + 1
+
+    do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J,Ray,b_denom_1))
+      i = isb + ii - 1
+      J = JsbB + JJ - 1
+
+      do_ij(ii,JJ) = (G%mask2dCv(i,J) > 0.)
+      if (do_ij(ii,JJ)) then
+        Ray = 0.
+        if (have_Ray) Ray = visc%Ray_v(i,J,1)
+        b_denom_1 = CS%h_v(i,J,1) + dt * (Ray + CS%a_v(i,J,1))
+        b1(ii,JJ) = 1.0 / (b_denom_1 + dt*CS%a_v(i,J,2))
+        d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+        v(i,J,1) = b1(ii,JJ) * (CS%h_v(i,J,1) * v(i,J,1) + surface_stress(i,J))
+
+        if (have_str) then
+          ADp%dv_dt_str(i,J,1) = b1(ii,JJ) * (CS%h_v(i,J,1) * ADp%dv_dt_str(i,J,1) + surface_stress(i,J) * Idt)
+        endif
+      endif
+    enddo
+
+    do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+      do k=2,nz
+        do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,Ray,b_denom_1))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          if (do_ij(ii,JJ)) then
+            Ray = 0.
+            if (have_Ray) Ray = visc%Ray_v(i,J,k)
+            c1(ii,JJ,k) = dt * CS%a_v(i,J,K) * b1(ii,JJ)
+            b_denom_1 = CS%h_v(i,J,k) + dt * (Ray + CS%a_v(i,J,K) * d1(ii,JJ))
+            b1(ii,JJ) = 1. / (b_denom_1 + dt * CS%a_v(i,J,K+1))
+            d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+            v(i,J,k) = (CS%h_v(i,J,k) * v(i,J,k) + dt * CS%a_v(i,J,K) * v(i,J,k-1)) * b1(ii,JJ)
+            if (have_str) &
+              ADp%dv_dt_str(i,J,k) = (CS%h_v(i,J,k) * ADp%dv_dt_str(i,J,k) &
+                  + dt * CS%a_v(i,J,K) * ADp%dv_dt_str(i,J,k-1)) * b1(ii,JJ)
+          endif
+        enddo
+      enddo
+      if (have_str) then
+        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          if (abs(ADp%dv_dt_str(i,J,nz)) < accel_underflow) ADp%dv_dt_str(i,J,nz) = 0.0
+        enddo
+      endif
+      do k=nz-1,1,-1
+        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          v(i,J,k) = v(i,J,k) + c1(ii,JJ,k+1) * v(i,J,k+1)
+          if (have_str) then
+            ADp%dv_dt_str(i,J,k) = ADp%dv_dt_str(i,J,k) + c1(ii,JJ,k+1) * ADp%dv_dt_str(i,J,k+1)
+            if (abs(ADp%dv_dt_str(i,J,k)) < accel_underflow) ADp%dv_dt_str(i,J,k) = 0.0
+          endif
+        enddo
+      enddo
+    enddo
+  enddo ; enddo
+  !$omp target exit data map(release: c1, b1, d1, do_ij)
+end subroutine vertvisc_solve_v
+
+
+!> Diagnose the GL90 acceleration and kinetic energy source at zonal points in horizontal blocks.
+subroutine vertvisc_gl90_u(ADp, KE_u, dt, Idt, accel_underflow, do_KE, G, GV, CS, nIIB, njj)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  type(accel_diag_ptrs), intent(in) :: ADp
+    !< Acceleration diagnostic pointers; GL90 tendency initially holds the old velocity
+  real, allocatable, intent(inout) :: KE_u(:,:,:)
+    !< Area-integrated kinetic energy source [H L4 T-3 ~> m5 s-3 or kg m2 s-3]
+  real, intent(in) :: dt
+    !< Time step [T ~> s]
+  real, intent(in) :: Idt
+    !< Inverse time step [T-1 ~> s-1]
+  real, intent(in) :: accel_underflow
+    !< Acceleration cutoff [L T-2 ~> m s-2]
+  logical, intent(in) :: do_KE
+    !< If true, calculate the kinetic energy source in KE_u
+  type(vertvisc_CS), intent(in) :: CS
+    !< Vertical viscosity control structure
+  integer, intent(in) :: nIIB
+    !< Zonal block size at zonal velocity points
+  integer, intent(in) :: njj
+    !< Meridional block size at zonal velocity points
+
+  real :: c1(nIIB,njj,SZK_(GV))
+    ! Back substitution coefficient [nondim]
+  real :: b1(nIIB,njj)
+    ! Inverse denominator [H-1 ~> m-1 or m2 kg-1]
+  real :: d1(nIIB,njj)
+    ! Elimination factor [nondim]
+  real :: b_denom_1
+    ! First term in the denominator of b1 [H ~> m or kg m-2]
+  logical :: do_ij(nIIB,njj)
+    ! Wet-point mask
+  integer :: I, j, k, IsbB, IebB, jsb, jeb, II, jj, IIe, jje, nz
+    ! Global and block-local indices and bounds
+
+  nz = GV%ke
+  !$omp target enter data map(alloc: c1, b1, d1, do_ij)
+
+  do jsb=G%jsc,G%jec,njj ; do IsbB=G%IscB,G%IecB,nIIB
+    IebB = min(IsbB + nIIB - 1, G%IecB)
+    jeb = min(jsb + njj - 1, G%jec)
+    IIe = IebB - IsbB + 1
+    jje = jeb - jsb + 1
+    do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j,b_denom_1))
+      I = IsbB + II - 1
+      j = jsb + jj - 1
+
+      do_ij(II,jj) = (G%mask2dCu(I,j) > 0.)
+      if (do_ij(II,jj)) then
+        b_denom_1 = CS%h_u(I,j,1) ! CS%a_u_gl90(I,j,1) is zero.
+        b1(II,jj) = 1.0 / (b_denom_1 + dt * CS%a_u_gl90(I,j,2))
+        d1(II,jj) = b_denom_1 * b1(II,jj)
+        ADp%du_dt_visc_gl90(I,j,1) = b1(II,jj) * (CS%h_u(I,j,1) * ADp%du_dt_visc_gl90(I,j,1))
+      endif
+    enddo
+    do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+      do k=2,nz
+        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,b_denom_1))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          if (do_ij(II,jj)) then
+            c1(II,jj,k) = dt * CS%a_u_gl90(I,j,K) * b1(II,jj)
+            b_denom_1 = CS%h_u(I,j,k) + dt * (CS%a_u_gl90(I,j,K)*d1(II,jj))
+            b1(II,jj) = 1.0 / (b_denom_1 + dt * CS%a_u_gl90(I,j,K+1))
+            d1(II,jj) = b_denom_1 * b1(II,jj)
+            ADp%du_dt_visc_gl90(I,j,k) = (CS%h_u(I,j,k) * ADp%du_dt_visc_gl90(I,j,k) &
+                + dt * CS%a_u_gl90(I,j,K) * ADp%du_dt_visc_gl90(I,j,k-1)) * b1(II,jj)
+          endif
+        enddo
+      enddo
+      ! Back substitute to solve for new velocities, held by ADp%du_dt_visc_gl90.
+      do k=nz-1,1,-1
+        do concurrent (II=1:IIe) DO_LOCALITY(local(I,j))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          if (do_ij(II,jj)) ADp%du_dt_visc_gl90(I,j,k) = &
+              ADp%du_dt_visc_gl90(I,j,k) + c1(II,jj,k+1) * ADp%du_dt_visc_gl90(I,j,k+1)
+        enddo
+      enddo
+    enddo ! jj-loop over rows within a block
+
+    ! Now fill ADp%du_dt_visc_gl90(I,j,k) with the actual velocity tendency due to GL90.
+    ! On the RHS, ADp%du_dt_visc(I,j,k) holds the original velocity u(I,j,k),
+    ! and ADp%du_dt_visc_gl90(I,j,k) holds the updated velocity due to GL90.
+    do concurrent (k=1:nz, jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
+      I = IsbB + II - 1
+      j = jsb + jj - 1
+
+      if (do_ij(II,jj)) then
+        ADp%du_dt_visc_gl90(I,j,k) = (ADp%du_dt_visc_gl90(I,j,k) - ADp%du_dt_visc(I,j,k)) * Idt
+        if (abs(ADp%du_dt_visc_gl90(I,j,k)) < accel_underflow) ADp%du_dt_visc_gl90(I,j,k) = 0.0
+      endif
+    enddo
+    if (do_KE) then
+      ! To compute energetics, multiply by u*h, where u is the velocity before the update.
+      ! ADp%du_dt_visc(I,j,k) still holds that original velocity u(I,j,k).
+      do concurrent (k=1:nz, jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
+        I = IsbB + II - 1
+        j = jsb + jj - 1
+
+        if (do_ij(II,jj)) &
+          KE_u(I,j,k) = ADp%du_dt_visc(I,j,k) * CS%h_u(I,j,k) * G%areaCu(I,j) * ADp%du_dt_visc_gl90(I,j,k)
+      enddo
+    endif
+  enddo ; enddo ! Horizontal blocks
+  !$omp target exit data map(release: c1, b1, d1, do_ij)
+end subroutine vertvisc_gl90_u
+
+
+!> Diagnose the GL90 acceleration and kinetic energy source at meridional points in horizontal blocks.
+subroutine vertvisc_gl90_v(ADp, KE_v, dt, Idt, accel_underflow, do_KE, G, GV, CS, nii, nJJB)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  type(accel_diag_ptrs), intent(in) :: ADp
+    !< Acceleration diagnostic pointers; GL90 tendency initially holds the old velocity
+  real, allocatable, intent(inout) :: KE_v(:,:,:)
+    !< Area-integrated kinetic energy source [H L4 T-3 ~> m5 s-3 or kg m2 s-3]
+  real, intent(in) :: dt
+    !< Time step [T ~> s]
+  real, intent(in) :: Idt
+    !< Inverse time step [T-1 ~> s-1]
+  real, intent(in) :: accel_underflow
+    !< Acceleration cutoff [L T-2 ~> m s-2]
+  logical, intent(in) :: do_KE
+    !< If true, calculate the kinetic energy source in KE_v
+  type(vertvisc_CS), intent(in) :: CS
+    !< Vertical viscosity control structure
+  integer, intent(in) :: nii
+    !< Zonal block size at meridional velocity points
+  integer, intent(in) :: nJJB
+    !< Meridional block size at meridional velocity points
+
+  real :: c1(nii,nJJB,SZK_(GV))
+    ! Back substitution coefficient [nondim]
+  real :: b1(nii,nJJB)
+    ! Inverse denominator [H-1 ~> m-1 or m2 kg-1]
+  real :: d1(nii,nJJB)
+    ! Elimination factor [nondim]
+  real :: b_denom_1
+    ! First term in the denominator of b1 [H ~> m or kg m-2]
+  logical :: do_ij(nii,nJJB)
+    ! Wet-point mask
+  integer :: i, J, k, isb, ieb, JsbB, JebB, ii, JJ, iie, JJe, nz
+    ! Global and block-local indices and bounds
+
+  nz = GV%ke
+  !$omp target enter data map(alloc: c1, b1, d1, do_ij)
+
+  do JsbB=G%JscB,G%JecB,nJJB ; do isb=G%isc,G%iec,nii
+    ieb = min(isb + nii - 1, G%iec)
+    JebB = min(JsbB + nJJB - 1, G%JecB)
+    iie = ieb - isb + 1
+    JJe = JebB - JsbB + 1
+    do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J,b_denom_1))
+      i = isb + ii - 1
+      J = JsbB + JJ - 1
+
+      do_ij(ii,JJ) = (G%mask2dCv(i,J) > 0.)
+      if (do_ij(ii,JJ)) then
+        b_denom_1 = CS%h_v(i,J,1) ! CS%a_v_gl90(i,J,1) is zero.
+        b1(ii,JJ) = 1.0 / (b_denom_1 + dt*CS%a_v_gl90(i,J,2))
+        d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+        ADp%dv_dt_visc_gl90(i,J,1) = b1(ii,JJ) * (CS%h_v(i,J,1) * ADp%dv_dt_visc_gl90(i,J,1))
+      endif
+    enddo
+    do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+      do k=2,nz
+        do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,b_denom_1))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          if (do_ij(ii,JJ)) then
+            c1(ii,JJ,k) = dt * CS%a_v_gl90(i,J,K) * b1(ii,JJ)
+            b_denom_1 = CS%h_v(i,J,k) + dt * (CS%a_v_gl90(i,J,K) * d1(ii,JJ))
+            b1(ii,JJ) = 1.0 / (b_denom_1 + dt * CS%a_v_gl90(i,J,K+1))
+            d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+            ADp%dv_dt_visc_gl90(i,J,k) = (CS%h_v(i,J,k) * ADp%dv_dt_visc_gl90(i,J,k) &
+                + dt * CS%a_v_gl90(i,J,K) * ADp%dv_dt_visc_gl90(i,J,k-1)) * b1(ii,JJ)
+          endif
+        enddo
+      enddo
+      ! Back substitute to solve for new velocities, held by ADp%dv_dt_visc_gl90.
+      do k=nz-1,1,-1
+        do concurrent (ii=1:iie) DO_LOCALITY(local(i,J))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          if (do_ij(ii,JJ)) ADp%dv_dt_visc_gl90(i,J,k) = &
+              ADp%dv_dt_visc_gl90(i,J,k) + c1(ii,JJ,k+1) * ADp%dv_dt_visc_gl90(i,J,k+1)
+        enddo
+      enddo
+    enddo ! JJ-loop over rows within a block
+
+    ! Now fill ADp%dv_dt_visc_gl90(i,J,k) with the actual velocity tendency due to GL90.
+    ! On the RHS, ADp%dv_dt_visc(i,J,k) holds the original velocity v(i,J,k),
+    ! and ADp%dv_dt_visc_gl90(i,J,k) holds the updated velocity due to GL90.
+    do concurrent (k=1:nz, JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
+      i = isb + ii - 1
+      J = JsbB + JJ - 1
+
+      if (do_ij(ii,JJ)) then
+        ADp%dv_dt_visc_gl90(i,J,k) = (ADp%dv_dt_visc_gl90(i,J,k) - ADp%dv_dt_visc(i,J,k)) * Idt
+        if (abs(ADp%dv_dt_visc_gl90(i,J,k)) < accel_underflow) ADp%dv_dt_visc_gl90(i,J,k) = 0.0
+      endif
+    enddo
+    if (do_KE) then
+      ! To compute energetics, multiply by v*h, where v is the velocity before the update.
+      ! ADp%dv_dt_visc(i,J,k) still holds that original velocity v(i,J,k).
+      do concurrent (k=1:nz, JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
+        i = isb + ii - 1
+        J = JsbB + JJ - 1
+
+        if (do_ij(ii,JJ)) &
+          KE_v(i,J,k) = ADp%dv_dt_visc(i,J,k) * CS%h_v(i,J,k) * G%areaCv(i,J) * ADp%dv_dt_visc_gl90(i,J,k)
+      enddo
+    endif
+  enddo ; enddo ! Horizontal blocks
+  !$omp target exit data map(release: c1, b1, d1, do_ij)
+end subroutine vertvisc_gl90_v
 
 
 !> Calculate the fraction of momentum originally in a layer that remains in the water column
@@ -1316,12 +1682,11 @@ subroutine vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
           visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1(II,jj)
         enddo
       enddo
-      do k=nz-1,1,-1
-        !LEGACY_IFORT(dir$ novector)
-        do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j))
-          I = IsbB + II - 1
-          j = jsb + jj - 1
+      do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j,k))
+        I = IsbB + II - 1
+        j = jsb + jj - 1
 
+        do k=nz-1,1,-1
           visc_rem_u(I,j,k) = visc_rem_u(I,j,k) + c1(II,jj,k+1) * visc_rem_u(I,j,k+1)
         enddo
       enddo
@@ -1405,12 +1770,11 @@ subroutine vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
           visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1(ii,JJ)
         enddo
       enddo
-      do k=nz-1,1,-1
-        !LEGACY_IFORT(dir$ novector)
-        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
-          i = isb + ii - 1
-          J = JsbB + JJ - 1
+      do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J,k))
+        i = isb + ii - 1
+        J = JsbB + JJ - 1
 
+        do k=nz-1,1,-1
           visc_rem_v(i,J,k) = visc_rem_v(i,J,k) + c1(ii,JJ,k+1) * visc_rem_v(i,J,k+1)
         enddo
       enddo
@@ -3183,56 +3547,108 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
   real :: u_old(SZIB_(G),SZJ_(G),SZK_(GV)) ! The previous u-velocity [L T-1 ~> m s-1]
   real :: v_old(SZI_(G),SZJB_(G),SZK_(GV)) ! The previous v-velocity [L T-1 ~> m s-1]
   logical :: trunc_any, dowrite(SZIB_(G),SZJB_(G))
+  logical :: trunc_col(SZIB_(G),SZJB_(G)) ! True if any level in a column exceeds the truncation threshold.
   logical :: do_any_write
+  integer :: ntrunc         ! Thread-safe truncation count for one velocity component.
+  integer :: nIIB           ! Zonal block size at u points.
+  integer :: njj            ! Meridional block size at u points.
+  integer :: nii            ! Zonal block size at v points.
+  integer :: nJJB           ! Meridional block size at v points.
+  integer :: IsbB, IebB, jsb, jeb, isb, ieb, JsbB, JebB ! Horizontal block bounds.
   integer :: i, j, k, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz
+
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
 
   H_report = 3.0 * GV%Angstrom_H
 
+  !$omp target data map(tofrom: u, v) map(to: G, US, CS, G%areaT, G%IareaT, G%dy_Cu, G%dx_Cv, CS%h_u, CS%h_v) &
+  !$omp   map(alloc: dowrite, trunc_col, vel_report, u_old, v_old)
+
+  nIIB = CS%niblock
+  if (nIIB == 0) nIIB = Ieq - Isq + 1
+  njj = CS%njblock
+  if (njj == 0) njj = je - js + 1
+
+  ntrunc = 0
   if (len_trim(CS%u_trunc_file) > 0) then
     do_any_write = .false.
     trunc_any = .false.
 
-    do j=js,je ; do I=Isq,Ieq
-      dowrite(I,j) = .false.
-      vel_report(I,j) = 3.0e8 * US%m_s_to_L_T
+    do jsb=js,je,njj ; do IsbB=Isq,Ieq,nIIB
+      IebB = min(IsbB + nIIB - 1, Ieq)
+      jeb = min(jsb + njj - 1, je)
+
+      do concurrent (j=jsb:jeb, I=IsbB:IebB)
+        dowrite(I,j) = .false.
+        trunc_col(I,j) = .false.
+        vel_report(I,j) = 3.0e8 * US%m_s_to_L_T
+      enddo
+
+      do concurrent (j=jsb:jeb) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (I=IsbB:IebB) DO_LOCALITY(local(CFL))
+            if (abs(u(I,j,k)) < CS%vel_underflow) u(I,j,k) = 0.0
+
+            if (u(I,j,k) < 0.0) then
+              CFL = (-u(I,j,k) * dt) * (G%dy_Cu(I,j) * G%IareaT(i+1,j))
+            else
+              CFL = (u(I,j,k) * dt) * (G%dy_Cu(I,j) * G%IareaT(i,j))
+            endif
+
+            if (CFL > CS%CFL_trunc) trunc_col(I,j) = .true.
+
+            if (CFL > CS%CFL_report) then
+              dowrite(I,j) = .true.
+              vel_report(I,j) = min(vel_report(I,j), abs(u(I,j,k)))
+            endif
+          enddo
+        enddo
+      enddo
     enddo ; enddo
 
-    do k=1,nz ; do j=js,je ; do I=Isq,Ieq
-      if (abs(u(I,j,k)) < CS%vel_underflow) u(I,j,k) = 0.0
-      if (u(I,j,k) < 0.0) then
-        CFL = (-u(I,j,k) * dt) * (G%dy_Cu(I,j) * G%IareaT(i+1,j))
-      else
-        CFL = (u(I,j,k) * dt) * (G%dy_Cu(I,j) * G%IareaT(i,j))
-      endif
-      if (CFL > CS%CFL_trunc) trunc_any = .true.
-      if (CFL > CS%CFL_report) then
-        dowrite(I,j) = .true.
-        do_any_write = .true.
-        vel_report(I,j) = min(vel_report(I,j), abs(u(I,j,k)))
-      endif
-    enddo ; enddo ; enddo
+    ! Determine whether truncation is needed anywhere in the domain.
+    do concurrent (j=js:je, I=Isq:Ieq) DO_LOCALITY(reduce(.or.: trunc_any, do_any_write))
+      trunc_any = trunc_any .or. trunc_col(I,j)
+      do_any_write = do_any_write .or. dowrite(I,j)
+    enddo
 
-    do j=js,je ; do I=Isq,Ieq ; if (dowrite(I,j)) then
-      u_old(I,j,:) = u(I,j,:)
-    endif ; enddo ; enddo
+    do jsb=js,je,njj ; do IsbB=Isq,Ieq,nIIB
+      IebB = min(IsbB + nIIB - 1, Ieq)
+      jeb = min(jsb + njj - 1, je)
+
+      do concurrent (j=jsb:jeb, I=IsbB:IebB, dowrite(I,j))
+        u_old(I,j,:) = u(I,j,:)
+      enddo
+    enddo ; enddo
 
     if (trunc_any) then
-      do k=1,nz ; do j=js,je ; do I=Isq,Ieq
-        if ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i+1,j) < -CS%CFL_trunc) then
-          u(I,j,k) = (-0.9*CS%CFL_trunc) * (G%areaT(i+1,j) / (dt * G%dy_Cu(I,j)))
-          if (((I >= G%isc) .and. (I <= G%iec) .and. (j >= G%jsc) .and. (j <= G%jec)) .and. &
-              (CS%h_u(I,j,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-        elseif ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i,j) > CS%CFL_trunc) then
-          u(I,j,k) = (0.9*CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dy_Cu(I,j)))
-          if (((I >= G%isc) .and. (I <= G%iec) .and. (j >= G%jsc) .and. (j <= G%jec)) .and. &
-              (CS%h_u(I,j,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-        endif
-      enddo ; enddo ; enddo
+      do jsb=js,je,njj ; do IsbB=Isq,Ieq,nIIB
+        IebB = min(IsbB + nIIB - 1, Ieq)
+        jeb = min(jsb + njj - 1, je)
+
+        do concurrent (k=1:nz, j=jsb:jeb, I=IsbB:IebB) DO_LOCALITY(reduce(+: ntrunc))
+          if ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i+1,j) < -CS%CFL_trunc) then
+            u(I,j,k) = (-0.9 * CS%CFL_trunc) * (G%areaT(i+1,j) / (dt * G%dy_Cu(I,j)))
+
+            if (I >= G%isc .and. I <= G%iec .and. j >= G%jsc .and. j <= G%jec &
+                .and. CS%h_u(I,j,k) > H_report) &
+              ntrunc = ntrunc + 1
+          elseif ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i,j) > CS%CFL_trunc) then
+            u(I,j,k) = (0.9 * CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dy_Cu(I,j)))
+
+            if (I >= G%isc .and. I <= G%iec .and. j >= G%jsc .and. j <= G%jec &
+                .and. CS%h_u(I,j,k) > H_report) &
+              ntrunc = ntrunc + 1
+          endif
+        enddo
+      enddo ; enddo
     endif
 
+    CS%ntrunc = CS%ntrunc + ntrunc
+
     if (do_any_write) then
+      !$omp target update from(u_old, h, vel_report, dowrite)
       do j=js,je ; do I=Isq,Ieq ; if (dowrite(I,j)) then
         ! Call a diagnostic reporting subroutines are called if unphysically large values are found.
         call write_u_accel(I, j, u_old, h, ADp, CDp, dt, G, GV, US, CS%PointAccel_CSp, &
@@ -3240,85 +3656,150 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
       endif ; enddo ; enddo
     endif
   else  ! Do not report accelerations leading to large velocities.
-    do k=1,nz ; do j=js,je ; do I=Isq,Ieq
-      if (abs(u(I,j,k)) < CS%vel_underflow) then ; u(I,j,k) = 0.0
-      elseif ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i+1,j) < -CS%CFL_trunc) then
-        u(I,j,k) = (-0.9*CS%CFL_trunc) * (G%areaT(i+1,j) / (dt * G%dy_Cu(I,j)))
-        if (((I >= G%isc) .and. (I <= G%iec) .and. (j >= G%jsc) .and. (j <= G%jec)) .and. &
-            (CS%h_u(I,j,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-      elseif ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i,j) > CS%CFL_trunc) then
-        u(I,j,k) = (0.9*CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dy_Cu(I,j)))
-        if (((I >= G%isc) .and. (I <= G%iec) .and. (j >= G%jsc) .and. (j <= G%jec)) .and. &
-            (CS%h_u(I,j,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-      endif
-    enddo ; enddo ; enddo
+    do jsb=js,je,njj ; do IsbB=Isq,Ieq,nIIB
+      IebB = min(IsbB + nIIB - 1, Ieq)
+      jeb = min(jsb + njj - 1, je)
+
+      do concurrent (k=1:nz, j=jsb:jeb, I=IsbB:IebB) DO_LOCALITY(reduce(+: ntrunc))
+        if (abs(u(I,j,k)) < CS%vel_underflow) then
+          u(I,j,k) = 0.0
+        elseif ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i+1,j) < -CS%CFL_trunc) then
+          u(I,j,k) = (-0.9 * CS%CFL_trunc) * (G%areaT(i+1,j) / (dt * G%dy_Cu(I,j)))
+
+          if (I >= G%isc .and. I <= G%iec .and. j >= G%jsc .and. j <= G%jec &
+              .and. CS%h_u(I,j,k) > H_report) &
+            ntrunc = ntrunc + 1
+        elseif ((u(I,j,k) * (dt * G%dy_Cu(I,j))) * G%IareaT(i,j) > CS%CFL_trunc) then
+          u(I,j,k) = (0.9 * CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dy_Cu(I,j)))
+
+          if (I >= G%isc .and. I <= G%iec .and. j >= G%jsc .and. j <= G%jec &
+              .and. CS%h_u(I,j,k) > H_report) &
+            ntrunc = ntrunc + 1
+        endif
+      enddo
+    enddo ; enddo
+
+    CS%ntrunc = CS%ntrunc + ntrunc
   endif
 
+  nii = CS%niblock
+  if (nii == 0) nii = ie - is + 1
+  nJJB = CS%njblock
+  if (nJJB == 0) nJJB = Jeq - Jsq + 1
+
+  ntrunc = 0
   if (len_trim(CS%v_trunc_file) > 0) then
     do_any_write =.false.
     trunc_any = .false.
 
+    do JsbB=Jsq,Jeq,nJJB ; do isb=is,ie,nii
+      ieb = min(isb + nii - 1, ie)
+      JebB = min(JsbB + nJJB - 1, Jeq)
 
-    do J=Jsq,Jeq ; do i=is,ie
-      dowrite(i,J) = .false.
-      vel_report(i,J) = 3.0e8 * US%m_s_to_L_T
+      do concurrent (J=JsbB:JebB, i=isb:ieb)
+        dowrite(i,J) = .false.
+        trunc_col(i,J) = .false.
+        vel_report(i,J) = 3.0e8 * US%m_s_to_L_T
+      enddo
+
+      do concurrent (J=JsbB:JebB) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (i=isb:ieb) DO_LOCALITY(local(CFL))
+            if (abs(v(i,J,k)) < CS%vel_underflow) v(i,J,k) = 0.0
+
+            if (v(i,J,k) < 0.0) then
+              CFL = (-v(i,J,k) * dt) * (G%dx_Cv(i,J) * G%IareaT(i,j+1))
+            else
+              CFL = (v(i,J,k) * dt) * (G%dx_Cv(i,J) * G%IareaT(i,j))
+            endif
+
+            if (CFL > CS%CFL_trunc) trunc_col(i,J) = .true.
+
+            if (CFL > CS%CFL_report) then
+              dowrite(i,J) = .true.
+              vel_report(i,J) = min(vel_report(i,J), abs(v(i,J,k)))
+            endif
+          enddo
+        enddo
+      enddo
     enddo ; enddo
 
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
-      if (abs(v(i,J,k)) < CS%vel_underflow) v(i,J,k) = 0.0
-      if (v(i,J,k) < 0.0) then
-        CFL = (-v(i,J,k) * dt) * (G%dx_Cv(i,J) * G%IareaT(i,j+1))
-      else
-        CFL = (v(i,J,k) * dt) * (G%dx_Cv(i,J) * G%IareaT(i,j))
-      endif
-      if (CFL > CS%CFL_trunc) trunc_any = .true.
-      if (CFL > CS%CFL_report) then
-        dowrite(i,J) = .true.
-        do_any_write = .true.
-        vel_report(i,J) = min(vel_report(i,J), abs(v(i,J,k)))
-      endif
-    enddo ; enddo ; enddo
+    do concurrent (J=Jsq:Jeq, i=is:ie) DO_LOCALITY(reduce(.or.: trunc_any, do_any_write))
+      trunc_any = trunc_any .or. trunc_col(i,J)
+      do_any_write = do_any_write .or. dowrite(i,J)
+    enddo
 
-    do J=Jsq,Jeq ; do i=is,ie ; if (dowrite(i,J)) then
-      v_old(i,J,:) = v(i,J,:)
-    endif ; enddo ; enddo
+    do JsbB=Jsq,Jeq,nJJB ; do isb=is,ie,nii
+      ieb = min(isb + nii - 1, ie)
+      JebB = min(JsbB + nJJB - 1, Jeq)
+
+      do concurrent (J=JsbB:JebB, i=isb:ieb, dowrite(i,J))
+        v_old(i,J,:) = v(i,J,:)
+      enddo
+    enddo ; enddo
 
     if (trunc_any) then
-      do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
-        if ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j+1) < -CS%CFL_trunc) then
-          v(i,J,k) = (-0.9*CS%CFL_trunc) * (G%areaT(i,j+1) / (dt * G%dx_Cv(i,J)))
-          if (((i >= G%isc) .and. (i <= G%iec) .and. (J >= G%jsc) .and. (J <= G%jec)) .and. &
-              (CS%h_v(i,J,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-        elseif ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j) > CS%CFL_trunc) then
-          v(i,J,k) = (0.9*CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dx_Cv(i,J)))
-          if (((i >= G%isc) .and. (i <= G%iec) .and. (J >= G%jsc) .and. (J <= G%jec)) .and. &
-              (CS%h_v(i,J,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-        endif
-      enddo ; enddo ; enddo
+      do JsbB=Jsq,Jeq,nJJB ; do isb=is,ie,nii
+        ieb = min(isb + nii - 1, ie)
+        JebB = min(JsbB + nJJB - 1, Jeq)
+
+        do concurrent (k=1:nz, J=JsbB:JebB, i=isb:ieb) DO_LOCALITY(reduce(+: ntrunc))
+          if ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j+1) < -CS%CFL_trunc) then
+            v(i,J,k) = (-0.9 * CS%CFL_trunc) * (G%areaT(i,j+1) / (dt * G%dx_Cv(i,J)))
+
+            if (i >= G%isc .and. i <= G%iec .and. J >= G%jsc .and. J <= G%jec &
+                .and. CS%h_v(i,J,k) > H_report) &
+              ntrunc = ntrunc + 1
+          elseif ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j) > CS%CFL_trunc) then
+            v(i,J,k) = (0.9 * CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dx_Cv(i,J)))
+
+            if (i >= G%isc .and. i <= G%iec .and. J >= G%jsc .and. J <= G%jec &
+                .and. CS%h_v(i,J,k) > H_report) &
+              ntrunc = ntrunc + 1
+          endif
+        enddo
+      enddo ; enddo
     endif
+    CS%ntrunc = CS%ntrunc + ntrunc
 
     if (do_any_write) then
+      !$omp target update from(v_old, h, vel_report, dowrite)
       do J=Jsq,Jeq ; do i=is,ie ; if (dowrite(i,J)) then
-        ! Call a diagnostic reporting subroutines are called if unphysically large values are found.
-        call write_v_accel(i, J, v_old, h, ADp, CDp, dt, G, GV, US, CS%PointAccel_CSp, &
-                           vel_report(i,J), forces%tauy(i,J), a=CS%a_v, hv=CS%h_v)
+        ! Call a diagnostic reporting subroutines are called if unphysically
+        ! large values are found.
+        call write_v_accel(i, J, v_old, h, ADp, CDp, dt, G, GV, US, &
+            CS%PointAccel_CSp, vel_report(i,J), forces%tauy(i,J), &
+            a=CS%a_v, hv=CS%h_v)
       endif ; enddo ; enddo
     endif
   else  ! Do not report accelerations leading to large velocities.
-    do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
-      if (abs(v(i,J,k)) < CS%vel_underflow) then ; v(i,J,k) = 0.0
-      elseif ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j+1) < -CS%CFL_trunc) then
-        v(i,J,k) = (-0.9*CS%CFL_trunc) * (G%areaT(i,j+1) / (dt * G%dx_Cv(i,J)))
-        if (((i >= G%isc) .and. (i <= G%iec) .and. (J >= G%jsc) .and. (J <= G%jec)) .and. &
-            (CS%h_v(i,J,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-      elseif ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j) > CS%CFL_trunc) then
-        v(i,J,k) = (0.9*CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dx_Cv(i,J)))
-        if (((i >= G%isc) .and. (i <= G%iec) .and. (J >= G%jsc) .and. (J <= G%jec)) .and. &
-            (CS%h_v(i,J,k) > H_report)) CS%ntrunc = CS%ntrunc + 1
-      endif
-    enddo ; enddo ; enddo
+    do JsbB=Jsq,Jeq,nJJB ; do isb=is,ie,nii
+      ieb = min(isb + nii - 1, ie)
+      JebB = min(JsbB + nJJB - 1, Jeq)
+
+      do concurrent (k=1:nz, J=JsbB:JebB, i=isb:ieb) DO_LOCALITY(reduce(+: ntrunc))
+        if (abs(v(i,J,k)) < CS%vel_underflow) then
+          v(i,J,k) = 0.0
+        elseif ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j+1) < -CS%CFL_trunc) then
+          v(i,J,k) = (-0.9 * CS%CFL_trunc) * (G%areaT(i,j+1) / (dt * G%dx_Cv(i,J)))
+
+          if (i >= G%isc .and. i <= G%iec .and. J >= G%jsc .and. J <= G%jec &
+              .and. CS%h_v(i,J,k) > H_report) &
+            ntrunc = ntrunc + 1
+        elseif ((v(i,J,k) * (dt * G%dx_Cv(i,J))) * G%IareaT(i,j) > CS%CFL_trunc) then
+          v(i,J,k) = (0.9 * CS%CFL_trunc) * (G%areaT(i,j) / (dt * G%dx_Cv(i,J)))
+
+          if (i >= G%isc .and. i <= G%iec .and. J >= G%jsc .and. J <= G%jec &
+              .and. CS%h_v(i,J,k) > H_report) &
+            ntrunc = ntrunc + 1
+        endif
+      enddo
+    enddo ; enddo
+
+    CS%ntrunc = CS%ntrunc + ntrunc
   endif
 
+  !$omp end target data
 end subroutine vertvisc_limit_vel
 
 
