@@ -5,9 +5,12 @@
 !> Load Love Numbers for degree range [0, 1440]
 module MOM_load_love_numbers
 
+use MOM_error_handler,    only : MOM_error, FATAL
+use MOM_string_functions, only : left_int
+
 implicit none ; private
 
-public Love_Data
+public get_love_numbers
 
 integer, parameter :: lmax = 1440 !< Maximum degree of the stored Love numbers
 real, dimension(4, lmax+1), parameter :: &
@@ -1455,19 +1458,47 @@ real, dimension(4, lmax+1), parameter :: &
               1440.0, -6.1366054000, 1.2745781000e-3, -1.8322792000e-3  &
             /), (/4, lmax+1/)) !< Load Love numbers
 
+contains
+
+!> Return the load Love numbers h, l and k for degrees 0 to nmax, with the degree 1 numbers converted
+!! from the CM to the CF reference frame [\cite Blewitt2003].
+subroutine get_love_numbers(nmax, h_love, l_love, k_love)
+  integer,                 intent(in)  :: nmax   !< The maximum degree of the requested Love numbers [nondim]
+  real, dimension(0:nmax), intent(out) :: h_love !< Load Love numbers for vertical displacement [nondim]
+  real, dimension(0:nmax), intent(out) :: l_love !< Load Love numbers for horizontal displacement [nondim]
+  real, dimension(0:nmax), intent(out) :: k_love !< Load Love numbers for gravitational potential [nondim]
+
+  ! Local variables
+  real :: H1, L1 ! Degree 1 Love numbers for vertical and horizontal displacement in the CM frame [nondim]
+
+  if (nmax > lmax) &
+    call MOM_error(FATAL, "MOM_load_love_numbers, get_love_numbers: The requested maximum degree "//&
+                   trim(left_int(nmax))//" exceeds the maximum stored degree "//trim(left_int(lmax))//".")
+
+  h_love(0:nmax) = Love_Data(2,1:nmax+1)
+  l_love(0:nmax) = Love_Data(3,1:nmax+1)
+  k_love(0:nmax) = Love_Data(4,1:nmax+1)
+
+  ! Convert the degree 1 Love numbers from the CM to the CF reference frame.
+  if (nmax > 0) then
+    H1 = h_love(1) ; L1 = l_love(1)
+    h_love(1) = ( 2.0 / 3.0) * (H1 - L1)
+    l_love(1) = (-1.0 / 3.0) * (H1 - L1)
+    k_love(1) = ((-1.0 / 3.0) * H1 - (2.0 / 3.0) * L1) - 1.0
+  endif
+end subroutine get_love_numbers
+
 !> \namespace mom_load_love_numbers
 !! \section section_Love_numbers The Love numbers
 !!
-!! This module serves the sole purpose of storing load Love number. The Love numbers are used for the spherical harmonic
-!! self-attraction and loading (SAL) calculation in MOM_self_attr_load module. This separate module ensures readability
-!! of the SAL module.
+!! This module stores the load Love numbers used for the spherical harmonic self-attraction and loading (SAL)
+!! calculation in the MOM_self_attr_load module, and provides them through get_love_numbers.
 !!
 !! Variable Love_Data stores the Love numbers up to degree 1440. From left to right: degree, h, l, and k. Data in this
 !! module is imported from SAL calculation in Model for Prediction Across Scales (MPAS)-Ocean developed by Los Alamos
 !! National Laboratory and University of Michigan [\cite Barton2022 and \cite Brus2023]. The load Love numbers
-!! are from \cite Wang2012-2, which are in the center of mass of total Earth system reference frame (CM). When used,
-!! Love numbers with degree<2 should be converted to center of mass solid Earth reference frame (CF)
-!! [\cite Blewitt2003], as in subroutine calc_love_scaling in MOM_tidal_forcing module.
+!! are from \cite Wang2012-2, which are in the center of mass of total Earth system reference frame (CM).
+!! get_love_numbers converts the degree 1 Love numbers to the center of figure reference frame (CF) [\cite Blewitt2003].
 !!
 !! References:
 !!
