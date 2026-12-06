@@ -113,7 +113,8 @@ end function average_value_ppm
 !!
 !! The old-style PPM_HYBGEN scheme only uses this reconstruction for five or more cells, because
 !! build_reconstructions_1d() falls back to PCM for one cell, PLM for two or three cells and PPM_H4
-!! for four cells.
+!! for four cells. new_recon1d() does likewise, using MPLM_WA_poly (which is PCM for one cell) for
+!! up to three cells and PPM_H4_2019 for four cells.
 integer function two_cells()
 
   two_cells = 2

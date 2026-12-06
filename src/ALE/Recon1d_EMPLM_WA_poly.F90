@@ -13,6 +13,7 @@ module Recon1d_EMPLM_WA_poly
 
 use numerical_testing_type, only : testing
 use Recon1d_MPLM_WA_poly, only : MPLM_WA_poly
+use PLM_functions, only : PLM_boundary_extrapolation
 
 implicit none ; private
 
@@ -74,59 +75,38 @@ integer function two_cells()
 
 end function two_cells
 
-!> Calculate a 1D PLM reconstruction based on h(:) and u(:)
+!> Calculate a 1D EMPLM_WA_poly reconstruction based on h(:) and u(:)
+!!
+!! This uses the MPLM_WA_poly reconstruction and then the same boundary extrapolation routine as
+!! the OM4-era PLM scheme (plm_functions::plm_boundary_extrapolation(), which is also used for
+!! regridding), so that the answers are bitwise identical to REMAPPING_SCHEME="PLM" with
+!! boundary extrapolation even with optimizations that do not preserve the order of arithmetic.
+!! If the OM4-era code is retired, the routines called here should be moved rather than copied
+!! or rewritten, keeping their module boundaries, because copies can compile differently.
 subroutine reconstruct(this, h, u)
   class(EMPLM_WA_poly), intent(inout) :: this !< This reconstruction
   real,                 intent(in)    :: h(*) !< Grid spacing (thickness) [typically H]
   real,                 intent(in)    :: u(*) !< Cell mean values [A]
   ! Local variables
-  integer :: n
-  real :: slope ! Difference of u across cell [A]
+  real :: edge_values(this%n,2) ! Edge values [A]
+  integer :: k, n
 
   ! Use parent (MPLM_WA) reconstruction
   call this%reconstruct_parent(h, u)
 
   n = this%n
 
-  ! Fix reconstruction for first cell
-  slope = - PLM_extrapolate_slope( h(2), h(1), this%h_neglect, u(2), u(1) )
-  this%ul(1) = u(1) - 0.5 * slope
-  this%ur(1) = u(1) + 0.5 * slope
-  this%poly_coef(1,1) = this%ul(1)
-  this%poly_coef(1,2) = this%ur(1) - this%ul(1)
-
-  ! Fix reconstruction for last cell
-  slope = PLM_extrapolate_slope( h(n-1), h(n), this%h_neglect, u(n-1), u(n) )
-  this%ul(n) = u(n) - 0.5 * slope
-  this%ur(n) = u(n) + 0.5 * slope
-  this%poly_coef(n,1) = this%ul(n)
-  this%poly_coef(n,2) = this%ur(n) - this%ul(n)
+  do k = 1, n
+    edge_values(k,1) = this%ul(k)
+    edge_values(k,2) = this%ur(k)
+  enddo
+  call PLM_boundary_extrapolation( n, h(1:n), u(1:n), edge_values, this%poly_coef, this%h_neglect )
+  this%ul(1) = edge_values(1,1)
+  this%ur(1) = edge_values(1,2)
+  this%ul(n) = edge_values(n,1)
+  this%ur(n) = edge_values(n,2)
 
 end subroutine reconstruct
-
-!> Returns a PLM slope using h2 extrapolation from a cell to the left, in the same
-!! arbitrary units as the input values [A].
-!! Use the negative to extrapolate from the cell to the right.
-real elemental pure function PLM_extrapolate_slope(h_l, h_c, h_neglect, u_l, u_c)
-  real, intent(in) :: h_l !< Thickness of left cell in arbitrary grid thickness units [H]
-  real, intent(in) :: h_c !< Thickness of center cell in arbitrary grid thickness units [H]
-  real, intent(in) :: h_neglect !< A negligible thickness [H]
-  real, intent(in) :: u_l !< Value of left cell in arbitrary units [A]
-  real, intent(in) :: u_c !< Value of center cell in arbitrary units [A]
-  ! Local variables
-  real :: left_edge ! Left edge value [A]
-  real :: hl, hc ! Left and central cell thicknesses [H]
-
-  ! Avoid division by zero for vanished cells
-  hl = h_l + h_neglect
-  hc = h_c + h_neglect
-
-  ! The h2 scheme is used to compute the left edge value
-  left_edge = (u_l*hc + u_c*hl) / (hl + hc)
-
-  PLM_extrapolate_slope = 2.0 * ( u_c - left_edge )
-
-end function PLM_extrapolate_slope
 
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
