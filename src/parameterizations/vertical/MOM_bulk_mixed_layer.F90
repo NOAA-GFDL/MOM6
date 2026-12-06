@@ -97,6 +97,10 @@ type, public :: bulkmixedlayer_CS ; private
   real    :: omega_frac      !<   When setting the decay scale for turbulence, use this fraction
                              !! of the absolute rotation rate blended with the local value of f,
                              !! as sqrt((1-of)*f^2 + of*4*omega^2) [nondim].
+  integer :: answer_date     !< The vintage of the expressions in the bulk mixed layer calculations.
+                             !! Values of 20261231 or below recover the original CM2G answers,
+                             !! while higher values use expressions with fewer divisions and the
+                             !! order of arithmetic in some sums is prescribed with parentheses.
   logical :: correct_absorption !< If true, the depth at which penetrating
                              !! shortwave radiation is absorbed is corrected by
                              !! moving some of the heating upward in the water
@@ -729,7 +733,11 @@ subroutine bulkmixedlayer(h_3d, u_3d, v_3d, tv, fluxes, dt, ea, eb, G, GV, US, C
              (abs(G%CoriolisBu(I,J-1)) + abs(G%CoriolisBu(I-1,J))))
         ! If the mixed layer vertical viscosity specification is changed in
         ! MOM_vert_friction.F90, this line will have to be modified accordingly.
-        h_3d(i,j,1) = h(i,0) / (3.0 + sqrt(absf_x_H*(absf_x_H + 2.0*kU_star) / kU_star**2))
+        if (CS%answer_date <= 20261231) then
+          h_3d(i,j,1) = h(i,0) / (3.0 + sqrt(absf_x_H*(absf_x_H + 2.0*kU_star) / kU_star**2))
+        else
+          h_3d(i,j,1) = h(i,0)*kU_star / (3.0*kU_star + sqrt(absf_x_H*(absf_x_H + 2.0*kU_star)))
+        endif
         do k=2,CS%nkml
           ! The other layers are evenly distributed through the mixed layer.
           h_3d(i,j,k) = (h(i,0)-h_3d(i,j,1)) * Inkmlm1
@@ -1624,12 +1632,22 @@ subroutine find_starting_TKE(htot, h_CA, fluxes, U_star_2d, Conv_En, cTKE, dKE_F
 ! At this point, it is assumed that cTKE is positive and stored in TKE_CA!
 ! Note: Removed factor of 2 in u*^3 terms.
     if (GV%Boussinesq .or. GV%semi_Boussinesq .or. .not.(associated(fluxes%tau_mag))) then
-      TKE(i) = (dt*CS%mstar)*((GV%Z_to_H*(U_star*U_Star*U_Star))*exp_kh) + &
-               (exp_kh * dKE_conv + nstar_FC*Conv_En(i) + nstar_CA * TKE_CA)
+      if (CS%answer_date <= 20261231) then
+        TKE(i) = (dt*CS%mstar)*((GV%Z_to_H*(U_star*U_Star*U_Star))*exp_kh) + &
+                 (exp_kh * dKE_conv + nstar_FC*Conv_En(i) + nstar_CA * TKE_CA)
+      else
+        TKE(i) = (dt*CS%mstar)*((GV%Z_to_H*(U_star*U_Star*U_Star))*exp_kh) + &
+                 (exp_kh * dKE_conv + (nstar_FC*Conv_En(i) + nstar_CA * TKE_CA))
+      endif
     else
       ! Note that GV%Z_to_H*U_star**3 = GV%RZ_to_H * fluxes%tau_mag(i,j) * U_star
-      TKE(i) = (dt*CS%mstar) * ((GV%RZ_to_H * fluxes%tau_mag(i,j) * U_star)*exp_kh) + &
-               (exp_kh * dKE_conv + nstar_FC*Conv_En(i) + nstar_CA * TKE_CA)
+      if (CS%answer_date <= 20261231) then
+        TKE(i) = (dt*CS%mstar) * ((GV%RZ_to_H * fluxes%tau_mag(i,j) * U_star)*exp_kh) + &
+                 (exp_kh * dKE_conv + nstar_FC*Conv_En(i) + nstar_CA * TKE_CA)
+      else
+        TKE(i) = (dt*CS%mstar) * ((GV%RZ_to_H * fluxes%tau_mag(i,j) * U_star)*exp_kh) + &
+                 (exp_kh * dKE_conv + (nstar_FC*Conv_En(i) + nstar_CA * TKE_CA))
+      endif
     endif
 
     if (CS%do_rivermix) then ! Add additional TKE at river mouths
@@ -1778,6 +1796,7 @@ subroutine mechanical_entrainment(h, d_eb, htot, Ttot, Stot, uhtot, vhtot, &
                     ! fractional decay of TKE across a layer [nondim].
   real :: x1, e_x1  !   Nondimensional temporary variables related to the relative decay
                     ! of TKE and SW radiation across a layer [nondim]
+  real :: I_x1      ! The inverse of x1 [nondim]
   real :: f1_x1, f2_x1, f3_x1 ! Exponential-related functions of x1 [nondim].
   real :: E_HxHpE   ! Entrainment divided by the product of the new and old
                     ! thicknesses [H-1 ~> m-1 or m2 kg-1].
@@ -1829,8 +1848,15 @@ subroutine mechanical_entrainment(h, d_eb, htot, Ttot, Stot, uhtot, vhtot, &
           if (Idecay_len_TKE(i) > opacity) then
             x1 = (Idecay_len_TKE(i) - opacity) * h_avail
             if (x1 >= 2.0e-5) then
-              e_x1 = exp(-x1) ; f1_x1 = ((1.0-e_x1)/(x1))
-              f3_x1 = ((e_x1-(1.0-x1))/(x1*x1))
+              e_x1 = exp(-x1)
+              if (CS%answer_date <= 20261231) then
+                f1_x1 = ((1.0-e_x1) / (x1))
+                f3_x1 = ((e_x1-(1.0-x1)) / (x1*x1))
+              else
+                I_x1 = 1.0 / x1
+                f1_x1 = ((1.0-e_x1) * I_x1)
+                f3_x1 = ((e_x1-(1.0-x1)) * (I_x1*I_x1))
+              endif
             else
               f1_x1 = (1.0 - x1*(0.5 - C1_6*x1))
               f3_x1 = (0.5 - x1*(C1_6 - C1_24*x1))
@@ -1841,8 +1867,15 @@ subroutine mechanical_entrainment(h, d_eb, htot, Ttot, Stot, uhtot, vhtot, &
           else
             x1 = (opacity - Idecay_len_TKE(i)) * h_avail
             if (x1 >= 2.0e-5) then
-              e_x1 = exp(-x1) ; f1_x1 = ((1.0-e_x1)/(x1))
-              f2_x1 = ((1.0-(1.0+x1)*e_x1)/(x1*x1))
+              e_x1 = exp(-x1)
+              if (CS%answer_date <= 20261231) then
+                f1_x1 = ((1.0-e_x1) / (x1))
+                f2_x1 = ((1.0-(1.0+x1)*e_x1) / (x1*x1))
+              else
+                I_x1 = 1.0 / x1
+                f1_x1 = ((1.0-e_x1) * I_x1)
+                f2_x1 = ((1.0-(1.0+x1)*e_x1) * (I_x1*I_x1))
+              endif
             else
               f1_x1 = (1.0 - x1*(0.5 - C1_6*x1))
               f2_x1 = (0.5 - x1*(C1_3 - 0.125*x1))
@@ -1915,8 +1948,15 @@ subroutine mechanical_entrainment(h, d_eb, htot, Ttot, Stot, uhtot, vhtot, &
                 if (Idecay_len_TKE(i) > opacity) then
                   x1 = (Idecay_len_TKE(i) - opacity) * h_ent
                   if (x1 >= 2.0e-5) then
-                    e_x1 = exp(-x1) ; f1_x1 = ((1.0-e_x1)/(x1))
-                    f3_x1 = ((e_x1-(1.0-x1))/(x1*x1))
+                    e_x1 = exp(-x1)
+                    if (CS%answer_date <= 20261231) then
+                      f1_x1 = ((1.0-e_x1) / (x1))
+                      f3_x1 = ((e_x1-(1.0-x1)) / (x1*x1))
+                    else
+                      I_x1 = 1.0 / x1
+                      f1_x1 = ((1.0-e_x1) * I_x1)
+                      f3_x1 = ((e_x1-(1.0-x1)) * (I_x1*I_x1))
+                    endif
                   else
                     f1_x1 = (1.0 - x1*(0.5 - C1_6*x1))
                     f3_x1 = (0.5 - x1*(C1_6 - C1_24*x1))
@@ -1926,8 +1966,15 @@ subroutine mechanical_entrainment(h, d_eb, htot, Ttot, Stot, uhtot, vhtot, &
                 else
                   x1 = (opacity - Idecay_len_TKE(i)) * h_ent
                   if (x1 >= 2.0e-5) then
-                    e_x1 = exp(-x1) ; f1_x1 = ((1.0-e_x1)/(x1))
-                    f2_x1 = ((1.0-(1.0+x1)*e_x1)/(x1*x1))
+                    e_x1 = exp(-x1)
+                    if (CS%answer_date <= 20261231) then
+                      f1_x1 = ((1.0-e_x1)/(x1))
+                      f2_x1 = ((1.0-(1.0+x1)*e_x1)/(x1*x1))
+                    else
+                      I_x1 = 1.0 / x1
+                      f1_x1 = ((1.0-e_x1) * I_x1)
+                      f2_x1 = ((1.0-(1.0+x1)*e_x1) * (I_x1*I_x1))
+                    endif
                   else
                     f1_x1 = (1.0 - x1*(0.5 - C1_6*x1))
                     f2_x1 = (0.5 - x1*(C1_3 - 0.125*x1))
@@ -2815,7 +2862,7 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
       if ((k1<=nz) .and. (h2 > h_min_bl) .and. (h1_avail > 0.0) .and. intermediate) then
         if (CS%nonBous_energetics) then
           dSpVk1 = (RcvTgt(k1) - Rcv(i,kb2)) * (SpV0(i,kb2) - SpV0(i,kb1)) / &
-                                             (Rcv(i,kb2) - Rcv(i,kb1))
+                                               (Rcv(i,kb2) - Rcv(i,kb1))
           b1 = (RcvTgt(k1) - Rcv(i,kb2)) / (Rcv(i,kb2) - Rcv(i,kb1))
         else
           dRk1 = (RcvTgt(k1) - Rcv(i,kb2)) * (R0(i,kb2) - R0(i,kb1)) / &
@@ -2970,9 +3017,15 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
         ! the two buffer layers, and there can be detrainment. The entire
         ! lower buffer layer is combined with a portion of the upper buffer
         ! layer to match the target density of layer k0.
-        stays_merge = 2.0*(h1+h2)*(h1*dR1 - h2*dR2) / &
-                     ((dR1+dR2)*h1 + dR1*(h1+h2) + &
-                      sqrt((dR2*h1-dR1*h2)**2 + 4*(h1+h2)*h2*(dR1+dR2)*dR2))
+        if (CS%answer_date <= 20261231) then
+          stays_merge = 2.0*(h1+h2)*(h1*dR1 - h2*dR2) / &
+                       ((dR1+dR2)*h1 + dR1*(h1+h2) + &
+                        sqrt((dR2*h1-dR1*h2)**2 + 4.0*(h1+h2)*h2*(dR1+dR2)*dR2))
+        else
+          stays_merge = 2.0*(h1+h2)*(h1*dR1 - h2*dR2) / &
+                       (((dR1+dR2)*h1 + dR1*(h1+h2)) + &
+                        sqrt((dR2*h1-dR1*h2)**2 + 4.0*(h1+h2)*h2*(dR1+dR2)*dR2))
+        endif
 
         if (CS%nonBous_energetics) then
           stays_min_merge = MAX(h_min_bl, 2.0*h_min_bl - h_to_bl, &
@@ -3372,8 +3425,8 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
           dSpice_lim = -Rcv(i,kb1) * (dS_dT_gauge*dSpV0_dS(i)*(T_to_bl-T(i,kb1)*h_to_bl) - &
                                       dT_dS_gauge*dSpV0_dT(i)*(S_to_bl-S(i,kb1)*h_to_bl)) / (SpV0(i,kb1) * h_to_bl)
         else
-          dSpice_lim = (dS_dT_gauge*dR0_dS(i)*(T_to_bl-T(i,kb1)*h_to_bl) - &
-                        dT_dS_gauge*dR0_dT(i)*(S_to_bl-S(i,kb1)*h_to_bl)) / h_to_bl
+          dSpice_lim = (dS_dT_gauge*dR0_dS(i) * (T_to_bl - T(i,kb1)*h_to_bl) - &
+                        dT_dS_gauge*dR0_dT(i) * (S_to_bl - S(i,kb1)*h_to_bl)) / h_to_bl
         endif
         if (dSpice_lim * dSpice_2dz <= 0.0) dSpice_2dz = 0.0
 
@@ -3388,12 +3441,22 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
           S_stays = S(i,kb1) + I_denom * &
               (dRcv_dS(i) * dRcv_stays - dT_dS_gauge * dRcv_dT(i) * dSpice_stays)
           ! The values of R0 or SpV0 are based on changes in T and S.
-          if (CS%nonBous_energetics) then
-            SpV0_stays = SpV0(i,kb1) + (T_stays-T(i,kb1)) * dSpV0_dT(i) + &
-                                       (S_stays-S(i,kb1)) * dSpV0_dS(i)
+          if (CS%answer_date <= 20261231) then
+            if (CS%nonBous_energetics) then
+              SpV0_stays = SpV0(i,kb1) + (T_stays-T(i,kb1)) * dSpV0_dT(i) + &
+                                         (S_stays-S(i,kb1)) * dSpV0_dS(i)
+            else
+              R0_stays = R0(i,kb1) + (T_stays-T(i,kb1)) * dR0_dT(i) + &
+                                     (S_stays-S(i,kb1)) * dR0_dS(i)
+            endif
           else
-            R0_stays = R0(i,kb1) + (T_stays-T(i,kb1)) * dR0_dT(i) + &
-                                   (S_stays-S(i,kb1)) * dR0_dS(i)
+            if (CS%nonBous_energetics) then
+              SpV0_stays = SpV0(i,kb1) + ((T_stays-T(i,kb1)) * dSpV0_dT(i) + &
+                                          (S_stays-S(i,kb1)) * dSpV0_dS(i))
+            else
+              R0_stays = R0(i,kb1) + ((T_stays-T(i,kb1)) * dR0_dT(i) + &
+                                      (S_stays-S(i,kb1)) * dR0_dS(i))
+            endif
           endif
         else
           ! Limit the spiciness of the water that moves into the lower buffer layer.
@@ -3409,12 +3472,22 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
         S_det = S(i,kb1) + I_denom * &
             (dRcv_dS(i) * dRcv_det - dT_dS_gauge * dRcv_dT(i) * dSpice_det)
         ! The values of R0 or SpV0 are based on changes in T and S.
-        if (CS%nonBous_energetics) then
-          SpV0_det = SpV0(i,kb1) + (T_det-T(i,kb1)) * dSpV0_dT(i) + &
-                                   (S_det-S(i,kb1)) * dSpV0_dS(i)
+        if (CS%answer_date <= 20261231) then
+          if (CS%nonBous_energetics) then
+            SpV0_det = SpV0(i,kb1) + (T_det-T(i,kb1)) * dSpV0_dT(i) + &
+                                     (S_det-S(i,kb1)) * dSpV0_dS(i)
+          else
+            R0_det = R0(i,kb1) + (T_det-T(i,kb1)) * dR0_dT(i) + &
+                                 (S_det-S(i,kb1)) * dR0_dS(i)
+          endif
         else
-          R0_det = R0(i,kb1) + (T_det-T(i,kb1)) * dR0_dT(i) + &
-                               (S_det-S(i,kb1)) * dR0_dS(i)
+          if (CS%nonBous_energetics) then
+            SpV0_det = SpV0(i,kb1) + ((T_det-T(i,kb1)) * dSpV0_dT(i) + &
+                                      (S_det-S(i,kb1)) * dSpV0_dS(i))
+          else
+            R0_det = R0(i,kb1) + ((T_det-T(i,kb1)) * dR0_dT(i) + &
+                                  (S_det-S(i,kb1)) * dR0_dS(i))
+          endif
         endif
 
         T(i,k0) = ((h1_to_k0*T_det + h2*T(i,kb2)) + h(i,k0)*T(i,k0)) * Ihk0
@@ -3427,11 +3500,19 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
 
         if (CS%nonBous_energetics) then
           SpV0(i,k0) = ((h1_to_k0*SpV0_det + h2*SpV0(i,kb2)) + h(i,k0)*SpV0(i,k0)) * Ihk0
-          SpV0(i,kb2) = (h1*SpV0(i,kb1) - stays*SpV0_stays - h1_to_k0*SpV0_det) * Ih2f
+          if (CS%answer_date <= 20261231) then
+            SpV0(i,kb2) = (h1*SpV0(i,kb1) - stays*SpV0_stays - h1_to_k0*SpV0_det) * Ih2f
+          else
+            SpV0(i,kb2) = ((h1*SpV0(i,kb1) - stays*SpV0_stays) - h1_to_k0*SpV0_det) * Ih2f
+          endif
           SpV0(i,kb1) = (SpV0_to_bl + stays*SpV0_stays) * Ih1f
         else
           R0(i,k0) = ((h1_to_k0*R0_det + h2*R0(i,kb2)) + h(i,k0)*R0(i,k0)) * Ihk0
-          R0(i,kb2) = (h1*R0(i,kb1) - stays*R0_stays - h1_to_k0*R0_det) * Ih2f
+          if (CS%answer_date <= 20261231) then
+            R0(i,kb2) = (h1*R0(i,kb1) - stays*R0_stays - h1_to_k0*R0_det) * Ih2f
+          else
+            R0(i,kb2) = ((h1*R0(i,kb1) - stays*R0_stays) - h1_to_k0*R0_det) * Ih2f
+          endif
           R0(i,kb1) = (R0_to_bl + stays*R0_stays) * Ih1f
         endif
 
@@ -3504,7 +3585,7 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
                             scale_slope*h1_to_h2 * Ih
           if (h_to_bl > 0.0) then
             dSpiceSpV_lim = (dS_dT_gauge*dSpV0_dS(i)*(T_to_bl-T(i,kb1)*h_to_bl) - &
-                             dT_dS_gauge*dSpV0_dT(i)*(S_to_bl-S(i,kb1)*h_to_bl)) /  h_to_bl
+                             dT_dS_gauge*dSpV0_dT(i)*(S_to_bl-S(i,kb1)*h_to_bl)) / h_to_bl
           else
             dSpiceSpV_lim = dS_dT_gauge*dSpV0_dS(i)*(T(i,0)-T(i,kb1)) - &
                             dT_dS_gauge*dSpV0_dT(i)*(S(i,0)-S(i,kb1))
@@ -3525,11 +3606,11 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
                           dT_dS_gauge*dR0_dT(i)*(S(i,kb1)-S(i,kb2))) * &
                           scale_slope*h1_to_h2 * Ih
           if (h_to_bl > 0.0) then
-            dSpice_lim = (dS_dT_gauge*dR0_dS(i)*(T_to_bl-T(i,kb1)*h_to_bl) - &
-                          dT_dS_gauge*dR0_dT(i)*(S_to_bl-S(i,kb1)*h_to_bl)) / h_to_bl
+            dSpice_lim = (dS_dT_gauge*dR0_dS(i) * (T_to_bl - T(i,kb1)*h_to_bl) - &
+                          dT_dS_gauge*dR0_dT(i) * (S_to_bl - S(i,kb1)*h_to_bl)) / h_to_bl
           else
-            dSpice_lim = dS_dT_gauge*dR0_dS(i)*(T(i,0)-T(i,kb1)) - &
-                         dT_dS_gauge*dR0_dT(i)*(S(i,0)-S(i,kb1))
+            dSpice_lim = dS_dT_gauge*dR0_dS(i) * (T(i,0)-T(i,kb1)) - &
+                         dT_dS_gauge*dR0_dT(i) * (S(i,0)-S(i,kb1))
           endif
           if (dSpice_stays*dSpice_lim <= 0.0) then
             dSpice_stays = 0.0
@@ -3544,14 +3625,21 @@ subroutine mixedlayer_detrain_2(h, T, S, R0, Spv0, Rcv, RcvTgt, dt, dt_diag, d_e
         endif
 
         ! The detrained values of Rcv are based on changes in T and S.
-        Rcv_stays = Rcv(i,kb1) + (T_stays-T(i,kb1)) * dRcv_dT(i) + &
-                                 (S_stays-S(i,kb1)) * dRcv_dS(i)
-
-        T(i,kb2) = (h2*T(i,kb2) + h1*T(i,kb1) - T_stays*stays) * Ih2f
+        if (CS%answer_date <= 20261231) then
+          Rcv_stays = Rcv(i,kb1) + (T_stays-T(i,kb1)) * dRcv_dT(i) + &
+                                   (S_stays-S(i,kb1)) * dRcv_dS(i)
+          T(i,kb2) = (h2*T(i,kb2) + h1*T(i,kb1) - T_stays*stays) * Ih2f
+          S(i,kb2) = (h2*S(i,kb2) + h1*S(i,kb1) - S_stays*stays) * Ih2f
+          Rcv(i,kb2) = (h2*Rcv(i,kb2) + h1*Rcv(i,kb1) - Rcv_stays*stays) * Ih2f
+        else
+          Rcv_stays = Rcv(i,kb1) + ((T_stays-T(i,kb1)) * dRcv_dT(i) + &
+                                    (S_stays-S(i,kb1)) * dRcv_dS(i))
+          T(i,kb2) = ((h2*T(i,kb2) + h1*T(i,kb1)) - T_stays*stays) * Ih2f
+          S(i,kb2) = ((h2*S(i,kb2) + h1*S(i,kb1)) - S_stays*stays) * Ih2f
+          Rcv(i,kb2) = ((h2*Rcv(i,kb2) + h1*Rcv(i,kb1)) - Rcv_stays*stays) * Ih2f
+        endif
         T(i,kb1) = (T_to_bl + stays*T_stays) * Ih1f
-        S(i,kb2) = (h2*S(i,kb2) + h1*S(i,kb1) - S_stays*stays) * Ih2f
         S(i,kb1) = (S_to_bl + stays*S_stays) * Ih1f
-        Rcv(i,kb2) = (h2*Rcv(i,kb2) + h1*Rcv(i,kb1) - Rcv_stays*stays) * Ih2f
         Rcv(i,kb1) = (Rcv_to_bl + stays*Rcv_stays) * Ih1f
 
 !        ! The following is 2nd-order upwind advection without limiters.
@@ -3642,9 +3730,11 @@ subroutine mixedlayer_detrain_1(h, T, S, R0, SpV0, Rcv, RcvTgt, dt, dt_diag, d_e
                                                             !! layers [H ~> m or kg m-2].
 
   ! Local variables
-  real :: Ih                  ! The inverse of a thickness [H-1 ~> m-1 or m2 kg-1].
-  real :: h_ent               ! The thickness from a layer that is
-                              ! entrained [H ~> m or kg m-2].
+  real :: Ih        ! The inverse of a thickness [H-1 ~> m-1 or m2 kg-1].
+  real :: I_hk      ! The inverse of the updated thickness of layer k [H-1 ~> m-1 or m2 kg-1].
+  real :: I_h0      ! The inverse of the thickness that stays in the mixed layer [H-1 ~> m-1 or m2 kg-1]
+  real :: I_h_nkmb  ! The inverse of the new thickness in the recipient layer [H-1 ~> m-1 or m2 kg-1]
+  real :: h_ent     ! The thickness from a layer that is entrained [H ~> m or kg m-2].
   real :: max_det_rem(SZI_(G)) ! Remaining permitted detrainment [H ~> m or kg m-2].
   real :: detrain(SZI_(G))    ! The thickness of fluid to detrain
                               ! from the mixed layer [H ~> m or kg m-2].
@@ -3657,6 +3747,7 @@ subroutine mixedlayer_detrain_1(h, T, S, R0, SpV0, Rcv, RcvTgt, dt, dt_diag, d_e
   real :: dRml       ! The density range within the extent of the mixed layers [R ~> kg m-3]
   real :: dR0_dRcv   ! The relative changes in the potential density and the coordinate density [nondim]
   real :: dSpV0_dRcv ! The relative changes in the specific volume and the coordinate density [R-2 ~> m6 kg-2]
+  real :: I_dRcv_0_k1  ! The inverse of the coordinate density change between layers 0 and k1 [R-1 ~> m3 kg-1]
   real :: I_denom             ! A work variable [S2 R-2 ~> ppt2 m6 kg-2].
   real :: Sdown               ! The salinity of the detrained water [S ~> ppt]
   real :: Tdown               ! The temperature of the detrained water  [C ~> degC]
@@ -3777,31 +3868,57 @@ subroutine mixedlayer_detrain_1(h, T, S, R0, SpV0, Rcv, RcvTgt, dt, dt_diag, d_e
       d_eb(i,nkmb) = d_eb(i,nkmb) - detrain(i)
       d_ea(i,nkmb) = d_ea(i,nkmb) + detrain(i)
 
+      if (CS%answer_date > 20261231) then
+        I_h0 = 1.0 / h(i,0)
+        I_h_nkmb = 1.0 / h(i,nkmb)
+      endif
       if (CS%nonBous_energetics) then
         if (allocated(CS%diag_PE_detrain)) CS%diag_PE_detrain(i,j) = &
           CS%diag_PE_detrain(i,j) - nB_gRZ_H2_2dt * detrain(i)* &
                        (h(i,0) + h(i,nkmb)) * (SpV0(i,nkmb) - SpV0(i,0))
         x1 = SpV0(i,0)
-        SpV0(i,0) = SpV0(i,0) - detrain(i)*(SpV0(i,0)-SpV0(i,nkmb)) / h(i,0)
-        SpV0(i,nkmb) = SpV0(i,nkmb) - detrain(i)*(SpV0(i,nkmb)-x1) / h(i,nkmb)
+        if (CS%answer_date <= 20261231) then
+          SpV0(i,0) = SpV0(i,0) - detrain(i)*(SpV0(i,0)-SpV0(i,nkmb)) / h(i,0)
+          SpV0(i,nkmb) = SpV0(i,nkmb) - detrain(i)*(SpV0(i,nkmb)-x1) / h(i,nkmb)
+        else
+          SpV0(i,0) = SpV0(i,0) - detrain(i)*(SpV0(i,0)-SpV0(i,nkmb)) * I_h0
+          SpV0(i,nkmb) = SpV0(i,nkmb) - detrain(i)*(SpV0(i,nkmb)-x1) * I_h_nkmb
+        endif
       else
         if (allocated(CS%diag_PE_detrain)) CS%diag_PE_detrain(i,j) = &
           CS%diag_PE_detrain(i,j) + g_H2_2dt * detrain(i)* &
-                       (h(i,0) + h(i,nkmb)) * (R0(i,nkmb) - R0(i,0))
+                     (h(i,0) + h(i,nkmb)) * (R0(i,nkmb) - R0(i,0))
         x1 = R0(i,0)
-        R0(i,0) = R0(i,0) - detrain(i)*(R0(i,0)-R0(i,nkmb)) / h(i,0)
-        R0(i,nkmb) = R0(i,nkmb) - detrain(i)*(R0(i,nkmb)-x1) / h(i,nkmb)
+        if (CS%answer_date <= 20261231) then
+          R0(i,0) = R0(i,0) - detrain(i)*(R0(i,0)-R0(i,nkmb)) / h(i,0)
+          R0(i,nkmb) = R0(i,nkmb) - detrain(i)*(R0(i,nkmb)-x1) / h(i,nkmb)
+        else
+          R0(i,0) = R0(i,0) - detrain(i)*(R0(i,0)-R0(i,nkmb)) * I_h0
+          R0(i,nkmb) = R0(i,nkmb) - detrain(i)*(R0(i,nkmb)-x1) * I_h_nkmb
+        endif
       endif
 
-      x1 = Rcv(i,0)
-      Rcv(i,0) = Rcv(i,0) - detrain(i)*(Rcv(i,0)-Rcv(i,nkmb)) / h(i,0)
-      Rcv(i,nkmb) = Rcv(i,nkmb) - detrain(i)*(Rcv(i,nkmb)-x1) / h(i,nkmb)
-      x1 = T(i,0)
-      T(i,0) = T(i,0) - detrain(i)*(T(i,0)-T(i,nkmb)) / h(i,0)
-      T(i,nkmb) = T(i,nkmb) - detrain(i)*(T(i,nkmb)-x1) / h(i,nkmb)
-      x1 = S(i,0)
-      S(i,0) = S(i,0) - detrain(i)*(S(i,0)-S(i,nkmb)) / h(i,0)
-      S(i,nkmb) = S(i,nkmb) - detrain(i)*(S(i,nkmb)-x1) / h(i,nkmb)
+      if (CS%answer_date <= 20261231) then
+        x1 = Rcv(i,0)
+        Rcv(i,0) = Rcv(i,0) - detrain(i)*(Rcv(i,0)-Rcv(i,nkmb)) / h(i,0)
+        Rcv(i,nkmb) = Rcv(i,nkmb) - detrain(i)*(Rcv(i,nkmb)-x1) / h(i,nkmb)
+        x1 = T(i,0)
+        T(i,0) = T(i,0) - detrain(i)*(T(i,0)-T(i,nkmb)) / h(i,0)
+        T(i,nkmb) = T(i,nkmb) - detrain(i)*(T(i,nkmb)-x1) / h(i,nkmb)
+        x1 = S(i,0)
+        S(i,0) = S(i,0) - detrain(i)*(S(i,0)-S(i,nkmb)) / h(i,0)
+        S(i,nkmb) = S(i,nkmb) - detrain(i)*(S(i,nkmb)-x1) / h(i,nkmb)
+      else
+        x1 = Rcv(i,0)
+        Rcv(i,0) = Rcv(i,0) - detrain(i)*(Rcv(i,0)-Rcv(i,nkmb)) * I_h0
+        Rcv(i,nkmb) = Rcv(i,nkmb) - detrain(i)*(Rcv(i,nkmb)-x1) * I_h_nkmb
+        x1 = T(i,0)
+        T(i,0) = T(i,0) - detrain(i)*(T(i,0)-T(i,nkmb)) * I_h0
+        T(i,nkmb) = T(i,nkmb) - detrain(i)*(T(i,nkmb)-x1) * I_h_nkmb
+        x1 = S(i,0)
+        S(i,0) = S(i,0) - detrain(i)*(S(i,0)-S(i,nkmb)) * I_h0
+        S(i,nkmb) = S(i,nkmb) - detrain(i)*(S(i,nkmb)-x1) * I_h_nkmb
+      endif
 
     endif
   endif ; enddo
@@ -3848,6 +3965,9 @@ subroutine mixedlayer_detrain_1(h, T, S, R0, SpV0, Rcv, RcvTgt, dt, dt_diag, d_e
           if ((R0(i,0) >= R0(i,k1)) .or. (Rcv(i,0) >= Rcv(i,nkmb))) cycle
         endif
 
+        if (CS%answer_date > 20261231) &
+          I_dRcv_0_k1 = 1.0 / (Rcv(i,0) - Rcv(i,k1))
+
         if (orthogonal_extrap) then
           ! 36 here is a typical oceanic value of (dR/dS) / (dR/dT) - it says
           ! that the relative weights of T & S changes is a plausible 6:1.
@@ -3855,27 +3975,37 @@ subroutine mixedlayer_detrain_1(h, T, S, R0, SpV0, Rcv, RcvTgt, dt, dt_diag, d_e
           I_denom = 1.0 / (dRcv_dS(i)**2 + dT_dS_wt2*dRcv_dT(i)**2)
           dT_dR = dT_dS_wt2*dRcv_dT(i) * I_denom
           dS_dR = dRcv_dS(i) * I_denom
-        else
+        elseif (CS%answer_date <= 20261231) then
           dT_dR = (T(i,0) - T(i,k1)) / (Rcv(i,0) - Rcv(i,k1))
           dS_dR = (S(i,0) - S(i,k1)) / (Rcv(i,0) - Rcv(i,k1))
+        else
+          dT_dR = (T(i,0) - T(i,k1)) * I_dRcv_0_k1
+          dS_dR = (S(i,0) - S(i,k1)) * I_dRcv_0_k1
         endif
 
         if (CS%nonBous_energetics) then
           dRml = dt_Time * (SpV0(i,0) - SpV0(i,nkmb)) * &
                  (Rcv(i,0) - Rcv(i,k1)) / (SpV0(i,k1) - SpV0(i,0))
           if (dRml < 0.0) cycle   ! Once again, there is an apparent density inversion in Rcv.
-          dSpV0_dRcv = (SpV0(i,0) - SpV0(i,k1)) / (Rcv(i,0) - Rcv(i,k1))
+          if (CS%answer_date <= 20261231) then
+            dSpV0_dRcv = (SpV0(i,0) - SpV0(i,k1)) / (Rcv(i,0) - Rcv(i,k1))
+          else
+            dSpV0_dRcv = (SpV0(i,0) - SpV0(i,k1)) * I_dRcv_0_k1
+          endif
         else
           dRml = dt_Time * (R0(i,nkmb) - R0(i,0)) * &
                  (Rcv(i,0) - Rcv(i,k1)) / (R0(i,0) - R0(i,k1))
           if (dRml < 0.0) cycle   ! Once again, there is an apparent density inversion in Rcv.
-          dR0_dRcv = (R0(i,0) - R0(i,k1)) / (Rcv(i,0) - Rcv(i,k1))
+          if (CS%answer_date <= 20261231) then
+            dR0_dRcv = (R0(i,0) - R0(i,k1)) / (Rcv(i,0) - Rcv(i,k1))
+          else
+            dR0_dRcv = (R0(i,0) - R0(i,k1)) * I_dRcv_0_k1
+          endif
         endif
 
         if ((Rcv(i,nkmb) - dRml < RcvTgt(k)) .and. (max_det_rem(i) > h(i,nkmb))) then
           ! In this case, the buffer layer is split into two isopycnal layers.
-          detrain(i) = h(i,nkmb) * (Rcv(i,nkmb) - RcvTgt(k)) / &
-                                   (RcvTgt(k+1) - RcvTgt(k))
+          detrain(i) = h(i,nkmb) * (Rcv(i,nkmb) - RcvTgt(k)) / (RcvTgt(k+1) - RcvTgt(k))
 
           if (allocated(CS%diag_PE_detrain)) then
             if (CS%nonBous_energetics) then
@@ -3887,19 +4017,29 @@ subroutine mixedlayer_detrain_1(h, T, S, R0, SpV0, Rcv, RcvTgt, dt, dt_diag, d_e
             endif
           endif
 
-          Tdown = detrain(i) * (T(i,nkmb) + dT_dR*(RcvTgt(k+1)-Rcv(i,nkmb)))
-          T(i,k) = (h(i,k) * T(i,k) + &
-                        (h(i,nkmb) * T(i,nkmb) - Tdown)) / &
-                       (h(i,k) + (h(i,nkmb) - detrain(i)))
-          T(i,k+1) = (h(i,k+1) * T(i,k+1) + Tdown)/ &
-                          (h(i,k+1) + detrain(i))
+          if (CS%answer_date <= 20261231) then
+
+            Tdown = detrain(i) * (T(i,nkmb) + dT_dR*(RcvTgt(k+1)-Rcv(i,nkmb)))
+            T(i,k) = (h(i,k) * T(i,k) + (h(i,nkmb) * T(i,nkmb) - Tdown)) / &
+                     (h(i,k) + (h(i,nkmb) - detrain(i)))
+            T(i,k+1) = (h(i,k+1) * T(i,k+1) + Tdown) / (h(i,k+1) + detrain(i))
+            Sdown = detrain(i) * (S(i,nkmb) + dS_dR*(RcvTgt(k+1)-Rcv(i,nkmb)))
+            S(i,k) = (h(i,k) * S(i,k) + (h(i,nkmb) * S(i,nkmb) - Sdown)) / &
+                     (h(i,k) + (h(i,nkmb) - detrain(i)))
+            S(i,k+1) = (h(i,k+1) * S(i,k+1) + Sdown) / (h(i,k+1) + detrain(i))
+            Ih = 1.0 / (h(i,k+1) + detrain(i))
+          else
+            Ih = 1.0 / (h(i,k+1) + detrain(i))
+            I_hk = 1.0 / (h(i,k) + (h(i,nkmb) - detrain(i)))
+
+            Tdown = detrain(i) * (T(i,nkmb) + dT_dR*(RcvTgt(k+1)-Rcv(i,nkmb)))
+            T(i,k) = (h(i,k) * T(i,k) + (h(i,nkmb) * T(i,nkmb) - Tdown)) * I_hk
+            T(i,k+1) = (h(i,k+1) * T(i,k+1) + Tdown) * Ih
+            Sdown = detrain(i) * (S(i,nkmb) + dS_dR*(RcvTgt(k+1)-Rcv(i,nkmb)))
+            S(i,k) = (h(i,k) * S(i,k) + (h(i,nkmb) * S(i,nkmb) - Sdown)) * I_hk
+            S(i,k+1) = (h(i,k+1) * S(i,k+1) + Sdown) * Ih
+          endif
           T(i,nkmb) = T(i,0)
-          Sdown = detrain(i) * (S(i,nkmb) + dS_dR*(RcvTgt(k+1)-Rcv(i,nkmb)))
-          S(i,k) = (h(i,k) * S(i,k) + &
-                      (h(i,nkmb) * S(i,nkmb) - Sdown)) / &
-                      (h(i,k) + (h(i,nkmb) - detrain(i)))
-          S(i,k+1) = (h(i,k+1) * S(i,k+1) + Sdown)/ &
-                         (h(i,k+1) + detrain(i))
           S(i,nkmb) = S(i,0)
           Rcv(i,nkmb) = Rcv(i,0)
 
@@ -3985,6 +4125,7 @@ subroutine bulkmixedlayer_init(Time, G, GV, US, param_file, diag, CS)
   real :: omega_frac_dflt  ! The default value for ML_OMEGA_FRAC [nondim]
   real :: ustar_min_dflt   ! The default value for BML_USTAR_MIN [Z T-1 ~> m s-1]
   real :: Hmix_min_z       ! HMIX_MIN in units of vertical extent [Z ~> m], used to set other defaults
+  integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags.
   integer :: isd, ied, jsd, jed
   logical :: use_temperature, use_omega
   isd = G%isd ; ied = G%ied ; jsd = G%jsd ; jed = G%jed
@@ -4168,6 +4309,15 @@ subroutine bulkmixedlayer_init(Time, G, GV, US, param_file, diag, CS)
   call get_param(param_file, mdl, "BULKML_CONV_MOMENTUM_BUG", CS%convect_mom_bug, &
                  "If true, use code with a bug that causes a loss of momentum conservation "//&
                  "during mixedlayer convection.", default=.false.)
+  call get_param(param_file, mdl, "DEFAULT_ANSWER_DATE", default_answer_date, &
+                 "This sets the default value for the various _ANSWER_DATE parameters.", &
+                 default=99991231)
+  call get_param(param_file, mdl, "BULK_MIXEDLAYER_ANSWER_DATE", CS%answer_date, &
+                 "The vintage of the expressions and order of arithmetic in the bulk mixed "//&
+                 "layer calculations.  Values of 20261231 and below recover the original "//&
+                 "CM2G answers, while higher values use expressions with fewer divisions "//&
+                 "and an order of arithmetic in some sums that is prescribed with parentheses.", &
+                 default=20261231) !### Change to default=default_answer_date)
 
   CS%id_ML_depth = register_diag_field('ocean_model', 'h_ML', diag%axesT1, &
       Time, 'Surface mixed layer depth', 'm', conversion=GV%H_to_m)
