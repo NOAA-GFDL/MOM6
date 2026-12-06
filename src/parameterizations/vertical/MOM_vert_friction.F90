@@ -2,6 +2,9 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
+#include "do_concurrent_compat.h"
+#include "legacy_ifort_compat.h"
+
 !> Implements vertical viscosity (vertvisc)
 module MOM_vert_friction
 
@@ -151,6 +154,8 @@ type, public :: vertvisc_CS ; private
                             !! magnitude of the wind stress with BULKMIXEDLAYER, DYNAMIC_VISCOUS_ML
                             !! or FIXED_DEPTH_LOTW_ML, but not LOTW_VISCOUS_ML_FLOOR.
   logical :: debug          !< If true, write verbose checksums for debugging purposes.
+  integer :: niblock        !< Horizontal i block size; 0 uses the full computational extent.
+  integer :: njblock        !< Horizontal j block size; 0 uses the full computational extent.
   integer :: nkml           !< The number of layers in the mixed layer.
   integer, pointer :: ntrunc !< The number of times the velocity has been
                             !! truncated since the last call to write_energy.
@@ -761,8 +766,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
             + dt * CS%a_u(I,j,K) * ADp%du_dt_str(I,j,k-1)) * b1
       endif
 
-      !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-      if (dt < 0) exit
+      ! Preserve classic ifort rounding in the forward solve.
+      IFORT_ONLY(if (dt < 0) exit)
     enddo
 
     if (associated(ADp%du_dt_str)) then
@@ -955,8 +960,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
             + dt * CS%a_v(i,J,K) * ADp%dv_dt_str(i,J,k-1)) * b1
       endif
 
-      !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-      if (dt < 0) exit
+      ! Preserve classic ifort rounding in the forward solve.
+      IFORT_ONLY(if (dt < 0) exit)
     enddo
 
     if (associated(ADp%dv_dt_str)) then
@@ -1179,20 +1184,7 @@ subroutine vertvisc_remnant(visc, visc_rem_u, visc_rem_v, dt, G, GV, US, CS)
 
   ! Local variables
 
-  real :: b1
-    ! A variable used by the tridiagonal solver [H-1 ~> m-1 or m2 kg-1].
-  real :: c1(SZK_(GV))
-    ! A variable used by the tridiagonal solver [nondim].
-  real :: d1
-    ! d1=1-c1 is used by the tridiagonal solver [nondim].
-  real :: Ray
-    ! Ray is the Rayleigh-drag velocity [H T-1 ~> m s-1 or Pa s m-1]
-  real :: b_denom_1
-    ! The first term in the denominator of b1 [H ~> m or kg m-2].
-
-  integer :: i, j, k, is, ie, Isq, Ieq, Jsq, Jeq, nz
-  is = G%isc ; ie = G%iec
-  Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB ; nz = GV%ke
+  integer :: nIIB, njj, nii, nJJB ! Resolved horizontal block sizes at u- and v-points.
 
   if (.not.associated(CS)) call MOM_error(FATAL,"MOM_vert_friction(visc): "// &
          "Module must be initialized before it is used.")
@@ -1202,67 +1194,212 @@ subroutine vertvisc_remnant(visc, visc_rem_u, visc_rem_v, dt, G, GV, US, CS)
 
   ! Find the zonal viscous remnant using a modification of a standard tridagonal solver.
 
-  do j=G%jsc,G%jec ; do I=Isq,Ieq ; if (G%mask2dCu(I,j) > 0.) then
-    Ray = 0.
-    if (allocated(visc%Ray_u)) Ray = visc%Ray_u(I,j,1)
-
-    b_denom_1 = CS%h_u(I,j,1) + dt * (Ray + CS%a_u(I,j,1))
-    b1 = 1.0 / (b_denom_1 + dt * CS%a_u(I,j,2))
-    d1 = b_denom_1 * b1
-    visc_rem_u(I,j,1) = b1 * CS%h_u(I,j,1)
-
-    do k=2,nz
-      if (allocated(visc%Ray_u)) Ray = visc%Ray_u(I,j,k)
-
-      c1(k) = dt * CS%a_u(I,j,K) * b1
-      b_denom_1 = CS%h_u(I,j,k) + dt * (Ray + CS%a_u(I,j,K) * d1)
-      b1 = 1.0 / (b_denom_1 + dt * CS%a_u(I,j,K+1))
-      d1 = b_denom_1 * b1
-      visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1
-
-      !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-      if (dt < 0) exit
-    enddo
-
-    do k=nz-1,1,-1
-      visc_rem_u(I,j,k) = visc_rem_u(I,j,k) + c1(k+1) * visc_rem_u(I,j,k+1)
-    enddo
-  endif ; enddo ; enddo
+  nIIB = CS%niblock
+  if (nIIB == 0) nIIB = G%IecB - G%IscB + 1
+  njj = CS%njblock
+  if (njj == 0) njj = G%jec - G%jsc + 1
+  !$omp target data map(to: G, G%mask2dCu, G%mask2dCv, CS, CS%a_u, CS%a_v, CS%h_u, CS%h_v, visc) &
+  !$omp   map(tofrom: visc_rem_u, visc_rem_v)
+  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
+  call vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
 
   ! Now find the meridional viscous remnant using the robust tridiagonal solver.
 
-  do J=Jsq,Jeq ; do i=is,ie ; if (G%mask2dCv(i,J) > 0.) then
-    Ray = 0.
-    if (allocated(visc%Ray_v)) Ray = visc%Ray_v(i,J,1)
+  nii = CS%niblock
+  if (nii == 0) nii = G%iec - G%isc + 1
+  nJJB = CS%njblock
+  if (nJJB == 0) nJJB = G%JecB - G%JscB + 1
+  call vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
 
-    b_denom_1 = CS%h_v(i,J,1) + dt * (Ray + CS%a_v(i,J,1))
-    b1 = 1.0 / (b_denom_1 + dt*CS%a_v(i,J,2))
-    d1 = b_denom_1 * b1
-    visc_rem_v(i,J,1) = b1 * CS%h_v(i,J,1)
-
-    do k=2,nz
-      if (allocated(visc%Ray_v)) Ray = visc%Ray_v(i,J,k)
-
-      c1(k) = dt * CS%a_v(i,J,K) * b1
-      b_denom_1 = CS%h_v(i,J,k) + dt * (Ray + CS%a_v(i,J,K) * d1)
-      b1 = 1.0 / (b_denom_1 + dt * CS%a_v(i,J,K+1))
-      d1 = b_denom_1 * b1
-      visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1
-
-      !### Force FMA evaluation of b1 by blocking lookahead with an impossible branch.
-      if (dt < 0) exit
-    enddo
-
-    do k=nz-1,1,-1
-      visc_rem_v(i,J,k) = visc_rem_v(i,J,k) + c1(k+1) * visc_rem_v(i,J,k+1)
-    enddo
-  endif ; enddo ; enddo
+  !$omp target exit data map(release: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target exit data map(release: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp end target data
 
   if (CS%debug) then
     call uvchksum("visc_rem_[uv]", visc_rem_u, visc_rem_v, G%HI, haloshift=0, &
                   scalar_pair=.true.)
   endif
 end subroutine vertvisc_remnant
+
+
+!> Find the zonal viscous remnant in horizontal blocks, preserving vertical solve order.
+subroutine vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  real, intent(inout) :: visc_rem_u(SZIB_(G),SZJ_(G),SZK_(GV))
+    !< Fraction of barotropic acceleration retained after viscosity [nondim]
+  type(vertvisc_type), intent(in) :: visc
+    !< Viscosities and bottom drag
+  real, intent(in) :: dt
+    !< Time step [T ~> s]
+  type(vertvisc_CS), intent(in) :: CS
+    !< Vertical viscosity control structure
+  integer, intent(in) :: nIIB
+    !< Zonal block size at zonal velocity points
+  integer, intent(in) :: njj
+    !< Meridional block size at zonal velocity points
+
+  real :: c1(nIIB,njj,SZK_(GV))
+    ! Back substitution coefficient [nondim]
+  real :: b1(nIIB,njj)
+    ! Inverse denominator [H-1 ~> m-1 or m2 kg-1]
+  real :: d1(nIIB,njj)
+    ! Elimination factor [nondim]
+  real :: Ray
+    ! Rayleigh-drag velocity [H T-1 ~> m s-1 or Pa s m-1]
+  real :: b_denom_1
+    ! Denominator term [H ~> m or kg m-2]
+  logical :: do_ij(nIIB,njj)
+    ! Wet-point mask
+  logical :: have_Ray
+    ! Availability of Rayleigh drag
+  integer :: I, j, k, IsbB, IebB, jsb, jeb, II, jj, IIe, jje, nz
+    ! Global and block-local indices and bounds
+
+  nz = GV%ke
+  have_Ray = allocated(visc%Ray_u)
+
+  !$omp target enter data map(alloc: c1, b1, d1, do_ij)
+
+  do jsb=G%jsc,G%jec,njj ; do IsbB=G%IscB,G%IecB,nIIB
+    IebB = min(IsbB + nIIB - 1, G%IecB)
+    jeb = min(jsb + njj - 1, G%jec)
+    IIe = IebB - IsbB + 1
+    jje = jeb - jsb + 1
+    do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j,Ray,b_denom_1))
+      I = IsbB + II - 1
+      j = jsb + jj - 1
+
+      do_ij(II,jj) = (G%mask2dCu(I,j) > 0.)
+      if (do_ij(II,jj)) then
+        Ray = 0.
+        if (have_Ray) Ray = visc%Ray_u(I,j,1)
+        b_denom_1 = CS%h_u(I,j,1) + dt * (Ray + CS%a_u(I,j,1))
+        b1(II,jj) = 1.0 / (b_denom_1 + dt * CS%a_u(I,j,2))
+        d1(II,jj) = b_denom_1 * b1(II,jj)
+        visc_rem_u(I,j,1) = b1(II,jj) * CS%h_u(I,j,1)
+      endif
+    enddo
+    do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+      do k=2,nz
+        do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j,Ray,b_denom_1))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          Ray = 0.
+          if (have_Ray) Ray = visc%Ray_u(I,j,k)
+          c1(II,jj,k) = dt * CS%a_u(I,j,K) * b1(II,jj)
+          b_denom_1 = CS%h_u(I,j,k) + dt * (Ray + CS%a_u(I,j,K) * d1(II,jj))
+          b1(II,jj) = 1.0 / (b_denom_1 + dt * CS%a_u(I,j,K+1))
+          d1(II,jj) = b_denom_1 * b1(II,jj)
+          visc_rem_u(I,j,k) = (CS%h_u(I,j,k) + dt * CS%a_u(I,j,K) * visc_rem_u(I,j,k-1)) * b1(II,jj)
+        enddo
+      enddo
+      do k=nz-1,1,-1
+        !LEGACY_IFORT(dir$ novector)
+        do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j))
+          I = IsbB + II - 1
+          j = jsb + jj - 1
+
+          visc_rem_u(I,j,k) = visc_rem_u(I,j,k) + c1(II,jj,k+1) * visc_rem_u(I,j,k+1)
+        enddo
+      enddo
+    enddo ! jj-loop over rows within a block
+  enddo ; enddo ! Horizontal blocks
+  !$omp target exit data map(release: c1, b1, d1, do_ij)
+end subroutine vertvisc_remnant_u
+
+
+!> Find the meridional viscous remnant in horizontal blocks, preserving vertical solve order.
+subroutine vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
+  type(ocean_grid_type), intent(in) :: G
+    !< Ocean grid structure
+  type(verticalGrid_type), intent(in) :: GV
+    !< Vertical grid structure
+  real, intent(inout) :: visc_rem_v(SZI_(G),SZJB_(G),SZK_(GV))
+    !< Fraction of barotropic acceleration retained after viscosity [nondim]
+  type(vertvisc_type), intent(in) :: visc
+    !< Viscosities and bottom drag
+  real, intent(in) :: dt
+    !< Time step [T ~> s]
+  type(vertvisc_CS), intent(in) :: CS
+    !< Vertical viscosity control structure
+  integer, intent(in) :: nii
+    !< Zonal block size at meridional velocity points
+  integer, intent(in) :: nJJB
+    !< Meridional block size at meridional velocity points
+
+  real :: c1(nii,nJJB,SZK_(GV))
+    ! Back substitution coefficient [nondim]
+  real :: b1(nii,nJJB)
+    ! Inverse denominator [H-1 ~> m-1 or m2 kg-1]
+  real :: d1(nii,nJJB)
+    ! Elimination factor [nondim]
+  real :: Ray
+    ! Rayleigh-drag velocity [H T-1 ~> m s-1 or Pa s m-1]
+  real :: b_denom_1
+    ! Denominator term [H ~> m or kg m-2]
+  logical :: do_ij(nii,nJJB)
+    ! Wet-point mask
+  logical :: have_Ray
+    ! Availability of Rayleigh drag
+  integer :: i, J, k, isb, ieb, JsbB, JebB, ii, JJ, iie, JJe, nz
+    ! Global and block-local indices and bounds
+
+  nz = GV%ke
+  have_Ray = allocated(visc%Ray_v)
+  !$omp target enter data map(alloc: c1, b1, d1, do_ij)
+
+  do JsbB=G%JscB,G%JecB,nJJB ; do isb=G%isc,G%iec,nii
+    ieb = min(isb + nii - 1, G%iec)
+    JebB = min(JsbB + nJJB - 1, G%JecB)
+    iie = ieb - isb + 1
+    JJe = JebB - JsbB + 1
+    do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J,Ray,b_denom_1))
+      i = isb + ii - 1
+      J = JsbB + JJ - 1
+
+      do_ij(ii,JJ) = (G%mask2dCv(i,J) > 0.)
+      if (do_ij(ii,JJ)) then
+        Ray = 0.
+        if (have_Ray) Ray = visc%Ray_v(i,J,1)
+        b_denom_1 = CS%h_v(i,J,1) + dt * (Ray + CS%a_v(i,J,1))
+        b1(ii,JJ) = 1.0 / (b_denom_1 + dt*CS%a_v(i,J,2))
+        d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+        visc_rem_v(i,J,1) = b1(ii,JJ) * CS%h_v(i,J,1)
+      endif
+    enddo
+    do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+      do k=2,nz
+        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J,Ray,b_denom_1))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          Ray = 0.
+          if (have_Ray) Ray = visc%Ray_v(i,J,k)
+          c1(ii,JJ,k) = dt * CS%a_v(i,J,K) * b1(ii,JJ)
+          b_denom_1 = CS%h_v(i,J,k) + dt * (Ray + CS%a_v(i,J,K) * d1(ii,JJ))
+          b1(ii,JJ) = 1.0 / (b_denom_1 + dt * CS%a_v(i,J,K+1))
+          d1(ii,JJ) = b_denom_1 * b1(ii,JJ)
+          visc_rem_v(i,J,k) = (CS%h_v(i,J,k) + dt * CS%a_v(i,J,K) * visc_rem_v(i,J,k-1)) * b1(ii,JJ)
+        enddo
+      enddo
+      do k=nz-1,1,-1
+        !LEGACY_IFORT(dir$ novector)
+        do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J))
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
+
+          visc_rem_v(i,J,k) = visc_rem_v(i,J,k) + c1(ii,JJ,k+1) * visc_rem_v(i,J,k+1)
+        enddo
+      enddo
+    enddo ! JJ-loop over rows within a block
+  enddo ; enddo ! Horizontal blocks
+  !$omp target exit data map(release: c1, b1, d1, do_ij)
+end subroutine vertvisc_remnant_v
 
 
 !> Calculate the coupling coefficients (CS%a_u, CS%a_v, CS%a_u_gl90, CS%a_v_gl90)
@@ -3011,6 +3148,21 @@ subroutine vertvisc_init(MIS, Time, G, GV, US, param_file, diag, ADp, dirs, &
                  "components are set to 0.  A reasonable value might be "//&
                  "1e-30 m/s, which is less than an Angstrom divided by "//&
                  "the age of the universe.", units="m s-1", default=0.0, scale=US%m_s_to_L_T)
+
+  call get_param(param_file, mdl, "VERT_FRICTION_NIBLOCK", CS%niblock, &
+      "The i-direction block size for vertical viscosity calculations. " // &
+      "A value of 0 uses the full computational i-domain extent.", &
+      default=0, layoutParam=.true.)
+  call get_param(param_file, mdl, "VERT_FRICTION_NJBLOCK", CS%njblock, &
+      "The j-direction block size for vertical viscosity calculations. " // &
+      "A value of 0 uses the full computational j-domain extent.", &
+      default=1, layoutParam=.true.)
+  if (CS%niblock < 0) &
+    call MOM_error(FATAL, &
+        "MOM_vert_friction_init: VERT_FRICTION_NIBLOCK must be nonnegative.")
+  if (CS%njblock < 0) &
+    call MOM_error(FATAL, &
+        "MOM_vert_friction_init: VERT_FRICTION_NJBLOCK must be nonnegative.")
 
   ALLOC_(CS%a_u(IsdB:IedB,jsd:jed,nz+1)) ; CS%a_u(:,:,:) = 0.0
   ALLOC_(CS%a_u_gl90(IsdB:IedB,jsd:jed,nz+1)) ; CS%a_u_gl90(:,:,:) = 0.0
