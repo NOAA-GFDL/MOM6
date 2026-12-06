@@ -15,6 +15,7 @@ module Recon1d_MPLM_WA_poly
 
 use numerical_testing_type, only : testing
 use Recon1d_MPLM_WA, only : MPLM_WA
+use PLM_functions, only : PLM_reconstruction
 
 implicit none ; private
 
@@ -98,154 +99,33 @@ subroutine init(this, n, h_neglect, check)
 
 end subroutine init
 
-!> Calculate a 1D MPLM_WA_poly reconstructions based on h(:) and u(:)
+!> Calculate a 1D MPLM_WA_poly reconstruction based on h(:) and u(:)
+!!
+!! This calls the same reconstruction routine as the OM4-era PLM scheme
+!! (plm_functions::plm_reconstruction(), which is also used for regridding), so that the answers
+!! are bitwise identical to REMAPPING_SCHEME="PLM" even with optimizations that do not preserve
+!! the order of arithmetic.
+!! If the OM4-era code is retired, the routines called here should be moved rather than copied
+!! or rewritten, keeping their module boundaries, because copies can compile differently.
 subroutine reconstruct(this, h, u)
   class(MPLM_WA_poly), intent(inout) :: this !< This reconstruction
   real,           intent(in)    :: h(*) !< Grid spacing (thickness) [typically H]
   real,           intent(in)    :: u(*) !< Cell mean values [A]
   ! Local variables
-  real :: slp(this%n) ! The PLM slopes (difference across cell) [A]
-  real :: mslp(this%n) ! The monotonized PLM slopes [A]
-  real :: e_r, edge ! Edge values [A]
-  real :: almost_one  ! A value that is slightly smaller than 1 [nondim]
+  real :: edge_values(this%n,2) ! Edge values [A]
   integer :: k, n
 
   n = this%n
 
-  ! Loop over all cells
+  call PLM_reconstruction( n, h(1:n), u(1:n), edge_values, this%poly_coef, this%h_neglect )
+
   do k = 1, n
     this%u_mean(k) = u(k)
+    this%ul(k) = edge_values(k,1)
+    this%ur(k) = edge_values(k,2)
   enddo
-
-  ! Loop on interior cells
-  do k = 2, n-1
-    slp(k) = PLM_slope_wa(h(k-1), h(k), h(k+1), this%h_neglect, u(k-1), u(k), u(k+1))
-  enddo ! end loop on interior cells
-
-  ! Boundary cells use PCM. Extrapolation is handled after monotonization.
-  slp(1) = 0.
-  slp(n) = 0.
-
-  ! This loop adjusts the slope so that edge values are monotonic.
-  do k = 2, n-1
-    mslp(k) = PLM_monotonized_slope( u(k-1), u(k), u(k+1), slp(k-1), slp(k), slp(k+1) )
-  enddo ! end loop on interior cells
-  mslp(1) = 0.
-  mslp(n) = 0.
-
-  ! Store and return edge values and polynomial coefficients.
-  almost_one = 1. - epsilon(e_r)
-  this%ul(1) = u(1)
-  this%ur(1) = u(1)
-  this%poly_coef(1,1) = u(1)
-  this%poly_coef(1,2) = 0.
-  do k = 2, n-1
-    this%ul(k) = u(k) - 0.5 * mslp(k) ! Left edge value of cell k
-    this%ur(k) = u(k) + 0.5 * mslp(k) ! Right edge value of cell k
-
-    this%poly_coef(k,1) = this%ul(k)
-    this%poly_coef(k,2) = this%ur(k) - this%ul(k)
-    ! Check to see if this evaluation of the polynomial at x=1 would be
-    ! monotonic w.r.t. the next cell's edge value. If not, scale back!
-    edge = this%poly_coef(k,2) + this%poly_coef(k,1)
-    e_r = u(k+1) - 0.5 * sign( mslp(k+1), slp(k+1) )
-    if ( (edge-u(k))*(e_r-edge)<0.) then
-      this%poly_coef(k,2) = this%poly_coef(k,2) * almost_one
-    endif
-  enddo
-  this%ul(n) = u(n)
-  this%ur(n) = u(n)
-  this%poly_coef(n,1) = u(n)
-  this%poly_coef(n,2) = 0.
 
 end subroutine reconstruct
-
-!> Returns a limited PLM slope following White and Adcroft, 2008, in the same arbitrary
-!! units [A] as the input values.
-!! Note that this is not the same as the Colella and Woodward method.
-real elemental pure function PLM_slope_wa(h_l, h_c, h_r, h_neglect, u_l, u_c, u_r)
-  real, intent(in) :: h_l !< Thickness of left cell in arbitrary grid thickness units [H]
-  real, intent(in) :: h_c !< Thickness of center cell in arbitrary grid thickness units [H]
-  real, intent(in) :: h_r !< Thickness of right cell in arbitrary grid thickness units [H]
-  real, intent(in) :: h_neglect !< A negligible thickness [H]
-  real, intent(in) :: u_l !< Value of left cell in arbitrary units [A]
-  real, intent(in) :: u_c !< Value of center cell in arbitrary units [A]
-  real, intent(in) :: u_r !< Value of right cell in arbitrary units [A]
-  ! Local variables
-  real :: sigma_l, sigma_c, sigma_r ! Left, central and right slope estimates as
-                                    ! differences across the cell [A]
-  real :: u_min, u_max ! Minimum and maximum value across cell [A]
-
-  ! Side differences
-  sigma_r = u_r - u_c
-  sigma_l = u_c - u_l
-
-  ! Quasi-second order difference
-  sigma_c = 2.0 * ( u_r - u_l ) * ( h_c / ( h_l + 2.0*h_c + h_r + h_neglect) )
-
-  ! Limit slope so that reconstructions are bounded by neighbors
-  u_min = min( u_l, u_c, u_r )
-  u_max = max( u_l, u_c, u_r )
-  if ( (sigma_l * sigma_r) > 0.0 ) then
-    ! This limits the slope so that the edge values are bounded by the
-    ! two cell averages spanning the edge.
-    PLM_slope_wa = sign( min( abs(sigma_c), 2.*min( u_c - u_min, u_max - u_c ) ), sigma_c )
-  else
-    ! Extrema in the mean values require a PCM reconstruction avoid generating
-    ! larger extreme values.
-    PLM_slope_wa = 0.0
-  endif
-
-  ! This block tests to see if roundoff causes edge values to be out of bounds
-  if (u_c - 0.5*abs(PLM_slope_wa) < u_min .or.  u_c + 0.5*abs(PLM_slope_wa) > u_max) then
-    PLM_slope_wa = PLM_slope_wa * ( 1. - epsilon(PLM_slope_wa) )
-  endif
-
-  ! An attempt to avoid inconsistency when the values become unrepresentable.
-  ! ### The following 1.E-140 is dimensionally inconsistent. A newer version of
-  ! PLM is progress that will avoid the need for such rounding.
-  if (abs(PLM_slope_wa) < 1.E-140) PLM_slope_wa = 0.
-
-end function PLM_slope_wa
-
-!> Returns a limited PLM slope following Colella and Woodward 1984, in the same
-!! arbitrary units as the input values [A].
-real elemental pure function PLM_monotonized_slope(u_l, u_c, u_r, s_l, s_c, s_r)
-  real, intent(in) :: u_l !< Value of left cell in arbitrary units [A]
-  real, intent(in) :: u_c !< Value of center cell in arbitrary units [A]
-  real, intent(in) :: u_r !< Value of right cell in arbitrary units [A]
-  real, intent(in) :: s_l !< PLM slope of left cell [A]
-  real, intent(in) :: s_c !< PLM slope of center cell [A]
-  real, intent(in) :: s_r !< PLM slope of right cell [A]
-  ! Local variables
-  real :: e_r, e_l, edge ! Right, left and temporary edge values [A]
-  real :: almost_two ! The number 2, almost [nondim]
-  real :: slp ! Magnitude of PLM central slope [A]
-
-  almost_two = 2. * ( 1. - epsilon(s_c) )
-
-  ! Edge values of neighbors abutting this cell
-  e_r = u_l + 0.5*s_l
-  e_l = u_r - 0.5*s_r
-  slp = abs(s_c)
-
-  ! Check that left edge is between right edge of cell to the left and this cell mean
-  edge = u_c - 0.5 * s_c
-  if ( ( edge - e_r ) * ( u_c - edge ) < 0. ) then
-    edge = 0.5 * ( edge + e_r )
-    slp = min( slp, abs( edge - u_c ) * almost_two )
-  endif
-
-  ! Check that right edge is between left edge of cell to the right and this cell mean
-  edge = u_c + 0.5 * s_c
-  if ( ( edge - u_c ) * ( e_l - edge ) < 0. ) then
-    edge = 0.5 * ( edge + e_l )
-    slp = min( slp, abs( edge - u_c ) * almost_two )
-  endif
-
-  PLM_monotonized_slope = sign( slp, s_c )
-
-end function PLM_monotonized_slope
 
 !> Average between xa and xb for cell k of a 1D PLM reconstruction [A]
 !! Note: this uses the simple polynomial form a + b * x  on x E (0,1)

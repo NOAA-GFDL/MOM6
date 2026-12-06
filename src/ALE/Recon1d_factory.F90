@@ -42,6 +42,11 @@ public PPM_CW, PPM_hybgen, PPM_hybgen_v1, PPM_CWK, EPPM_CWK, PPM_H4_2019, PPM_H4
 contains
 
 !> Allocates and initializes the reconstruction named by scheme for a column of n cells
+!!
+!! The classes that reproduce OM4-era schemes are replaced, for short columns, by the classes
+!! that reproduce the simpler schemes that build_reconstructions_1d() uses in their place.
+!! For n=1, build_reconstructions_1d() uses PCM whereas MPLM_WA_poly is used here; the two are
+!! equivalent because MPLM_WA_poly uses PCM in boundary cells.
 subroutine new_recon1d(recon, scheme, n, h_neglect)
   class(Recon1d), pointer, intent(out) :: recon  !< The new reconstruction
   character(len=*),        intent(in)  :: scheme !< The name of the reconstruction, e.g. "C_PPM_CW"
@@ -59,7 +64,11 @@ subroutine new_recon1d(recon, scheme, n, h_neglect)
     case ("C_PLM_HYBGEN")
       allocate( PLM_hybgen :: recon )
     case ("C_PLM_HYBGEN_POLY")
-      allocate( PLM_hybgen_poly :: recon )
+      if (n <= 3) then ! As for PLM_HYBGEN in build_reconstructions_1d() (PCM at n=1)
+        allocate( MPLM_WA_poly :: recon )
+      else
+        allocate( PLM_hybgen_poly :: recon )
+      endif
     case ("C_MPLM_WA")
       allocate( MPLM_WA :: recon )
     case ("C_EMPLM_WA")
@@ -79,15 +88,29 @@ subroutine new_recon1d(recon, scheme, n, h_neglect)
     case ("C_PPM_HYBGEN")
       allocate( PPM_hybgen :: recon )
     case ("C_PPM_HYBGEN_V1")
-      allocate( PPM_hybgen_v1 :: recon )
+      if (n <= 3) then ! As for PPM_HYBGEN in build_reconstructions_1d()
+        allocate( MPLM_WA_poly :: recon )
+      elseif (n == 4) then
+        allocate( PPM_H4_2019 :: recon )
+      else
+        allocate( PPM_hybgen_v1 :: recon )
+      endif
     case ("C_PPM_CWK")
       allocate( PPM_CWK :: recon )
     case ("C_EPPM_CWK")
       allocate( EPPM_CWK :: recon )
     case ("C_PPM_H4_2019")
-      allocate( PPM_H4_2019 :: recon )
+      if (n <= 3) then ! As for PPM_H4 in build_reconstructions_1d() (PCM at n=1)
+        allocate( MPLM_WA_poly :: recon )
+      else
+        allocate( PPM_H4_2019 :: recon )
+      endif
     case ("C_PPM_H4_2018")
-      allocate( PPM_H4_2018 :: recon )
+      if (n <= 3) then ! As for PPM_H4 in build_reconstructions_1d() (PCM at n=1)
+        allocate( MPLM_WA_poly :: recon )
+      else
+        allocate( PPM_H4_2018 :: recon )
+      endif
     case ("C_PLM_WLS")
       allocate( PLM_WLS :: recon )
     case default
