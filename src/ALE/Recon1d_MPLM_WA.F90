@@ -13,12 +13,13 @@
 !! are referred to.
 module Recon1d_MPLM_WA
 
-use Recon1d_PLM_CW, only : PLM_CW, testing
+use numerical_testing_type, only : testing
+use Recon1d_PLM_CW, only : PLM_CW
 use Recon1d_type, only : claim_is_supported, claim_is_unsupported
 
 implicit none ; private
 
-public MPLM_WA, testing
+public MPLM_WA
 
 !> Limited Monotonic PLM reconstruction following White and Adcroft, 2008
 !!

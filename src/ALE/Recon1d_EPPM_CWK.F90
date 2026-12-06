@@ -10,12 +10,13 @@
 !! representation with slope set by matching the edge of the first interior cell.
 module Recon1d_EPPM_CWK
 
-use Recon1d_type, only : Recon1d, testing
+use numerical_testing_type, only : testing
+use Recon1d_type, only : Recon1d
 use Recon1d_PPM_CWK, only : PPM_CWK
 
 implicit none ; private
 
-public EPPM_CWK, testing
+public EPPM_CWK
 
 !> PPM reconstruction in index space (no grid dependence) with linear extrapolation
 !! for first and last cells.

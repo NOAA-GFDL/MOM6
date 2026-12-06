@@ -12,11 +12,11 @@
 !! present in recon1d_plm_hybgen.
 module Recon1d_PLM_hybgen_poly
 
-use Recon1d_PLM_hybgen, only : PLM_hybgen, testing
+use Recon1d_PLM_hybgen, only : PLM_hybgen
 
 implicit none ; private
 
-public PLM_hybgen_poly, testing
+public PLM_hybgen_poly
 
 !> PLM reconstruction following "hybgen", reproducing the OM4-era evaluation.
 !!

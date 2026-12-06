@@ -8,7 +8,8 @@
 !! first and last cells. This extrapolation is used by White et al., 2009, during grid-generation.
 module Recon1d_EMPLM_WA
 
-use Recon1d_MPLM_WA, only : MPLM_WA, testing
+use numerical_testing_type, only : testing
+use Recon1d_MPLM_WA, only : MPLM_WA
 
 implicit none ; private
 

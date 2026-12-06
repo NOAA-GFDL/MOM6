@@ -5,7 +5,8 @@
 !> 1D reconstructions using the Piecewise Constant Method (PCM)
 module Recon1d_PCM
 
-use Recon1d_type, only : Recon1d, testing
+use numerical_testing_type, only : testing
+use Recon1d_type, only : Recon1d
 
 implicit none ; private
 
