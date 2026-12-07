@@ -39,6 +39,7 @@ use MOM_unit_scaling,     only : unit_scale_type
 use MOM_variables,        only : thermo_var_ptrs
 use MOM_verticalGrid,     only : verticalGrid_type
 use MOM_domains,          only : get_domain_extent, clone_MOM_domain
+use regrid_consts,        only : coordinateMode
 
 implicit none ; private
 
@@ -3784,8 +3785,8 @@ end subroutine
 !> Build/update vertical grids for diagnostic remapping.
 !! \note The target grids need to be updated whenever sea surface
 !! height changes.
-subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensive, update_extensive )
-  type(diag_ctrl),        intent(inout) :: diag_cs      !< Diagnostics control structure
+subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensive, update_extensive, on_device)
+  type(diag_ctrl), target, intent(inout) :: diag_cs     !< Diagnostics control structure
   real, target, optional, intent(in   ) :: alt_h(:,:,:) !< Used if remapped grids should be something other than
                                                         !! the current thicknesses [H ~> m or kg m-2]
   real, target, optional, intent(in   ) :: alt_T(:,:,:) !< Used if remapped grids should be something other than
@@ -3796,11 +3797,19 @@ subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensiv
                                                             !! intensive diagnostics
   logical, optional,      intent(in   ) :: update_extensive !< If true (not default), update the grids used for
                                                             !! intensive diagnostics
+  logical, optional,      intent(in   ) :: on_device
+    !< If true, device state supplies the fields needed by diagnostic remapping; default false.
   ! Local variables
   integer :: m
+  type(diag_type), pointer :: diag => NULL()
+    !< A registered diagnostic whose horizontal averaging may use native thickness.
   real, dimension(:,:,:), pointer :: h_diag => NULL() ! The layer thicknesses for diagnostics [H ~> m or kg m-2]
   real, dimension(:,:,:), pointer :: T_diag => NULL() ! The layer temperatures for diagnostics [C ~> degC]
   real, dimension(:,:,:), pointer :: S_diag => NULL() ! The layer salinities for diagnostics [S ~> ppt]
+  real, dimension(:,:,:), pointer :: SpV_diag => NULL()
+    !< The layer specific volumes for diagnostics [R-1 ~> m3 kg-1].
+  logical :: copy_h, copy_TS, copy_SpV
+    !< Whether the configured diagnostic coordinates need each field on the host.
   real, dimension(diag_cs%G%isd:diag_cS%G%ied, diag_cs%G%jsd:diag_cS%G%jed, diag_cs%GV%ke) :: &
     dz_diag     ! Layer vertical extents for remapping [Z ~> m]
   logical :: update_intensive_local, update_extensive_local, dz_diag_needed
@@ -3835,6 +3844,46 @@ subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensiv
   update_extensive_local = .false.
   if (present(update_extensive)) update_extensive_local = update_extensive
 
+  ! Refresh required host vertical-grid-dependent fields from device-current state.
+  copy_h = .false. ; copy_TS = .false. ; copy_SpV = .false.
+
+  if (present(on_device)) then ; if (on_device) then
+    ! h_begin is read only for nonnative extensive remapping. Configured axes
+    ! below cover that snapshot; native-only diagnostics do not require it.
+    do m=1,diag_cs%num_diag_coords
+      if (diag_remap_axes_configured(diag_cs%diag_remap_cs(m))) then
+        copy_h = .true.
+        if (diag_cs%diag_remap_cs(m)%vertical_coord == coordinateMode('RHO')) copy_TS = .true.
+        if (diag_cs%diag_remap_cs(m)%Z_based_coord) copy_SpV = .true.
+      endif
+    enddo
+
+    do m=1,diag_cs%next_free_diag_id-1
+      diag => diag_cs%diags(m)
+      do while (associated(diag))
+        if (associated(diag%axes)) then
+          if (diag%axes%is_native) then
+            if (diag%fms_xyave_diag_id > 0 .or. (diag%fms_diag_id > 0 &
+                .and. diag%axes%downsample_level_factor > 1)) &
+              copy_h = .true.
+          endif
+        endif
+        diag => diag%next
+      enddo
+    enddo
+    ! In debug mode,
+#if defined(DEBUG) || defined(__DO_SAFETY_CHECKS__)
+    copy_h = .true.
+#endif
+  endif ; endif
+
+  !$omp target update from(h_diag) if (copy_h)
+  !$omp target update from(T_diag, S_diag) if (copy_TS)
+  if (copy_SpV) then ; if (allocated(diag_cs%tv%SpV_avg)) then
+    SpV_diag => diag_cs%tv%SpV_avg
+    !$omp target update from(SpV_diag)
+  endif ; endif
+
   if (id_clock_diag_grid_updates>0) call cpu_clock_begin(id_clock_diag_grid_updates)
 
   if (diag_cs%diag_grid_overridden) then
@@ -3865,7 +3914,7 @@ subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensiv
     enddo
   endif
   if (update_extensive_local) then
-    diag_cs%h_begin(:,:,:) = diag_cs%h(:,:,:)
+    if (diag_cs%num_diag_coords > 0) diag_cs%h_begin(:,:,:) = diag_cs%h(:,:,:)
     if (dz_diag_needed) diag_cs%dz_begin(:,:,:) = dz_diag(:,:,:)
     do m=1, diag_cs%num_diag_coords
       if (diag_cs%diag_remap_cs(m)%Z_based_coord) then
@@ -4259,16 +4308,30 @@ subroutine diag_grid_storage_init(grid_storage, G, GV, diag)
 end subroutine diag_grid_storage_init
 
 !> Copy from the main diagnostic arrays to the grid storage as well as the native thicknesses
-subroutine diag_copy_diag_to_storage(grid_storage, h_state, diag)
+subroutine diag_copy_diag_to_storage(grid_storage, h_state, diag, on_device)
   type(diag_grid_storage), intent(inout) :: grid_storage !< Structure containing a snapshot of the target grids
   real, dimension(:,:,:),  intent(in)    :: h_state     !< Current model thicknesses [H ~> m or kg m-2]
   type(diag_ctrl),         intent(in)    :: diag     !< Diagnostic control structure used as the constructor
+  logical, optional,      intent(in)    :: on_device !< If true, publish resident thickness for the snapshot.
 
   integer :: m
+  logical :: copy_h ! True if a registered vertical diagnostic can consume the native snapshot.
 
   ! Don't do anything else if there are no remapped coordinates
   if (grid_storage%num_diag_coords < 1) return
 
+  if (present(on_device)) then
+    copy_h = .false.
+    ! Native-only configurations still allocate this storage. With no vertical
+    ! diagnostic registered, its thickness snapshot has no reader.
+    do m=1,diag%next_free_diag_id-1
+      if (.not.diag%diags(m)%in_use) cycle
+      if (associated(diag%diags(m)%axes)) then
+        if (diag%diags(m)%axes%nz > 0) copy_h = .true.
+      endif
+    enddo
+    !$omp target update from(h_state) if (on_device .and. copy_h)
+  endif
   grid_storage%h_state(:,:,:) = h_state(:,:,:)
   do m = 1,grid_storage%num_diag_coords
     if (diag%diag_remap_cs(m)%nz > 0) &

@@ -178,7 +178,7 @@ end type transport_diag_IDs
 contains
 !> Diagnostics not more naturally calculated elsewhere are computed here.
 subroutine calculate_diagnostic_fields(u, v, h, uh, vh, tv, ADp, CDp, p_surf, &
-                                       dt, diag_pre_sync, G, GV, US, CS)
+                                       dt, diag_pre_sync, G, GV, US, CS, on_device)
   type(ocean_grid_type),   intent(inout) :: G    !< The ocean's grid structure.
   type(verticalGrid_type), intent(in)    :: GV   !< The ocean's vertical grid structure.
   type(unit_scale_type),   intent(in)    :: US   !< A dimensional unit scaling type
@@ -208,6 +208,7 @@ subroutine calculate_diagnostic_fields(u, v, h, uh, vh, tv, ADp, CDp, p_surf, &
   type(diag_grid_storage), intent(in)    :: diag_pre_sync !< Target grids from previous timestep
   type(diagnostics_CS),    intent(inout) :: CS   !< Control structure returned by a
                                                  !! previous call to diagnostics_init.
+  logical, optional,       intent(in) :: on_device !< If true, publish resident inputs for requested host diagnostics.
 
   ! Local variables
   real, dimension(SZI_(G),SZJ_(G),SZK_(G))  :: uv  ! u x v at h-points          [L2 T-2 ~> m2 s-2]
@@ -257,6 +258,32 @@ subroutine calculate_diagnostic_fields(u, v, h, uh, vh, tv, ADp, CDp, p_surf, &
 
   if (.not. CS%initialized) call MOM_error(FATAL, &
          "calculate_diagnostic_fields: Module must be initialized before used.")
+
+  if (present(on_device)) then ; if (on_device) then
+    ! Diagnostic arithmetic remains on the host. Do not equate synchronized
+    ! model times with current host state, or publish for an empty request set.
+    if (CS%KE_term_on .or. (CS%num_time_deriv > 0) .or. any([ &
+        CS%id_u, CS%id_v, CS%id_h, CS%id_usq, CS%id_vsq, CS%id_uv, &
+        CS%id_e, CS%id_e_D, CS%id_du_dt, CS%id_dv_dt, CS%id_dh_dt, &
+        CS%id_h_du_dt, CS%id_h_dv_dt, CS%id_hf_du_dt_2d, CS%id_hf_dv_dt_2d, &
+        CS%id_col_ht, CS%id_KE, CS%id_dKEdt, CS%id_PE_to_KE, CS%id_KE_BT, &
+        CS%id_KE_SAL, CS%id_KE_TIDES, CS%id_KE_BT_PF, CS%id_KE_BT_CF, CS%id_KE_BT_WD, &
+        CS%id_PE_to_KE_btbc, CS%id_KE_Coradv_btbc, CS%id_KE_Coradv, CS%id_KE_adv, &
+        CS%id_KE_visc, CS%id_KE_stress, CS%id_KE_visc_gl90, CS%id_KE_horvisc, CS%id_KE_dia, &
+        CS%id_uh_Rlay, CS%id_vh_Rlay, CS%id_uhGM_Rlay, CS%id_vhGM_Rlay, CS%id_h_Rlay, &
+        CS%id_Rd1, CS%id_Rml, CS%id_Rcv, CS%id_cg1, CS%id_cfl_cg1, CS%id_cfl_cg1_x, &
+        CS%id_cfl_cg1_y, CS%id_cg_ebt, CS%id_Rd_ebt, CS%id_p_ebt, &
+        CS%id_temp_int, CS%id_salt_int, CS%id_absscint, CS%id_pfscint, CS%id_scint, &
+        CS%id_chcint, CS%id_phcint, CS%id_mass_wt, CS%id_col_mass, CS%id_masscello, &
+        CS%id_masso, CS%id_volcello, CS%id_Tpot, CS%id_Sprac, CS%id_tob, CS%id_sob, &
+        CS%id_thetaoga, CS%id_soga, CS%id_bigthetaoga, CS%id_abssoga, CS%id_sosga, &
+        CS%id_tosga, CS%id_abssosga, CS%id_bigtosga, CS%id_temp_layer_ave, CS%id_salt_layer_ave, &
+        CS%id_bigtemp_layer_ave, CS%id_abssalt_layer_ave, CS%id_pbo, CS%id_thkcello, &
+        CS%id_rhoinsitu, CS%id_rhopot0, CS%id_rhopot2, CS%id_drho_dT, CS%id_drho_dS, &
+        CS%id_h_pre_sync, CS%id_tosq, CS%id_sosq, CS%id_t20d, CS%id_t17d] > 0)) then
+      !$omp target update from(u, v, h, uh, vh)
+    endif
+  endif ; endif
 
   call calculate_derivs(dt, G, CS)
 
@@ -618,6 +645,7 @@ subroutine calculate_diagnostic_fields(u, v, h, uh, vh, tv, ADp, CDp, p_surf, &
     endif
 
     if (CS%id_uh_Rlay > 0) then
+      !$omp target update from(uh)
       ! Calculate zonal transports in potential density coordinates [H L2 T-1 ~> m3 s-1 or kg s-1].
       k_list = nz/2
       !$OMP parallel do default(shared) private(wt,wt_p) firstprivate(k_list)
@@ -640,6 +668,7 @@ subroutine calculate_diagnostic_fields(u, v, h, uh, vh, tv, ADp, CDp, p_surf, &
     endif
 
     if (CS%id_vh_Rlay > 0) then
+      !$omp target update from(vh)
       ! Calculate meridional transports in potential density coordinates [H L2 T-1 ~> m3 s-1 or kg s-1].
       k_list = nz/2
       !$OMP parallel do default(shared) private(wt,wt_p) firstprivate(k_list)
@@ -967,8 +996,10 @@ subroutine calculate_vertical_integrals(h, tv, p_surf, G, GV, US, CS)
   endif
 
   if (CS%id_col_ht > 0) then
-    !$omp target data map(always, to: h) map(tofrom: z_top)
+    ! This diagnostic is host-owned, including any host-updated input thickness.
+    !$omp target data map(always, to: h) map(alloc: z_top)
     call find_eta(h, tv, G, GV, US, z_top)
+    !$omp target update from(z_top)
     !$omp end target data
     do j=js,je ; do i=is,ie
       z_bot(i,j) = z_top(i,j) + G%bathyT(i,j)
@@ -1152,6 +1183,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
 
   if (.not.(CS%KE_term_on .or. (CS%id_KE > 0))) return
 
+  !$omp target update from(uh, vh) if (CS%KE_term_on)
   KE_u(:,:) = 0. ; KE_v(:,:) = 0.
 
   do k=1,nz ; do j=js,je ; do i=is,ie
@@ -1187,6 +1219,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_PE_to_KE > 0) then
+    !$omp target update from(ADp%PFu, ADp%PFv)
     ! Calculate the potential energy to KE term [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
       do j=js,je ; do I=Isq,Ieq
@@ -1244,6 +1277,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_BT > 0) then
+    !$omp target update from(ADp%u_accel_bt, ADp%v_accel_bt)
     ! Calculate the barotropic contribution to KE term [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
       do j=js,je ; do I=Isq,Ieq
@@ -1263,6 +1297,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_PE_to_KE_btbc > 0) then
+    !$omp target update from(ADp%PFu, ADp%PFv)
     ! Calculate the potential energy to KE term including barotropic solver contribution
     ! [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
@@ -1283,6 +1318,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_Coradv_btbc > 0) then
+    !$omp target update from(ADp%CAu, ADp%CAv)
     ! Calculate the KE source from Coriolis and advection terms including barotropic solver contribution
     ! [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
@@ -1364,6 +1400,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_Coradv > 0) then
+    !$omp target update from(ADp%CAu, ADp%CAv)
     ! Calculate the KE source from the combined Coriolis and advection terms [H L2 T-3 ~> m3 s-3 or W m-2].
     ! The Coriolis source should be zero, but is not due to truncation errors.  There should be
     ! near-cancellation of the global integral of this spurious Coriolis source.
@@ -1475,6 +1512,7 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
   endif
 
   if (CS%id_KE_horvisc > 0) then
+    !$omp target update from(ADp%diffu, ADp%diffv)
     ! Calculate the KE source from horizontal viscosity [H L2 T-3 ~> m3 s-3 or W m-2].
     do k=1,nz
       do j=js,je ; do I=Isq,Ieq
@@ -1609,8 +1647,10 @@ subroutine post_surface_dyn_diags(IDs, G, diag, sfc_state, ssh)
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
 
-  if (IDs%id_ssh > 0) &
+  if (IDs%id_ssh > 0) then
+    !$omp target update from(ssh)
     call post_data(IDs%id_ssh, ssh, diag)
+  endif
 
   if (IDs%id_ssu > 0) &
     call post_data(IDs%id_ssu, sfc_state%u, diag)
@@ -1671,6 +1711,7 @@ subroutine post_surface_thermo_diags(IDs, G, GV, US, diag, dt_int, sfc_state, tv
 
   ! area mean SSH
   if (IDs%id_ssh_ga > 0) then
+    !$omp target update from(ssh)
     ssh_ga = global_area_mean(ssh, G, tmp_scale=US%Z_to_m)
     call post_data(IDs%id_ssh_ga, ssh_ga, diag)
   endif
@@ -1678,6 +1719,7 @@ subroutine post_surface_thermo_diags(IDs, G, GV, US, diag, dt_int, sfc_state, tv
   ! post the dynamic sea level, zos, and zossq.
   ! zos is ave_ssh with sea ice inverse barometer removed, and with zero global area mean.
   if (IDs%id_zos > 0 .or. IDs%id_zossq > 0) then
+    !$omp target update from(ssh_ibc)
     zos_area_mean = global_area_mean(ssh_ibc, G, tmp_scale=US%Z_to_m)
     do j=js,je ; do i=is,ie
       zos(i,j) = ssh_ibc(i,j) - G%mask2dT(i,j)*zos_area_mean
@@ -1693,6 +1735,7 @@ subroutine post_surface_thermo_diags(IDs, G, GV, US, diag, dt_int, sfc_state, tv
 
   ! post total volume of the liquid ocean
   if (IDs%id_volo > 0) then
+    !$omp target update from(ssh)
     do j=js,je ; do i=is,ie
       work_2d(i,j) = G%mask2dT(i,j) * (ssh(i,j) + G%bathyT(i,j))
     enddo ; enddo
@@ -1786,7 +1829,7 @@ end subroutine post_surface_thermo_diags
 !> This routine posts diagnostics of the transports, including the subgridscale
 !! contributions.
 subroutine post_transport_diagnostics(G, GV, US, uhtr, vhtr, h, IDs, diag_pre_dyn, &
-                                      diag, dt_trans, Reg)
+                                      diag, dt_trans, Reg, on_device)
   type(ocean_grid_type),    intent(inout) :: G   !< ocean grid structure
   type(verticalGrid_type),  intent(in)    :: GV  !< ocean vertical grid structure
   type(unit_scale_type),    intent(in)    :: US  !< A dimensional unit scaling type
@@ -1801,6 +1844,8 @@ subroutine post_transport_diagnostics(G, GV, US, uhtr, vhtr, h, IDs, diag_pre_dy
   type(diag_ctrl),          intent(inout) :: diag !< regulates diagnostic output
   real,                     intent(in)    :: dt_trans !< total time step associated with the transports [T ~> s].
   type(tracer_registry_type), pointer     :: Reg !< Pointer to the tracer registry
+  logical, optional, intent(in) :: on_device
+    !< If true, publish device-current transports for requested host diagnostics; default false.
 
   ! Local variables
   real, dimension(SZIB_(G),SZJ_(G)) :: umo2d ! Diagnostics of integrated mass transport [R Z L2 T-1 ~> kg s-1]
@@ -1817,6 +1862,14 @@ subroutine post_transport_diagnostics(G, GV, US, uhtr, vhtr, h, IDs, diag_pre_dy
 
   Idt = 1. / dt_trans
   H_to_RZ_dt = GV%H_to_RZ * Idt
+
+  if (present(on_device)) then
+    !$omp target update from(uhtr) &
+    !$omp if (on_device .and. ((IDs%id_umo_2d > 0) .or. (IDs%id_umo > 0) .or. (IDs%id_uhtr > 0)))
+    !$omp target update from(vhtr) &
+    !$omp if (on_device .and. ((IDs%id_vmo_2d > 0) .or. (IDs%id_vmo > 0) .or. (IDs%id_vhtr > 0)))
+    !$omp target update from(h) if (on_device .and. (IDs%id_dynamics_h_tendency > 0))
+  endif
 
   call diag_save_grids(diag)
   call diag_copy_storage_to_diag(diag, diag_pre_dyn)
