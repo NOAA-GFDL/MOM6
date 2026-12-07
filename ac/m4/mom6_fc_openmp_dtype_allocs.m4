@@ -17,14 +17,15 @@ dnl ---
         real, allocatable :: field(:)
       end type container
       type(container) :: obj
+      !\$ integer, parameter :: n = 4
 
-      allocate(obj%field(4))
+      allocate(obj%field(n))
       obj%field(:) = 1.
 
-      !$omp target enter data map(to: obj)
-      !$omp target enter data map(to: obj%field)
-      !$omp target exit data map(delete: obj%field)
-      !$omp target exit data map(delete: obj)
+      !\$omp target enter data map(to: obj)
+      !\$omp target enter data map(to: obj%field)
+      !\$omp target exit data map(delete: obj%field)
+      !\$omp target exit data map(delete: obj)
 
       deallocate(obj%field)
 dnl ---
