@@ -3403,10 +3403,10 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   if (associated(CS%OBC)) then
     if (use_temperature) then
-      ! Store the updated temperatures and salinities at the open boundaries, noting that they may
-      ! still be updated by the calls in the next 50 lines, so the code setting the tracer
-      ! reservoir values will come later in the calling routine.
-      call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv)
+      ! Set segment T/S [%t] and their reservoirs [%tres] to interior values in two separate calls.
+      ! Those with external data are reset below.
+      call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.false.)
+      call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.true.)
       if (CS%OBC%reservoir_init_bug .and. is_new_run(restart_CSp)) then
         ! Set up OBC%trex_x and OBC%tres_y as they have not been read from a restart file.
         ! When OBC_RESERVOIR_INIT_BUG is false, setup_OBC_tracer_reservoirs() is called from initialize_MOM
