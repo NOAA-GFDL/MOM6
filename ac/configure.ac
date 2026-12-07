@@ -203,6 +203,10 @@ AS_IF(
   [test "$enable_openmp" = yes], [
   FCFLAGS="$FCFLAGS $OPENMP_FCFLAGS"
   LDFLAGS="$LDFLAGS $OPENMP_FCFLAGS"
+  MOM6_FC_OPENMP_DTYPE_ALLOCS
+  AS_IF([test "$mom6_cv_fc_openmp_dtype_allocs" != yes], [
+    AC_MSG_ERROR([--enable-openmp requires derived-type mapping (see config.log)])
+  ])
 ])
 
 

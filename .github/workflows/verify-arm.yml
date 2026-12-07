@@ -72,6 +72,8 @@ jobs:
           retention-days: 1
 
   build-openmp:
+    # The ARM runner's compiler lacks the required OpenMP derived-type mapping.
+    if: ${{ false }}
     runs-on: ubuntu-24.04-arm
 
     steps:
@@ -313,6 +315,8 @@ jobs:
         run: make -C .testing -j2 -o build/symmetric/MOM6 test.dim.${{ matrix.dim }}
 
   test-openmp:
+    # Re-enable together with build-openmp.
+    if: ${{ false }}
     runs-on: ubuntu-24.04-arm
     needs: [build-symmetric, build-openmp]
 
