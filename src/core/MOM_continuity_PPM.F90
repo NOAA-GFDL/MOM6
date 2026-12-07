@@ -184,9 +184,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     njj = CS%njblock
     if (CS%njblock == 0) njj = LB%jeh - LB%jsh + 1
 
+    !$omp target data map(alloc: h_W, h_E)
     call zonal_edge_thickness(hin, h_W, h_E, G, GV, US, CS, OBC, LB)
     call zonal_mass_flux(u, hin, h_W, h_E, uh, dt, G, GV, US, CS, OBC, pbv%por_face_areaU, &
                          nIIB, njj, LB, uhbt, visc_rem_u, u_cor, BT_cont, du_cor)
+    !$omp end target data
     call continuity_zonal_convergence(h, uh, dt, G, GV, LB, hin)
 
     !  Now advect meridionally, using the updated thicknesses to determine the fluxes.
@@ -197,9 +199,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     nJJB = CS%njblock
     if (CS%njblock == 0) nJJB = LB%jeh - LB%jsh + 2
 
+    !$omp target data map(alloc: h_S, h_N)
     call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC, LB)
     call meridional_mass_flux(v, h, h_S, h_N, vh, dt, G, GV, US, CS, OBC, pbv%por_face_areaV, &
                               nii, nJJB, LB, vhbt, visc_rem_v, v_cor, BT_cont, dv_cor)
+    !$omp end target data
     call continuity_merdional_convergence(h, vh, dt, G, GV, LB, hmin=h_min)
 
   else  ! .not. x_first
@@ -212,9 +216,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     nJJB = CS%njblock
     if (CS%njblock == 0) nJJB = LB%jeh - LB%jsh + 2
 
+    !$omp target data map(alloc: h_S, h_N)
     call meridional_edge_thickness(hin, h_S, h_N, G, GV, US, CS, OBC, LB)
     call meridional_mass_flux(v, hin, h_S, h_N, vh, dt, G, GV, US, CS, OBC, pbv%por_face_areaV, &
                               nii, nJJB, LB, vhbt, visc_rem_v, v_cor, BT_cont, dv_cor)
+    !$omp end target data
     call continuity_merdional_convergence(h, vh, dt, G, GV, LB, hin)
 
     !  Now advect zonally, using the updated thicknesses to determine the fluxes.
@@ -225,9 +231,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     njj = CS%njblock
     if (CS%njblock == 0) njj = LB%jeh - LB%jsh + 1
 
+    !$omp target data map(alloc: h_W, h_E)
     call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC, LB)
     call zonal_mass_flux(u, h, h_W, h_E, uh, dt, G, GV, US, CS, OBC, pbv%por_face_areaU, &
                          nIIB, njj, LB, uhbt, visc_rem_u, u_cor, BT_cont, du_cor)
+    !$omp end target data
     call continuity_zonal_convergence(h, uh, dt, G, GV, LB, hmin=h_min)
   endif
 end subroutine continuity_PPM
@@ -267,6 +275,7 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
   integer :: njj, nJJB
     ! j block size for center and face aligned blocks
 
+  !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
 
   nIIB = CS%niblock
@@ -276,7 +285,9 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
 
   call zonal_mass_flux(u, h, h_W, h_E, uh, dt, G, GV, US, CS, OBC, &
       pbv%por_face_areaU, nIIB=nIIB, njj=njj)
+  !$omp end target data
 
+  !$omp target data map(alloc: h_S, h_N)
   call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC)
 
   nii = CS%niblock
@@ -287,6 +298,7 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
   call meridional_mass_flux(v, h, h_S, h_N, vh, dt, G, GV, US, CS, OBC, &
       pbv%por_face_areaV, nii=nii, nJJB=nJJB)
 
+  !$omp end target data
 end subroutine continuity_3d_fluxes
 
 !> Find the vertical sum of the thickness fluxes from the continuity solver without actually
@@ -320,11 +332,15 @@ subroutine continuity_2d_fluxes(u, v, h, uhbt, vhbt, dt, G, GV, US, CS, OBC, pbv
   real :: h_S(SZI_(G),SZJ_(G),SZK_(GV)) ! South edge thicknesses in the meridional PPM reconstruction [H ~> m or kg m-2]
   real :: h_N(SZI_(G),SZJ_(G),SZK_(GV)) ! North edge thicknesses in the meridional PPM reconstruction [H ~> m or kg m-2]
 
+  !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
   call zonal_BT_mass_flux(u, h, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, pbv%por_face_areaU)
+  !$omp end target data
 
+  !$omp target data map(alloc: h_S, h_N)
   call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC)
   call meridional_BT_mass_flux(v, h, h_S, h_N, vhbt, dt, G, GV, US, CS, OBC, pbv%por_face_areaV)
+  !$omp end target data
 
 end subroutine continuity_2d_fluxes
 
@@ -388,12 +404,19 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
     ! i block size for center and face aligned blocks
   integer :: njj, nJJB
     ! j block size for center and face aligned blocks
+  integer :: i, j, k ! Grid indices for the private velocity snapshots.
 
   ! It might not be necessary to separate the input velocity array from the adjusted velocities,
   ! but it seems safer to do so, even if it might be less efficient.
-  u_in(:,:,:) = u(:,:,:)
-  v_in(:,:,:) = v(:,:,:)
+  !$omp target data map(alloc: u_in, v_in, uh, vh)
+  do concurrent (k=1:GV%ke, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
+    u_in(I,j,k) = u(I,j,k)
+  enddo
 
+  do concurrent (k=1:GV%ke, J=G%JsdB:G%JedB, i=G%isd:G%ied)
+    v_in(i,J,k) = v(i,J,k)
+  enddo
+  !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
 
   nIIB = CS%niblock
@@ -404,7 +427,9 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
   call zonal_mass_flux(u_in, h, h_W, h_E, uh, dt, G, GV, US, CS, OBC, &
                        pbv%por_face_areaU, nIIB, njj, &
                        uhbt=uhbt, visc_rem_u=visc_rem_u, u_cor=u)
+  !$omp end target data
 
+  !$omp target data map(alloc: h_S, h_N)
   call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC)
 
   nii = CS%niblock
@@ -416,6 +441,8 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
                             pbv%por_face_areaV, nii, nJJB, &
                             vhbt=vhbt, visc_rem_v=visc_rem_v, v_cor=v)
 
+  !$omp end target data
+  !$omp end target data
 end subroutine continuity_adjust_vel
 
 
@@ -443,20 +470,16 @@ subroutine continuity_zonal_convergence(h, uh, dt, G, GV, LB, hin, hmin)
 
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
 
-  !$omp target data map(to: G, G%IareaT, uh) map(tofrom: h)
   if (present(hin)) then
-    !$omp target data map(to: hin)
     do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( hin(i,j,k) - dt * G%IareaT(i,j) * (uh(I,j,k) - uh(I-1,j,k)), h_min )
     enddo
-    !$omp end target data
   else
     do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( h(i,j,k) - dt * G%IareaT(i,j) * (uh(I,j,k) - uh(I-1,j,k)), h_min )
     enddo
   endif
 
-  !$omp end target data
   call cpu_clock_end(id_clock_update)
 
 end subroutine continuity_zonal_convergence
@@ -485,20 +508,16 @@ subroutine continuity_merdional_convergence(h, vh, dt, G, GV, LB, hin, hmin)
 
   h_min = 0.0 ; if (present(hmin)) h_min = hmin
 
-  !$omp target data map(to: G, G%IareaT, vh) map(tofrom: h)
   if (present(hin)) then
-    !$omp target data map(to: hin)
     do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( hin(i,j,k) - dt * G%IareaT(i,j) * (vh(i,J,k) - vh(i,J-1,k)), h_min )
     enddo
-    !$omp end target data
   else
     do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( h(i,j,k) - dt * G%IareaT(i,j) * (vh(i,J,k) - vh(i,J-1,k)), h_min )
     enddo
   endif
 
-  !$omp end target data
   call cpu_clock_end(id_clock_update)
 
 end subroutine continuity_merdional_convergence
@@ -535,7 +554,6 @@ subroutine zonal_edge_thickness(h_in, h_W, h_E, G, GV, US, CS, OBC, LB_in)
   nkblock = CS%nkblock
   if (nkblock == 0) nkblock = nz
 
-  !$omp target data map(to: h_in, G, G%mask2dT) map(from: h_W, h_E)
   if (CS%upwind_1st) then
     do concurrent (k=1:nz, j=jsh:jeh, i=ish-1:ieh+1)
       h_W(i,j,k) = h_in(i,j,k) ; h_E(i,j,k) = h_in(i,j,k)
@@ -545,7 +563,6 @@ subroutine zonal_edge_thickness(h_in, h_W, h_E, G, GV, US, CS, OBC, LB_in)
         2.0*GV%Angstrom_H, CS%monotonic, CS%simple_2nd, OBC)
   endif
 
-  !$omp end target data
   call cpu_clock_end(id_clock_reconstruct)
 
 end subroutine zonal_edge_thickness
@@ -582,7 +599,6 @@ subroutine meridional_edge_thickness(h_in, h_S, h_N, G, GV, US, CS, OBC, LB_in)
   nkblock = CS%nkblock
   if (nkblock == 0) nkblock = nz
 
-  !$omp target data map(to: h_in, G, G%mask2dT) map(from: h_S, h_N)
   if (CS%upwind_1st) then
     do concurrent (k=1:nz, j=jsh-1:jeh+1, i=ish:ieh)
       h_S(i,j,k) = h_in(i,j,k) ; h_N(i,j,k) = h_in(i,j,k)
@@ -592,7 +608,6 @@ subroutine meridional_edge_thickness(h_in, h_S, h_N, G, GV, US, CS, OBC, LB_in)
         2.0*GV%Angstrom_H, CS%monotonic, CS%simple_2nd, OBC)
   endif
 
-  !$omp end target data
   call cpu_clock_end(id_clock_reconstruct)
 
 end subroutine meridional_edge_thickness
@@ -681,6 +696,7 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
   integer :: jsb, jeb !< The j-index bounds of the current block.
   integer :: IsbB, IebB !< The I-index bounds of the current block.
   integer :: jje, IIe !< The block-local j- and I-index end bounds.
+  integer :: nteams
 
   call cpu_clock_begin(id_clock_correct)
 
@@ -695,13 +711,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     local_open_BC = OBC%open_u_BCs_exist_globally
   endif ; endif
 
-  !$omp target data map(to: u, h_in, h_W, h_E, por_face_areaU, G, G%IareaT, G%dy_Cu, G%IdxT, &
-  !$omp   G%dxCu, G%dxT, G%mask2dCu, G%areaT, GV, CS, uhbt, visc_rem_u) &
-  !$omp   map(tofrom: uh, u_cor, du_cor)
-  if (set_BT_cont) then
-    !$omp target enter data map(to: BT_cont, BT_cont%FA_u_W0, BT_cont%FA_u_WW, BT_cont%FA_u_E0, &
-    !$omp   BT_cont%FA_u_EE, BT_cont%uBT_WW, BT_cont%uBT_EE)
-  endif
   !$omp target update from(u, h_in, h_W, h_E) if (local_open_BC .or. local_specified_BC)
 
   if (present(du_cor)) then
@@ -1071,12 +1080,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
   endif ; endif
   !$omp end target data
 
-  if (set_BT_cont) then
-    !$omp target exit data map(from: BT_cont%FA_u_W0, BT_cont%FA_u_WW, BT_cont%FA_u_E0, &
-    !$omp   BT_cont%FA_u_EE, BT_cont%uBT_WW, BT_cont%uBT_EE) map(release: BT_cont)
-  endif
-  !$omp end target data
-
   call cpu_clock_end(id_clock_correct)
 
 end subroutine zonal_mass_flux
@@ -1128,10 +1131,7 @@ subroutine zonal_BT_mass_flux(u, h_in, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, p
 
   vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
 
-  !$omp target data map(to: u, h_in, h_W, h_E, vol_CFL, h_marg_min, dt) &
-  !$omp   map(to: por_face_areaU, G, G%IareaT, G%dy_Cu, G%IdxT) &
-  !$omp   map(from: uhbt) &
-  !$omp   map(alloc: uh, duhdu)
+  !$omp target data map(to: vol_CFL, h_marg_min, dt) map(alloc: uh, duhdu)
 
   do concurrent (j=G%jsd:G%jed, I=G%IsdB:G%IedB)
     uhbt(I,j) = 0.0
@@ -1146,6 +1146,7 @@ subroutine zonal_BT_mass_flux(u, h_in, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, p
           vol_CFL, por_face_areaU(I,j,k), h_marg_min)
     enddo
   else
+    !$omp target update from(h_W, h_E)
     do j=jsh,jeh
       ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
       OBC_in_row = .false.
@@ -1371,13 +1372,9 @@ subroutine zonal_flux_thickness(u, h, h_W, h_E, h_u, dt, G, GV, US, LB, vol_CFL,
   real :: curv_3 ! A measure of the thickness curvature over a grid length [H ~> m or kg m-2]
   logical :: local_open_BC
   integer :: i, j, k, ish, ieh, jsh, jeh, nz, n
-  integer :: js_obc, je_obc
+  integer :: js_obc, je_obc ! Meridional bounds of the current host-selected OBC segment.
   real :: dh
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
-
-  !$omp target data map(to: u, h, h_W, h_E) &
-  !$omp   map(to: por_face_areaU, G, G%IareaT, G%dy_Cu, G%IdxT, visc_rem_u) &
-  !$omp   map(tofrom: h_u)
 
   do concurrent (k=1:nz, j=jsh:jeh, I=ish-1:ieh) DO_LOCALITY(local(CFL,curv_3,dh))
     if (u(I,j,k) > 0.0) then
@@ -1449,7 +1446,6 @@ subroutine zonal_flux_thickness(u, h, h_W, h_E, h_u, dt, G, GV, US, LB, vol_CFL,
       endif
     enddo
   endif
-  !$omp end target data
 end subroutine zonal_flux_thickness
 
 !> Returns the barotropic velocity adjustment that gives the
@@ -1990,6 +1986,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
   logical :: simple_OBC_pt(nii,nJJB) ! Indicates points with specified transport OBCs
   type(OBC_segment_type), pointer :: segment => NULL()
   integer :: isb, ieb, JsbB, JebB, ii, JJ, iie, JJe
+  integer :: nteams
 
   call cpu_clock_begin(id_clock_correct)
 
@@ -2004,13 +2001,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     local_open_BC = OBC%open_v_BCs_exist_globally
   endif ; endif
 
-  !$omp target data map(to: v, h_in, h_S, h_N, por_face_areaV, G, G%IareaT, G%dx_Cv, G%IdyT, &
-  !$omp   G%dyCv, G%dyT, G%mask2dCv, G%areaT, GV, CS, vhbt, visc_rem_v) &
-  !$omp   map(tofrom: vh, v_cor, dv_cor)
-  if (set_BT_cont) then
-    !$omp target enter data map(to: BT_cont, BT_cont%FA_v_S0, BT_cont%FA_v_SS, BT_cont%FA_v_N0, &
-    !$omp   BT_cont%FA_v_NN, BT_cont%vBT_SS, BT_cont%vBT_NN)
-  endif
   !$omp target update from(v, h_in, h_S, h_N) if (local_open_BC .or. local_specified_BC)
 
   if (present(dv_cor)) then
@@ -2379,12 +2369,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
   endif ; endif
   !$omp end target data
 
-  if (set_BT_cont) then
-    !$omp target exit data map(from: BT_cont%FA_v_S0, BT_cont%FA_v_SS, BT_cont%FA_v_N0, &
-    !$omp   BT_cont%FA_v_NN, BT_cont%vBT_SS, BT_cont%vBT_NN) map(release: BT_cont)
-  endif
-  !$omp end target data
-
   call cpu_clock_end(id_clock_correct)
 
 end subroutine meridional_mass_flux
@@ -2435,12 +2419,7 @@ subroutine meridional_BT_mass_flux(v, h_in, h_S, h_N, vhbt, dt, G, GV, US, CS, O
   endif
 
   vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
-
-  !$omp target data map(to: v, h_in, h_S, h_N, vol_CFL, h_marg_min, dt) &
-  !$omp   map(to: por_face_areaV, G, G%IareaT, G%dx_Cv, G%IdyT) &
-  !$omp   map(from: vhbt) &
-  !$omp   map(alloc: vh, dvhdv)
-
+  !$omp target data map(to: vol_CFL, h_marg_min, dt) map(alloc: vh, dvhdv)
   do concurrent (J=G%JsdB:G%JedB, i=G%isd:G%ied)
     vhbt(i,J) = 0.0
   enddo
@@ -2454,6 +2433,7 @@ subroutine meridional_BT_mass_flux(v, h_in, h_S, h_N, vhbt, dt, G, GV, US, CS, O
           vol_CFL, por_face_areaV(i,J,k), h_marg_min)
     enddo
   else
+  !$omp target update from(h_S, h_N)
     do J=jsh-1,jeh
       ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
       OBC_in_row = .false.
@@ -2537,11 +2517,10 @@ subroutine meridional_flux_thickness(v, h, h_S, h_N, h_v, dt, G, GV, US, LB, vol
   real :: h_marg ! The marginal thickness of a flux [H ~> m or kg m-2].
   logical :: local_open_BC
   integer :: i, j, k, ish, ieh, jsh, jeh, n, nz
-  integer :: is_obc, ie_obc
+  integer :: is_obc, ie_obc ! Zonal bounds of the current host-selected OBC segment.
   real :: dh
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
 
-  !$omp target data map(to: v, h, h_S, h_N, por_face_areaV, G, G%IareaT, G%dx_Cv, G%IdyT, visc_rem_v) map(tofrom: h_v)
   do concurrent (k=1:nz, J=jsh-1:jeh, i=ish:ieh) DO_LOCALITY(local(CFL,curv_3,dh))
     if (v(i,J,k) > 0.0) then
       if (vol_CFL) then ; CFL = (v(i,J,k) * dt) * (G%dx_Cv(i,J) * G%IareaT(i,j))
@@ -2614,7 +2593,6 @@ subroutine meridional_flux_thickness(v, h, h_S, h_N, h_v, dt, G, GV, US, LB, vol
     enddo
   endif
 
-  !$omp end target data
 end subroutine meridional_flux_thickness
 
 
@@ -2922,10 +2900,8 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
   min_visc_rem = 0.1 ; CFL_min = 1e-6
   vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
 
-  !$omp target data map(alloc: dv0, zeros, dvL, dvR, dv_CFL) &
-  !$omp   map(alloc: FAmt_L, FAmt_R, FAmt_0, vhtot_L, vhtot_R) &
-  !$omp   map(to: vol_CFL, h_marg_min, dt)
-
+  !$omp target data map(alloc: dv0, zeros, dvL, dvR, dv_CFL, FAmt_L, FAmt_R, FAmt_0, vhtot_L, vhtot_R) &
+  !$omp map(to: vol_CFL, h_marg_min, dt)
   ! Diagnose the zero-transport correction, dv0.
   do concurrent (JJ=1:JJe, ii=1:iie)
     zeros(ii,JJ) = 0.0
@@ -3097,7 +3073,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
     slp ! The slopes per grid point in a k block [H ~> m or kg m-2]
   real, parameter :: oneSixth = 1./6.  ! [nondim]
   real :: h_ip1, h_im1 ! Neighboring thicknesses or sensibly extrapolated values [H ~> m or kg m-2]
-  integer :: js_obc, je_obc
+  integer :: js_obc, je_obc ! Meridional bounds of the current host-selected OBC segment.
   real :: dMx, dMn     ! The difference between the local thickness and the maximum (dMx) or
                        ! minimum (dMn) of the surrounding values [H ~> m or kg m-2]
   character(len=256) :: mesg
@@ -3285,7 +3261,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
     slp ! The slopes per grid point in a k block [H ~> m or kg m-2]
   real, parameter :: oneSixth = 1./6.      ! [nondim]
   real :: h_jp1, h_jm1 ! Neighboring thicknesses or sensibly extrapolated values [H ~> m or kg m-2]
-  integer :: is_obc, ie_obc
+  integer :: is_obc, ie_obc ! Zonal bounds of the current host-selected OBC segment.
   real :: dMx, dMn     ! The difference between the local thickness and the maximum (dMx) or
                        ! minimum (dMn) of the surrounding values [H ~> m or kg m-2]
   character(len=256) :: mesg

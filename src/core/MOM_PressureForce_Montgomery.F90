@@ -575,7 +575,14 @@ subroutine PressureForce_Mont_Bouss(h, tv, PFu, PFv, G, GV, US, CS, p_atm, pbce,
   endif ! use_EOS
 
   if (present(pbce)) then
+    if (use_EOS) then
     call Set_pbce_Bouss(e, tv_tmp, G, GV, US, CS%Rho0, CS%GFS_scale, pbce, rho_star)
+    else
+      !$omp target data map(to: e, pbce)
+      call Set_pbce_Bouss(e, tv_tmp, G, GV, US, CS%Rho0, CS%GFS_scale, pbce, rho_star)
+      !$omp target update from(pbce)
+      !$omp end target data
+    endif
   endif
 
 !    Calculate the pressure force. On a Cartesian grid,
@@ -734,7 +741,7 @@ subroutine Set_pbce_Bouss(e, tv, G, GV, US, Rho0, GFS_scale, pbce, rho_star)
       enddo ! end of j loop
     endif
   else
-    !$omp target data map(to: GV, GV%g_prime, e) map(tofrom: pbce) map(alloc: Ihtot_h)
+    !$omp target data map(alloc: Ihtot_h)
     do concurrent (j=Jsq:Jeq+1)
       do concurrent (i=Isq:Ieq+1)
         Ihtot_h(i,j) = 1. / ((e(i,j,1) - e(i,j,nz+1)) + dz_neglect)

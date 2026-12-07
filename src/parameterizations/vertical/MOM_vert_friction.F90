@@ -219,7 +219,7 @@ subroutine vertFPmix(ui, vi, uold, vold, hbl_h, h, forces, dt, lpost, Cemp_NL, G
   real,                    intent(in) :: Cemp_NL !< empirical coefficient of non-local momentum mixing [nondim]
   logical,                 intent(in) :: lpost   !< Compute and make available FPMix diagnostics
   type(unit_scale_type),   intent(in) :: US      !< A dimensional unit scaling type
-  type(vertvisc_CS),       pointer    :: CS      !< Vertical viscosity control structure
+  type(vertvisc_CS),       intent(inout) :: CS   !< Vertical viscosity control structure
   type(ocean_OBC_type),    pointer    :: OBC     !< Open boundary condition structure
   type(wave_parameters_CS), &
                    optional, pointer  :: Waves   !< Container for wave/Stokes information
@@ -561,8 +561,10 @@ end subroutine find_coupling_coef_gl90
 !! $r_k$ is a Rayleigh drag term due to channel drag.
 !! There is an additional stress term on the right-hand side
 !! if DIRECT_STRESS is true, applied to the surface layer.
+!! Callers provide device-current u, v and h and own their mapping lifetimes.
+!! Host-facing callers also publish the resulting velocities at their boundary.
 subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
-                    taux_bot, tauy_bot, fpmix, Waves)
+                    taux_bot, tauy_bot, fpmix, Waves, return_bottom_stress)
   type(ocean_grid_type),   intent(in)    :: G      !< Ocean grid structure
   type(verticalGrid_type), intent(in)    :: GV     !< Ocean vertical grid structure
   type(unit_scale_type),   intent(in)    :: US     !< A dimensional unit scaling type
@@ -579,7 +581,7 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   type(accel_diag_ptrs), intent(inout)   :: ADp    !< Accelerations in the momentum
                                                    !! equations for diagnostics
   type(cont_diag_ptrs),  intent(inout)   :: CDp    !< Continuity equation terms
-  type(vertvisc_CS),     pointer         :: CS     !< Vertical viscosity control structure
+  type(vertvisc_CS),     intent(inout)   :: CS     !< Vertical viscosity control structure
   real, dimension(SZIB_(G),SZJ_(G)), &
                    optional, intent(out) :: taux_bot !< Zonal bottom stress from ocean to
                                                      !! rock [R L Z T-2 ~> Pa]
@@ -589,6 +591,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   logical,         optional, intent(in)  :: fpmix !< fpmix along Eulerian shear
   type(wave_parameters_CS), &
                    optional, pointer     :: Waves !< Container for wave/Stokes information
+  logical, optional, intent(in) :: return_bottom_stress !< If false, leave bottom stresses on device
+                                                      !! except for requested diagnostics. Default true.
 
   ! Fields from forces used in this subroutine:
   !   taux: Zonal wind stress [R L Z T-2 ~> Pa].
@@ -623,6 +627,7 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
 
   logical :: DoStokesMixing
   logical :: lfpmix
+  logical :: host_bottom_stress ! Whether the caller needs host bottom stresses.
 
   integer :: i, j, k, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz, n
   integer :: nIIB, njj, nii, nJJB ! Resolved horizontal block sizes at u- and v-points
@@ -630,33 +635,8 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB ; nz = GV%ke
 
-  if (.not.associated(CS)) call MOM_error(FATAL,"MOM_vert_friction(visc): "// &
-         "Module must be initialized before it is used.")
-
   if (.not.CS%initialized) call MOM_error(FATAL,"MOM_vert_friction(visc): "// &
          "Module must be initialized before it is used.")
-
-  !$omp target data map(tofrom: u, v) map(to: h, G, GV, CS, forces, visc, ADp, &
-  !$omp   G%mask2dCu, G%mask2dCv, G%areaCu, G%areaCv, G%IareaT, forces%taux, forces%tauy, &
-  !$omp   CS%a_u, CS%a_v, CS%a_u_gl90, CS%a_v_gl90, CS%h_u, CS%h_v)
-  !$omp target enter data map(to: ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
-  !$omp target enter data map(to: ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
-  !$omp target enter data map(to: ADp%du_dt_str) if (associated(ADp%du_dt_str))
-  !$omp target enter data map(to: ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
-  !$omp target enter data map(to: ADp%dv_dt_visc_gl90) if (associated(ADp%dv_dt_visc_gl90))
-  !$omp target enter data map(to: ADp%dv_dt_str) if (associated(ADp%dv_dt_str))
-  !$omp target enter data map(to: visc%taux_shelf) if (allocated(visc%taux_shelf))
-  !$omp target enter data map(to: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
-  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
-  !$omp target enter data map(to: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
-  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
-  !$omp target enter data map(to: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
-  if (present(taux_bot)) then
-    !$omp target enter data map(to: taux_bot)
-  endif
-  if (present(tauy_bot)) then
-    !$omp target enter data map(to: tauy_bot)
-  endif
 
   if (CS%id_GLwork > 0) then
     allocate(KE_u(G%IsdB:G%IedB,G%jsd:G%jed,GV%ke))
@@ -695,6 +675,9 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   endif
   lfpmix = .false.
   if ( present(fpmix) ) lfpmix = fpmix
+  host_bottom_stress = .true.
+  if (present(return_bottom_stress)) host_bottom_stress = return_bottom_stress
+
   !   Update the zonal velocity component using a modification of a standard
   ! tridiagonal solver.
 
@@ -973,30 +956,29 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     !$omp target exit data map(release: KE_u, KE_v, KE_term)
   endif
 
-  !$omp target exit data map(release: surface_stress)
-  !$omp target exit data map(from: ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
-  !$omp target exit data map(from: ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
-  !$omp target exit data map(from: ADp%du_dt_str) if (associated(ADp%du_dt_str))
-  !$omp target exit data map(from: ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
-  !$omp target exit data map(from: ADp%dv_dt_visc_gl90) if (associated(ADp%dv_dt_visc_gl90))
-  !$omp target exit data map(from: ADp%dv_dt_str) if (associated(ADp%dv_dt_str))
-  !$omp target exit data map(from: visc%taux_shelf) if (allocated(visc%taux_shelf))
-  !$omp target exit data map(from: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
-  !$omp target exit data map(release: visc%Ray_u) if (allocated(visc%Ray_u))
-  !$omp target exit data map(release: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
-  !$omp target exit data map(release: visc%Ray_v) if (allocated(visc%Ray_v))
-  !$omp target exit data map(release: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
+  !$omp target update from(ADp%du_dt_visc) if (associated(ADp%du_dt_visc))
+  !$omp target update from(ADp%dv_dt_visc) if (associated(ADp%dv_dt_visc))
+  !$omp target update from(ADp%du_dt_visc_gl90) if (associated(ADp%du_dt_visc_gl90))
+  !$omp target update from(ADp%dv_dt_visc_gl90) if (associated(ADp%dv_dt_visc_gl90))
+  !$omp target update from(ADp%du_dt_str) if (associated(ADp%du_dt_str))
+  !$omp target update from(ADp%dv_dt_str) if (associated(ADp%dv_dt_str))
   if (present(taux_bot)) then
-    !$omp target exit data map(from: taux_bot)
+    !$omp target update from(taux_bot) if (host_bottom_stress .or. (query_averaging_enabled(CS%diag) .and. &
+    !$omp   (CS%id_taux_bot > 0)))
   endif
   if (present(tauy_bot)) then
-    !$omp target exit data map(from: tauy_bot)
+    !$omp target update from(tauy_bot) if (host_bottom_stress .or. (query_averaging_enabled(CS%diag) .and. &
+    !$omp   (CS%id_tauy_bot > 0)))
   endif
+  !$omp target update from(visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target update from(visc%tauy_shelf) if (allocated(visc%tauy_shelf))
+  !$omp target exit data map(release: surface_stress)
+
   call vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS)
-  !$omp end target data
 
   ! Here the velocities associated with open boundary conditions are applied.
   if (associated(OBC)) then
+    !$omp target update from(u, v)
     do n=1,OBC%number_of_segments
       if (OBC%segment(n)%specified) then
         if (OBC%segment(n)%is_N_or_S) then
@@ -1012,6 +994,7 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
         endif
       endif
     enddo
+    !$omp target update to(u, v)
   endif
 
   ! Offer diagnostic fields for averaging.
@@ -1562,14 +1545,11 @@ subroutine vertvisc_remnant(visc, visc_rem_u, visc_rem_v, dt, G, GV, US, CS)
                                               !! viscosity is applied in the meridional direction [nondim]
   real,                  intent(in)    :: dt  !< Time increment [T ~> s]
   type(unit_scale_type), intent(in)    :: US  !< A dimensional unit scaling type
-  type(vertvisc_CS),     pointer       :: CS  !< Vertical viscosity control structure
+  type(vertvisc_CS),     intent(in)    :: CS  !< Vertical viscosity control structure
 
   ! Local variables
 
   integer :: nIIB, njj, nii, nJJB ! Resolved horizontal block sizes at u- and v-points.
-
-  if (.not.associated(CS)) call MOM_error(FATAL,"MOM_vert_friction(visc): "// &
-         "Module must be initialized before it is used.")
 
   if (.not.CS%initialized) call MOM_error(FATAL,"MOM_vert_friction(remnant): "// &
          "Module must be initialized before it is used.")
@@ -1580,10 +1560,6 @@ subroutine vertvisc_remnant(visc, visc_rem_u, visc_rem_v, dt, G, GV, US, CS)
   if (nIIB == 0) nIIB = G%IecB - G%IscB + 1
   njj = CS%njblock
   if (njj == 0) njj = G%jec - G%jsc + 1
-  !$omp target data map(to: G, G%mask2dCu, G%mask2dCv, CS, CS%a_u, CS%a_v, CS%h_u, CS%h_v, visc) &
-  !$omp   map(tofrom: visc_rem_u, visc_rem_v)
-  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
-  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
   call vertvisc_remnant_u(visc_rem_u, visc, dt, G, GV, CS, nIIB, njj)
 
   ! Now find the meridional viscous remnant using the robust tridiagonal solver.
@@ -1594,11 +1570,8 @@ subroutine vertvisc_remnant(visc, visc_rem_u, visc_rem_v, dt, G, GV, US, CS)
   if (nJJB == 0) nJJB = G%JecB - G%JscB + 1
   call vertvisc_remnant_v(visc_rem_v, visc, dt, G, GV, CS, nii, nJJB)
 
-  !$omp target exit data map(release: visc%Ray_u) if (allocated(visc%Ray_u))
-  !$omp target exit data map(release: visc%Ray_v) if (allocated(visc%Ray_v))
-  !$omp end target data
-
   if (CS%debug) then
+    !$omp target update from(visc_rem_u, visc_rem_v)
     call uvchksum("visc_rem_[uv]", visc_rem_u, visc_rem_v, G%HI, haloshift=0, &
                   scalar_pair=.true.)
   endif
@@ -1846,35 +1819,21 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
   if ((allocated(visc%taux_shelf) .or. associated(forces%frac_shelf_u)) .and. &
       .not.associated(CS%a1_shelf_u)) then
     allocate(CS%a1_shelf_u(G%IsdB:G%IedB,G%jsd:G%jed), source=0.0)
+    !$omp target enter data map(to: CS%a1_shelf_u)
   endif
   if ((allocated(visc%tauy_shelf) .or. associated(forces%frac_shelf_v)) .and. &
       .not.associated(CS%a1_shelf_v)) then
     allocate(CS%a1_shelf_v(G%isd:G%ied,G%JsdB:G%JedB), source=0.0)
+    !$omp target enter data map(to: CS%a1_shelf_v)
   endif
 
-  call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
-  !$omp target data map(to: u, v, h, dz, Ustar_2d, G, GV, US, CS, visc, forces, tv, VarMix) &
-  !$omp   map(to: G%bathyT, G%CoriolisBu, G%mask2dCu, G%mask2dCv, GV%g_prime) &
-  !$omp   map(tofrom: CS%h_u, CS%h_v, CS%a_u, CS%a_v, CS%a_u_gl90, CS%a_v_gl90)
-  !$omp target enter data map(to: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
-  !$omp target enter data map(to: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
-  !$omp target enter data map(to: CS%kappa_gl90_2d) if (allocated(CS%kappa_gl90_2d))
-  !$omp target enter data map(to: VarMix%kdgl90_struct) if (allocated(VarMix%kdgl90_struct))
-  !$omp target enter data map(to: tv%SpV_avg) if (allocated(tv%SpV_avg))
   !$omp target enter data map(to: forces%frac_shelf_u) if (associated(forces%frac_shelf_u))
   !$omp target enter data map(to: forces%frac_shelf_v) if (associated(forces%frac_shelf_v))
-  !$omp target enter data map(to: visc%Kv_shear) if (associated(visc%Kv_shear))
-  !$omp target enter data map(to: visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
-  !$omp target enter data map(to: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
-  !$omp target enter data map(to: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
-  !$omp target enter data map(to: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
-  !$omp target enter data map(to: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
-  !$omp target enter data map(to: visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
-  !$omp target enter data map(to: visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
-  !$omp target enter data map(to: visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))
-  !$omp target enter data map(to: visc%tbl_thick_shelf_v) if (allocated(visc%tbl_thick_shelf_v))
-  !$omp target enter data map(to: visc%Kv_tbl_shelf_u) if (allocated(visc%Kv_tbl_shelf_u))
-  !$omp target enter data map(to: visc%Kv_tbl_shelf_v) if (allocated(visc%Kv_tbl_shelf_v))
+
+  !$omp target enter data map(alloc: Ustar_2d)
+  call find_ustar(forces, tv, Ustar_2d, G, GV, US, halo=1)
+  !$omp target update to(visc%Kv_shear) if (associated(visc%Kv_shear))
+  !$omp target update to(visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
   if (associated(OBC)) then
     !$omp target enter data map(to: OBC)
     !$omp target enter data map(to: OBC%segnum_u, OBC%segnum_v)
@@ -1909,26 +1868,16 @@ subroutine vertvisc_coef(u, v, h, dz, forces, visc, tv, dt, G, GV, US, CS, OBC, 
     !$omp target exit data map(release: OBC%segnum_u, OBC%segnum_v)
     !$omp target exit data map(release: OBC)
   endif
-  !$omp target exit data map(release: visc%Kv_tbl_shelf_v) if (allocated(visc%Kv_tbl_shelf_v))
-  !$omp target exit data map(release: visc%Kv_tbl_shelf_u) if (allocated(visc%Kv_tbl_shelf_u))
-  !$omp target exit data map(release: visc%tbl_thick_shelf_v) if (allocated(visc%tbl_thick_shelf_v))
-  !$omp target exit data map(release: visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))
-  !$omp target exit data map(release: visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
-  !$omp target exit data map(release: visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
-  !$omp target exit data map(release: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
-  !$omp target exit data map(release: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
-  !$omp target exit data map(release: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
-  !$omp target exit data map(release: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
-  !$omp target exit data map(release: visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
-  !$omp target exit data map(release: visc%Kv_shear) if (associated(visc%Kv_shear))
   !$omp target exit data map(release: forces%frac_shelf_v) if (associated(forces%frac_shelf_v))
   !$omp target exit data map(release: forces%frac_shelf_u) if (associated(forces%frac_shelf_u))
-  !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target exit data map(release: VarMix%kdgl90_struct) if (allocated(VarMix%kdgl90_struct))
-  !$omp target exit data map(release: CS%kappa_gl90_2d) if (allocated(CS%kappa_gl90_2d))
-  !$omp target exit data map(from: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
-  !$omp target exit data map(from: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
-  !$omp end target data
+  !$omp target exit data map(release: Ustar_2d)
+
+  !$omp target update from(CS%h_u) if (CS%debug .or. (CS%id_h_u > 0))
+  !$omp target update from(CS%h_v) if (CS%debug .or. (CS%id_h_v > 0))
+  !$omp target update from(CS%a_u) if (CS%debug .or. (CS%id_au_vv > 0))
+  !$omp target update from(CS%a_v) if (CS%debug .or. (CS%id_av_vv > 0))
+  !$omp target update from(CS%a_u_gl90) if (CS%id_au_gl90_vv > 0)
+  !$omp target update from(CS%a_v_gl90) if (CS%id_av_gl90_vv > 0)
 
   if (CS%debug) then
     call uvchksum("vertvisc_coef h_[uv]", CS%h_u, CS%h_v, G%HI, haloshift=0, &
@@ -3536,7 +3485,7 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
   type(mech_forcing),      intent(in)    :: forces !< A structure with the driving mechanical forces
   type(vertvisc_type),     intent(in)    :: visc   !< Viscosities and bottom drag
   real,                    intent(in)    :: dt     !< Time increment [T ~> s]
-  type(vertvisc_CS),       pointer       :: CS     !< Vertical viscosity control structure
+  type(vertvisc_CS),       intent(inout) :: CS     !< Vertical viscosity control structure
 
   ! Local variables
   real :: CFL              ! The local CFL number [nondim]
@@ -3560,8 +3509,7 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
 
   H_report = 3.0 * GV%Angstrom_H
 
-  !$omp target data map(tofrom: u, v) map(to: G, US, CS, G%areaT, G%IareaT, G%dy_Cu, G%dx_Cv, CS%h_u, CS%h_v) &
-  !$omp   map(alloc: dowrite, trunc_col, vel_report, u_old, v_old)
+  !$omp target enter data map(alloc: dowrite, trunc_col, vel_report, u_old, v_old)
 
   nIIB = CS%niblock
   if (nIIB == 0) nIIB = Ieq - Isq + 1
@@ -3646,7 +3594,7 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
     CS%ntrunc = CS%ntrunc + ntrunc
 
     if (do_any_write) then
-      !$omp target update from(u_old, vel_report, dowrite)
+      !$omp target update from(u_old, vel_report, dowrite, CS%a_u, CS%h_u)
       do j=js,je ; do I=Isq,Ieq ; if (dowrite(I,j)) then
         ! Call a diagnostic reporting subroutines are called if unphysically large values are found.
         call write_u_accel(I, j, u_old, h, ADp, CDp, dt, G, GV, US, CS%PointAccel_CSp, &
@@ -3761,7 +3709,7 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
     CS%ntrunc = CS%ntrunc + ntrunc
 
     if (do_any_write) then
-      !$omp target update from(v_old, vel_report, dowrite)
+      !$omp target update from(v_old, vel_report, dowrite, CS%a_v, CS%h_v)
       do J=Jsq,Jeq ; do i=is,ie ; if (dowrite(i,J)) then
         ! Call a diagnostic reporting subroutines are called if unphysically
         ! large values are found.
@@ -3797,7 +3745,7 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
     CS%ntrunc = CS%ntrunc + ntrunc
   endif
 
-  !$omp end target data
+  !$omp target exit data map(release: u_old, v_old, dowrite, trunc_col, vel_report)
 end subroutine vertvisc_limit_vel
 
 
@@ -4307,6 +4255,11 @@ subroutine vertvisc_init(MIS, Time, G, GV, US, param_file, diag, ADp, dirs, &
   if ((len_trim(CS%u_trunc_file) > 0) .or. (len_trim(CS%v_trunc_file) > 0)) &
     call PointAccel_init(MIS, Time, G, param_file, diag, dirs, CS%PointAccel_CSp)
 
+  !$omp target enter data map(to: CS)
+  !$omp target enter data map(to: CS%a_u, CS%a_v, CS%h_u, CS%h_v)
+  !$omp target enter data map(to: CS%a_u_gl90, CS%a_v_gl90)
+  !$omp target enter data map(to: CS%kappa_gl90_2d) if (allocated(CS%kappa_gl90_2d))
+
 end subroutine vertvisc_init
 
 !> Update the CFL truncation value as a function of time.
@@ -4314,7 +4267,7 @@ end subroutine vertvisc_init
 !! value of Time as the beginning of the ramp period.
 subroutine updateCFLtruncationValue(Time, CS, US, activate)
   type(time_type), target, intent(in)    :: Time     !< Current model time
-  type(vertvisc_CS),       pointer       :: CS       !< Vertical viscosity control structure
+  type(vertvisc_CS),       intent(inout) :: CS       !< Vertical viscosity control structure
   type(unit_scale_type),   intent(in)    :: US       !< A dimensional unit scaling type
   logical, optional,       intent(in)    :: activate !< Specify whether to record the value of
                                                      !! Time as the beginning of the ramp period
@@ -4346,6 +4299,7 @@ subroutine updateCFLtruncationValue(Time, CS, US, activate)
     wghtA = 1. - ( (1. - wghtA)**2 ) ! Convert linear profile to inverted parabolic profile
     CS%CFL_trunc = CS%CFL_truncS + wghtA * ( CS%CFL_truncE - CS%CFL_truncS )
   endif
+  !$omp target update to(CS%CFL_trunc)
   write(msg(1:12),'(es12.3)') CS%CFL_trunc
   call MOM_error(NOTE, "MOM_vert_friction: updateCFLtruncationValue set CFL limit to "//trim(msg))
 end subroutine updateCFLtruncationValue
@@ -4357,6 +4311,13 @@ subroutine vertvisc_end(CS)
 
   if ((len_trim(CS%u_trunc_file) > 0) .or. (len_trim(CS%v_trunc_file) > 0)) &
     deallocate(CS%PointAccel_CSp)
+
+  !$omp target exit data map(release: CS%a_u, CS%a_v, CS%h_u, CS%h_v)
+  !$omp target exit data map(release: CS%a_u_gl90, CS%a_v_gl90)
+  !$omp target exit data map(release: CS%a1_shelf_u) if (associated(CS%a1_shelf_u))
+  !$omp target exit data map(release: CS%a1_shelf_v) if (associated(CS%a1_shelf_v))
+  !$omp target exit data map(release: CS%kappa_gl90_2d) if (allocated(CS%kappa_gl90_2d))
+  !$omp target exit data map(release: CS)
 
   DEALLOC_(CS%a_u) ; DEALLOC_(CS%h_u)
   DEALLOC_(CS%a_v) ; DEALLOC_(CS%h_v)

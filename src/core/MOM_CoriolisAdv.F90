@@ -186,11 +186,7 @@ subroutine CorAdCalc(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, pbv, Wav
   endif
 
   ! Preserve untouched halo values.
-  !$omp target data map(to: u, v, h, uh, vh, AD, CS, G, GV, US) map(tofrom: CAu, CAv) &
-  !$omp   map(to: G%areaCu, G%areaCv, G%areaT, G%IareaBu, G%IareaT, G%CoriolisBu) &
-  !$omp   map(to: G%dxBu, G%dxCu, G%dx_Cv, G%dyBu, G%dyCv, G%dy_Cu) &
-  !$omp   map(to: G%IdxCu, G%IdxCv, G%IdyCu, G%IdyCv, G%IdxCu_OBCmask, G%IdyCv_OBCmask) &
-  !$omp   map(to: G%mask2dBu, G%mask2dCu, G%mask2dCv, G%mask2dT)
+  !$omp target data map(to: u, v, h, uh, vh, AD) map(tofrom: CAu, CAv)
   call CorAdCalc_block(u, v, h, uh, vh, CAu, CAv, OBC, AD, G, GV, US, CS, nkk, pbv, Waves)
   !$omp end target data
 
@@ -2419,6 +2415,7 @@ subroutine CoriolisAdv_init(Time, G, GV, US, param_file, diag, AD, CS)
     call safe_alloc_ptr(AD%diag_hv, isd, ied, JsdB, JedB, nz)
   endif
 
+  !$omp target update to(CS)
 end subroutine CoriolisAdv_init
 
 !> Destructor for coriolisadv_cs

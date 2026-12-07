@@ -331,6 +331,9 @@ subroutine step_forward_MEKE(MEKE, h, SN_u, SN_v, visc, dt, G, GV, US, CS, hu, h
 
     ! Calculate drag_rate_visc(i,j) which accounts for the model bottom mean flow
     if (CS%visc_drag .and. allocated(visc%Kv_bbl_u) .and. allocated(visc%Kv_bbl_v)) then
+      !$omp target update from(visc%Kv_bbl_u, visc%Kv_bbl_v, &
+      !$omp   visc%bbl_thick_u, visc%bbl_thick_v)
+
       !$OMP parallel do default(shared)
       do j=js,je ; do I=is-1,ie
         drag_vel_u(I,j) = 0.0
@@ -1875,8 +1878,10 @@ subroutine ML_MEKE_calculate_features(G, GV, US, CS, Rd_dx_h, u, v, tv, h, dt, f
     h_u(I,j,k) = 0.5*(h(i,j,k)*G%mask2dT(i,j) + h(i+1,j,k)*G%mask2dT(i+1,j)) + GV%Angstrom_H
     h_v(i,J,k) = 0.5*(h(i,j,k)*G%mask2dT(i,j) + h(i,j+1,k)*G%mask2dT(i,j+1)) + GV%Angstrom_H
   enddo ; enddo ; enddo
-  !$omp target data map(always, to: h) map(tofrom: e)
+
+  !$omp target data map(always, to: h) map(alloc: e)
   call find_eta(h, tv, G, GV, US, e, halo_size=2)
+  !$omp target update from(e)
   !$omp end target data
   ! Note the hard-coded dimenisional constant in the following line.
   call calc_isoneutral_slopes(G, GV, US, h, e, tv, dt*1.e-7*GV%m2_s_to_HZ_T, .false., slope_x, slope_y)

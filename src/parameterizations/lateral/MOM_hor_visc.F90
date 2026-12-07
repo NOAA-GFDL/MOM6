@@ -15,6 +15,7 @@ use MOM_diag_mediator,         only : post_product_v, post_product_sum_v
 use MOM_diag_mediator,         only : diag_ctrl, time_type
 use MOM_domains,               only : pass_var, CORNER, pass_vector, AGRID, BGRID_NE
 use MOM_domains,               only : To_All, Scalar_Pair
+use MOM_domains,               only : group_pass_type, create_group_pass, do_group_pass, group_pass_offload_supported
 use MOM_error_handler,         only : MOM_error, FATAL, WARNING, is_root_pe
 use MOM_file_parser,           only : get_param, log_version, param_file_type
 use MOM_grid,                  only : ocean_grid_type
@@ -40,6 +41,7 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public horizontal_viscosity, hor_visc_init, hor_visc_end, hor_visc_vel_stencil
+public hor_visc_uses_host_state
 
 !> Control structure for horizontal viscosity
 type, public :: hor_visc_CS ; private
@@ -140,6 +142,8 @@ type, public :: hor_visc_CS ; private
                              !! limit grid Reynolds number [L4 T-1 ~> m4 s-1]
   logical :: use_cont_thick  !< If true, thickness at velocity points adopts h[uv] in BT_cont from continuity solver.
   logical :: use_cont_thick_bug  !< If true, retain an answer-changing bug for thickness at velocity points.
+  type(group_pass_type) :: pass_cont_huv
+    !< Blocking scalar-pair halo exchange for device continuity effective thickness.
   type(ZB2020_CS) :: ZB2020  !< Zanna-Bolton 2020 control structure.
   logical :: use_ZB2020      !< If true, use Zanna-Bolton 2020 parameterization.
   logical :: use_circulation !< If true, use circulation theorem to compute vorticity (for ZB20 or Leith)
@@ -329,12 +333,12 @@ subroutine horizontal_viscosity(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
   nkk = CS%nkblock
   if (nkk == 0) nkk = GV%ke
 
-  !$omp target data map(to: G, GV, US, u, v, h, uh, vh) map(tofrom: diffu, diffv) &
-  !$omp   map(to: G%IareaT, G%IareaBu, G%IareaCu, G%IareaCv, G%CoriolisBu, G%dF_dx, G%dF_dy) &
-  !$omp   map(to: G%dxBu, G%dxCu, G%dyBu, G%dyCv, G%IdxBu, G%IdxCu, G%IdxCv, G%IdxT) &
-  !$omp   map(to: G%IdyBu, G%IdyCu, G%IdyCv, G%IdyT, G%mask2dBu, G%mask2dCu, G%mask2dCv, G%mask2dT)
+  !$omp target update from(u, v, h, uh, vh) if (hor_visc_uses_host_state(CS, STOCH))
+  !$omp target data map(to: u, v, h, uh, vh)
+  !$omp target enter data map(to: diffu, diffv)
   call horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMix, &
       G, GV, US, CS, nkk, tv, dt, OBC, BT, TD, ADp, hu_cont, hv_cont, STOCH)
+  !$omp target exit data map(from: diffu, diffv)
   !$omp end target data
 end subroutine horizontal_viscosity
 
@@ -614,10 +618,14 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   use_MEKE_Au = allocated(MEKE%Au)
 
   use_cont_huv = CS%use_cont_thick .and. present(hu_cont) .and. present(hv_cont)
-  if (use_cont_huv .and. .not.CS%use_cont_thick_bug) then
-    call pass_vector(hu_cont, hv_cont, G%domain, To_All+Scalar_Pair, halo=2)
-  endif
   !$omp target enter data map(to: hu_cont, hv_cont) if (use_cont_huv)
+  if (use_cont_huv .and. .not.CS%use_cont_thick_bug) then
+    call create_group_pass(CS%pass_cont_huv, hu_cont, hv_cont, G%domain, To_All+Scalar_Pair, &
+                           halo=2, offload=group_pass_offload_supported)
+    !$omp target update from(hu_cont, hv_cont) if (.not.group_pass_offload_supported)
+    call do_group_pass(CS%pass_cont_huv, G%domain)
+    !$omp target update to(hu_cont, hv_cont) if (.not.group_pass_offload_supported)
+  endif
 
   rescale_Kh = .false.
   if (VarMix%use_variable_mixing) then
@@ -2197,7 +2205,7 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
   !$omp target exit data map(delete: sh_xy_smooth, vort_xy_smooth) if (CS%use_Leithy)
   !$omp target exit data map(delete: m_leithy) if (CS%use_Leithy)
   !$omp target exit data map(delete: zc) if (CS%use_Leithy .and. CS%taper_leithy)
-  !$omp target exit data map(release: hu_cont, hv_cont) if (use_cont_huv)
+  !$omp target exit data map(from: hu_cont, hv_cont) if (use_cont_huv)
 
   need_diffu_host = (CS%id_diffu > 0) .or. CS%use_ZB2020 &
       .or. (present(ADp) .and. ((CS%id_hf_diffu_2d > 0) .or. (CS%id_intz_diffu_2d > 0) &
@@ -3505,31 +3513,35 @@ subroutine hor_visc_init(Time, G, GV, US, param_file, diag, CS, ADp)
       allocate(CS%Re_Ah_const_xy(IsdB:IedB,JsdB:JedB), source=0.0)
     endif
   endif
-  do J=js-2,Jeq+1 ; do I=is-2,Ieq+1
+  !$omp target update to(CS)
+  !$omp target data map(tofrom: CS%dx2q, CS%dy2q, CS%dx2h, CS%dy2h) &
+  !$omp map(tofrom: CS%DX_dyBu, CS%DY_dxBu, CS%DX_dyT, CS%DY_dxT)
+  do concurrent (J=js-2:Jeq+1, I=is-2:Ieq+1)
     CS%dx2q(I,J) = G%dxBu(I,J)*G%dxBu(I,J) ; CS%dy2q(I,J) = G%dyBu(I,J)*G%dyBu(I,J)
-  enddo ; enddo
+  enddo
 
   if (((CS%Leith_Kh) .or. (CS%Leith_Ah) .or. (CS%use_Leithy)) .and. &
       ((G%isc-G%isd < 3) .or. (G%isc-G%isd < 3))) call MOM_error(FATAL, &
           "The minimum halo size is 3 when a Leith viscosity is being used.")
   if (CS%use_Leithy) then
-    do J=js-3,Jeq+2 ; do I=is-3,Ieq+2
+    do concurrent (J=js-3:Jeq+2, I=is-3:Ieq+2)
       CS%DX_dyBu(I,J) = G%dxBu(I,J)*G%IdyBu(I,J) ; CS%DY_dxBu(I,J) = G%dyBu(I,J)*G%IdxBu(I,J)
-    enddo ; enddo
+    enddo
   elseif ((CS%Leith_Kh) .or. (CS%Leith_Ah)) then
-    do J=Jsq-2,Jeq+2 ; do I=Isq-2,Ieq+2
+    do concurrent (J=Jsq-2:Jeq+2, I=Isq-2:Ieq+2)
       CS%DX_dyBu(I,J) = G%dxBu(I,J)*G%IdyBu(I,J) ; CS%DY_dxBu(I,J) = G%dyBu(I,J)*G%IdxBu(I,J)
-    enddo ; enddo
+    enddo
   else
-    do J=js-2,Jeq+1 ; do I=is-2,Ieq+1
+    do concurrent (J=js-2:Jeq+1, I=is-2:Ieq+1)
       CS%DX_dyBu(I,J) = G%dxBu(I,J)*G%IdyBu(I,J) ; CS%DY_dxBu(I,J) = G%dyBu(I,J)*G%IdxBu(I,J)
-    enddo ; enddo
+    enddo
   endif
 
-  do j=js-2,Jeq+2 ; do i=is-2,Ieq+2
+  do concurrent (j=js-2:Jeq+2, i=is-2:Ieq+2)
     CS%dx2h(i,j) = G%dxT(i,j)*G%dxT(i,j) ; CS%dy2h(i,j) = G%dyT(i,j)*G%dyT(i,j)
     CS%DX_dyT(i,j) = G%dxT(i,j)*G%IdyT(i,j) ; CS%DY_dxT(i,j) = G%dyT(i,j)*G%IdxT(i,j)
-  enddo ; enddo
+  enddo
+  !$omp end target data
   do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
     CS%reduction_xx(i,j) = 1.0
     if ((G%dy_Cu(I,j) > 0.0) .and. (G%dy_Cu(I,j) < G%dyCu(I,j)) .and. &
@@ -3969,7 +3981,7 @@ subroutine hor_visc_init(Time, G, GV, US, param_file, diag, CS, ADp)
       'Depth integrated work done by the biharmonic lateral friction', &
       'W m-2', conversion=US%RZ3_T3_to_W_m2*US%L_to_Z**2)
 
-  !$omp target enter data map(to: CS)
+  !$omp target update to(CS)
   !$omp target enter data map(to: CS%dx_dyT, CS%dy_dxT, CS%dx_dyBu, CS%dy_dxBu)
   !$omp target enter data map(to: CS%dx2h, CS%dy2h, CS%dx2q, CS%dy2q)
   !$omp target enter data map(to: CS%reduction_xx, CS%reduction_xy)
@@ -4011,6 +4023,20 @@ pure function leithy_taper_function(CS, zc)
     leithy_taper_function = (x - 1.0)**2 * (1.0 + 2 * x)
   endif
 end function leithy_taper_function
+
+!> Return whether active viscosity paths consume velocity or thickness on the host.
+logical function hor_visc_uses_host_state(CS, STOCH) result(uses_host)
+  type(hor_visc_CS), intent(in) :: CS
+    !< Horizontal viscosity control structure.
+  type(stochastic_CS), optional, intent(in) :: STOCH
+    !< Stochastic control structure.
+
+  uses_host = .false.
+  if (.not.(CS%Laplacian .or. CS%biharmonic)) return
+  uses_host = CS%use_GME .or. CS%use_Leithy .or. CS%use_ZB2020 .or. &
+              (CS%use_QG_Leith_visc .and. (CS%Leith_Kh .or. CS%Leith_Ah))
+  if (present(STOCH)) uses_host = uses_host .or. STOCH%skeb_use_frict
+end function hor_visc_uses_host_state
 
 !> hor_visc_vel_stencil returns the horizontal viscosity input velocity stencil size
 function hor_visc_vel_stencil(CS) result(stencil)
@@ -4252,7 +4278,6 @@ subroutine hor_visc_end(CS)
     !$omp target exit data map(delete: CS%Ah_Max_xx_KS, CS%Ah_Max_xy_KS) if (CS%biharmonic .and. CS%EY24_EBT_BS)
     !$omp target exit data map(delete: CS%Re_Ah_const_xx, CS%Re_Ah_const_xy) if (CS%biharmonic .and. CS%Re_Ah > 0.)
     !$omp target exit data map(delete: CS%Ah_Max_xx, CS%Ah_Max_xy) if (CS%biharmonic .and. CS%bound_Ah)
-    !$omp target exit data map(release: CS)
     DEALLOC_(CS%dx2h) ; DEALLOC_(CS%dx2q) ; DEALLOC_(CS%dy2h) ; DEALLOC_(CS%dy2q)
     DEALLOC_(CS%dx_dyT) ; DEALLOC_(CS%dy_dxT) ; DEALLOC_(CS%dx_dyBu) ; DEALLOC_(CS%dy_dxBu)
     DEALLOC_(CS%reduction_xx) ; DEALLOC_(CS%reduction_xy)

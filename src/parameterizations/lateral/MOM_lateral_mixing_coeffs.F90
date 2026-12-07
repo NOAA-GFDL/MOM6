@@ -241,7 +241,7 @@ subroutine calc_depth_function(G, CS)
 end subroutine calc_depth_function
 
 !> Calculates and stores the non-dimensional resolution functions
-subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
+subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt, on_device)
   type(ocean_grid_type),                     intent(inout) :: G  !< Ocean grid structure
   type(verticalGrid_type),                   intent(in)    :: GV !< Vertical grid structure
   real, dimension(SZI_(G),SZJ_(G),SZK_(GV)), intent(in)    :: h  !< Layer thickness [H ~> m or kg m-2]
@@ -251,6 +251,8 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
   type(MEKE_type),                           intent(in)    :: MEKE !< MEKE struct
   type(ocean_OBC_type),                      pointer       :: OBC !< Open boundaries control structure
   real,                                      intent(in)    :: dt !< Time increment [T ~> s]
+  logical, optional,                         intent(in)    :: on_device
+    !< If true, publish h for active host calculations.
 
   ! Local variables
   ! Depending on the power-function being used, dimensional rescaling may be limited, so some
@@ -268,6 +270,13 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
 
   if (.not. CS%initialized) call MOM_error(FATAL, "calc_resoln_function: "// &
          "Module must be initialized before it is used.")
+
+  if (present(on_device)) then
+    !$omp target update from(h) &
+    !$omp if (on_device .and. (CS%calculate_cg1 .or. CS%BS_use_sqg_struct .or. &
+    !$omp     CS%khth_use_sqg_struct .or. CS%khtr_use_sqg_struct .or. &
+    !$omp     CS%kdgl90_use_sqg_struct .or. (CS%id_sqg_struct > 0)))
+  endif
 
   if (CS%calculate_cg1) then
     if (.not. allocated(CS%cg1)) call MOM_error(FATAL, &
@@ -338,6 +347,7 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
       CS%kdgl90_struct(i,j,k) = CS%sqg_struct(i,j,k)
     enddo ; enddo ; enddo
   endif
+  !$omp target update to(CS%kdgl90_struct) if (allocated(CS%kdgl90_struct))
 
   ! Calculate and store the ratio between deformation radius and grid-spacing
   ! at h-points [nondim].
@@ -591,6 +601,8 @@ subroutine calc_resoln_function(h, tv, G, GV, US, CS, MEKE, OBC, dt)
   endif
   !$OMP end parallel
 
+  !$omp target update to(CS%Res_fn_h, CS%Res_fn_q)
+
   if (query_averaging_enabled(CS%diag)) then
     if (CS%id_Res_fn > 0) call post_data(CS%id_Res_fn, CS%Res_fn_h, CS%diag)
     if (CS%id_BS_struct > 0) call post_data(CS%id_BS_struct, CS%BS_struct, CS%diag)
@@ -680,8 +692,9 @@ subroutine calc_sqg_struct(h, tv, G, GV, US, CS, dt, MEKE, OBC)
         f(i,j) = max(0.25 * abs((G%CoriolisBu(I,J) + G%CoriolisBu(I-1,J-1)) + &
                          (G%CoriolisBu(I-1,J) + G%CoriolisBu(I,J-1))), f_subround)
       enddo ; enddo
-      !$omp target data map(always, to: h) map(tofrom: e)
+      !$omp target data map(always, to: h) map(alloc: e)
       call find_eta(h, tv, G, GV, US, e, halo_size=2)  !### Could be halo_size=1?
+      !$omp target update from(e)
       !$omp end target data
       call calc_isoneutral_slopes(G, GV, US, h, e, tv, dt*CS%kappa_smooth, CS%use_stanley_iso, &
                                   CS%slope_x, CS%slope_y, N2_u=N2_u, N2_v=N2_v, dzu=dzu, dzv=dzv, &
@@ -779,8 +792,9 @@ subroutine calc_slope_functions(h, tv, dt, G, GV, US, CS, OBC)
          "Module must be initialized before it is used.")
 
   if (CS%calculate_Eady_growth_rate) then
-    !$omp target data map(always, to: h) map(tofrom: e)
+    !$omp target data map(always, to: h) map(alloc: e)
     call find_eta(h, tv, G, GV, US, e, halo_size=2)
+    !$omp target update from(e)
     !$omp end target data
     if (CS%use_simpler_Eady_growth_rate) then
       call calc_isoneutral_slopes(G, GV, US, h, e, tv, dt*CS%kappa_smooth, CS%use_stanley_iso, &
@@ -1370,8 +1384,9 @@ subroutine calc_QG_slopes(h, tv, dt, G, GV, US, slope_x, slope_y, CS, OBC)
   if (.not. CS%initialized) call MOM_error(FATAL, "MOM_lateral_mixing_coeffs.F90, calc_QG_slopes: "//&
          "Module must be initialized before it is used.")
 
-  !$omp target data map(always, to: h) map(tofrom: e)
+  !$omp target data map(always, to: h) map(alloc: e)
   call find_eta(h, tv, G, GV, US, e, halo_size=3)
+  !$omp target update from(e)
   !$omp end target data
   call calc_isoneutral_slopes(G, GV, US, h, e, tv, dt*CS%kappa_smooth, CS%use_stanley_iso, &
                               slope_x, slope_y, halo=2, OBC=OBC, OBC_N2=CS%OBC_friendly)
@@ -2132,11 +2147,20 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
 
   ! Re-enable variable mixing if one of the schemes was enabled
   CS%use_variable_mixing = in_use .or. CS%use_variable_mixing
+
+  !$omp target enter data map(alloc: CS)
+  !$omp target update to(CS)
+  !$omp target enter data map(to: CS%kdgl90_struct) if (allocated(CS%kdgl90_struct))
+  !$omp target enter data map(to: CS%Res_fn_h, CS%Res_fn_q) if (allocated(CS%Res_fn_h))
 end subroutine VarMix_init
 
 !> Destructor for VarMix control structure
 subroutine VarMix_end(CS)
   type(VarMix_CS), intent(inout) :: CS
+
+  !$omp target exit data map(release: CS%kdgl90_struct) if (allocated(CS%kdgl90_struct))
+  !$omp target exit data map(release: CS%Res_fn_h, CS%Res_fn_q) if (allocated(CS%Res_fn_h))
+  !$omp target exit data map(release: CS)
 
   if (allocated(CS%ebt_struct))  deallocate(CS%ebt_struct)
   if (allocated(CS%sqg_struct))  deallocate(CS%sqg_struct)

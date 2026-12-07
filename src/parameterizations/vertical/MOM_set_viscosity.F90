@@ -349,17 +349,10 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
 
   if (.not.CS%bottomdraglaw) return
 
-  OBC => CS%OBC
-  !$omp target data map(to: u, v, h, G, GV, US, tv, CS, visc, pbv) &
-  !$omp   map(to: G%bathyT, G%mask2dT, G%mask2dCu, G%mask2dCv, G%CoriolisBu, G%dx_Cv, G%dy_Cu, GV%Rlay)
-  if (associated(OBC)) then
-    !$omp target enter data map(to: OBC)
-    !$omp target enter data map(to: OBC%segnum_u, OBC%segnum_v) if (OBC%number_of_segments > 0)
-  endif
-  !$omp target enter data map(to: pbv%por_layer_widthU, pbv%por_layer_widthV, &
-  !$omp   pbv%por_face_areaU, pbv%por_face_areaV) if (CS%Channel_drag)
+  !$omp target data map(to: u, v, h)
 
   if (CS%debug) then
+    !$omp target update from(u, v, h)
     call uvchksum("Start set_viscous_BBL [uv]", u, v, G%HI, haloshift=1, unscale=US%L_T_to_m_s)
     call hchksum(h,"Start set_viscous_BBL h", G%HI, haloshift=1, unscale=GV%H_to_m)
     if (associated(tv%T)) call hchksum(tv%T, "Start set_viscous_BBL T", G%HI, haloshift=1, unscale=US%C_to_degC)
@@ -375,6 +368,7 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   endif
 
   use_BBL_EOS = associated(tv%eqn_of_state) .and. CS%BBL_use_EOS
+  OBC => CS%OBC
 
   if (.not.CS%bottomdragmap) then
     cdrag_sqrt = sqrt(CS%cdrag)
@@ -386,24 +380,24 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   BBL_thick_max = G%Rad_Earth_L * US%L_to_Z
   K2 = max(nkmb+1, 2)
 
-  !$omp target enter data map(to: tv%T) if (associated(tv%T))
-  !$omp target enter data map(to: tv%S) if (associated(tv%S))
-  !$omp target enter data map(to: tv%p_surf) if (associated(tv%p_surf))
-  !$omp target enter data map(to: tv%SpV_avg) if (allocated(tv%SpV_avg))
   !$omp target enter data map(alloc: dz)
   call thickness_to_dz(h, tv, dz, G, GV, US, halo_size=1, offload=.true.)
 
+!  With a linear drag law, the friction velocity is already known.
+!  if (CS%linear_drag) ustar(:) = cdrag_sqrt_H*CS%drag_bg_vel
+
+  !$omp target enter data map(alloc: tv, CS)
+  !$omp target update to(tv, CS)
+  !$omp target enter data map(alloc: tv%T, tv%S) if (associated(tv%T))
+  !$omp target update to(tv%T, tv%S) if (associated(tv%T))
+  !$omp target enter data map(to: tv%p_surf) if (associated(tv%p_surf))
+  !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg))
   !$omp target enter data map(to: CS%bbl_u) if (allocated(CS%bbl_u))
   !$omp target enter data map(to: CS%bbl_v) if (allocated(CS%bbl_v))
   !$omp target enter data map(to: CS%tideamp) if (allocated(CS%tideamp))
   !$omp target enter data map(to: CS%cdrag_u) if (allocated(CS%cdrag_u))
   !$omp target enter data map(to: CS%cdrag_v) if (allocated(CS%cdrag_v))
-  !$omp target enter data map(to: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
-  !$omp target enter data map(to: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
-  !$omp target enter data map(to: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
-  !$omp target enter data map(to: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
-  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
-  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
   !$omp target enter data map(alloc: Rml, p_ref, ustar, &
   !$omp   umag_avg, u2_bg, mask_u, mask_v, h_bbl_drag, dz_bbl_drag, do_i, dR_dS, dR_dT, D_u, D_v, &
   !$omp   press, S_EOS, T_EOS, Rml_vel)
@@ -443,20 +437,24 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
       enddo ; enddo
     endif
     if (OBC%v_S_OBCs_on_PE) then
+      !$omp target update from(D_v)
       Js_OBC = max(js-1, OBC%Js_v_S_obc) ; Je_OBC = min(je, OBC%Je_v_S_obc)
       is_OBC = max(is-1, OBC%is_v_S_obc) ; ie_OBC = min(ie+1, OBC%ie_v_S_obc)
       !$OMP parallel do default(shared)
       do J=Js_OBC,Je_OBC ; do i=is_OBC,ie_OBC
         if (OBC%segnum_v(i,J) < 0) D_v(i,J) = G%bathyT(i,j+1) !  OBC_DIRECTION_S
       enddo ; enddo
+      !$omp target update to(D_v)
     endif
     if (OBC%u_E_OBCs_on_PE) then
+      !$omp target update from(D_u)
       js_OBC = max(js-1, OBC%js_u_E_obc) ; je_OBC = min(je+1, OBC%je_u_E_obc)
       Is_OBC = max(is-1, OBC%Is_u_E_obc) ; Ie_OBC = min(ie, OBC%Ie_u_E_obc)
       !$OMP parallel do default(shared)
       do j=js_OBC,je_OBC ; do I=Is_OBC,Ie_OBC
         if (OBC%segnum_u(I,j) > 0) D_u(I,j) = G%bathyT(i,j) !  OBC_DIRECTION_E
       enddo ; enddo
+      !$omp target update to(D_u)
     endif
     if (OBC%u_W_OBCs_on_PE) then
       js_OBC = max(js-1, OBC%js_u_W_obc) ; je_OBC = min(je+1, OBC%je_u_W_obc)
@@ -1222,64 +1220,60 @@ subroutine set_viscous_BBL(u, v, h, tv, visc, G, GV, US, CS, pbv)
   enddo ! end of m loop
 
   !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
-  !$omp target exit data map(release: tv%T) if (associated(tv%T))
-  !$omp target exit data map(release: tv%S) if (associated(tv%S))
-  !$omp target exit data map(release: tv%p_surf) if (associated(tv%p_surf))
-  !$omp target exit data map(release: dz, S_vel, T_vel, SpV_vel, h_vel, h_at_vel, &
+  !$omp target exit data map(release: dz, tv, tv%T, tv%S, S_vel, T_vel, SpV_vel, h_vel, h_at_vel, &
   !$omp   dz_vel, dz_at_vel, Rml, Rml_vel, p_ref, ustar, umag_avg, u2_bg, mask_u, mask_v, &
-  !$omp   h_bbl_drag, dz_bbl_drag, do_i, dR_dS, dR_dT, D_u, D_v, press, S_EOS, T_EOS)
-
-  !$omp target exit data map(from: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
-  !$omp target exit data map(from: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
-  !$omp target exit data map(from: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
-  !$omp target exit data map(from: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
-  !$omp target exit data map(from: visc%Ray_u) if (allocated(visc%Ray_u))
-  !$omp target exit data map(from: visc%Ray_v) if (allocated(visc%Ray_v))
-  !$omp target exit data map(release: CS%cdrag_v) if (allocated(CS%cdrag_v))
-  !$omp target exit data map(release: CS%cdrag_u) if (allocated(CS%cdrag_u))
-  !$omp target exit data map(release: CS%tideamp) if (allocated(CS%tideamp))
-  !$omp target exit data map(from: CS%bbl_v) if (allocated(CS%bbl_v))
-  !$omp target exit data map(from: CS%bbl_u) if (allocated(CS%bbl_u))
-  !$omp target exit data map(release: pbv%por_layer_widthU, pbv%por_layer_widthV, &
-  !$omp   pbv%por_face_areaU, pbv%por_face_areaV) if (CS%Channel_drag)
-  if (associated(OBC)) then
-    !$omp target exit data map(release: OBC%segnum_u, OBC%segnum_v) if (OBC%number_of_segments > 0)
-    !$omp target exit data map(release: OBC)
-  endif
-  !$omp end target data
+  !$omp   h_bbl_drag, dz_bbl_drag, do_i, dR_dS, dR_dT, D_u, D_v, press, S_EOS, T_EOS, tv%p_surf)
 
 ! Offer diagnostics for averaging
+  !$omp target update from(visc%bbl_thick_u) if (CS%id_bbl_thick_u > 0)
   if (CS%id_bbl_thick_u > 0) &
     call post_data(CS%id_bbl_thick_u, visc%bbl_thick_u, CS%diag)
+  !$omp target update from(visc%kv_bbl_u) if (CS%id_kv_bbl_u > 0)
   if (CS%id_kv_bbl_u > 0) &
     call post_data(CS%id_kv_bbl_u, visc%kv_bbl_u, CS%diag)
+  !$omp target update from(CS%bbl_u) if (CS%id_bbl_u > 0)
   if (CS%id_bbl_u > 0) &
     call post_data(CS%id_bbl_u, CS%bbl_u, CS%diag)
+  !$omp target update from(visc%bbl_thick_v) if (CS%id_bbl_thick_v > 0)
   if (CS%id_bbl_thick_v > 0) &
     call post_data(CS%id_bbl_thick_v, visc%bbl_thick_v, CS%diag)
+  !$omp target update from(visc%kv_bbl_v) if (CS%id_kv_bbl_v > 0)
   if (CS%id_kv_bbl_v > 0) &
     call post_data(CS%id_kv_bbl_v, visc%kv_bbl_v, CS%diag)
+  !$omp target update from(CS%bbl_v) if (CS%id_bbl_v > 0)
   if (CS%id_bbl_v > 0) &
     call post_data(CS%id_bbl_v, CS%bbl_v, CS%diag)
+  !$omp target update from(visc%Ray_u) if (CS%id_Ray_u > 0)
   if (CS%id_Ray_u > 0) &
     call post_data(CS%id_Ray_u, visc%Ray_u, CS%diag)
+  !$omp target update from(visc%Ray_v) if (CS%id_Ray_v > 0)
   if (CS%id_Ray_v > 0) &
     call post_data(CS%id_Ray_v, visc%Ray_v, CS%diag)
 
   if (CS%debug) then
     if (allocated(visc%Ray_u) .and. allocated(visc%Ray_v)) then
+      !$omp target update from(visc%Ray_u, visc%Ray_v)
       call uvchksum("Ray [uv]", visc%Ray_u, visc%Ray_v, G%HI, haloshift=0, &
                     unscale=GV%H_to_m*US%s_to_T, scalar_pair=.true.)
     endif
     if (allocated(visc%kv_bbl_u) .and. allocated(visc%kv_bbl_v)) then
+      !$omp target update from(visc%Kv_bbl_u, visc%Kv_bbl_v)
       call uvchksum("kv_bbl_[uv]", visc%kv_bbl_u, visc%kv_bbl_v, G%HI, &
                     haloshift=0, unscale=GV%HZ_T_to_m2_s, scalar_pair=.true.)
     endif
     if (allocated(visc%bbl_thick_u) .and. allocated(visc%bbl_thick_v)) then
+      !$omp target update from(visc%bbl_thick_u, visc%bbl_thick_v)
       call uvchksum("bbl_thick_[uv]", visc%bbl_thick_u, visc%bbl_thick_v, &
                     G%HI, haloshift=0, unscale=US%Z_to_m, scalar_pair=.true.)
     endif
   endif
+  !$omp target exit data map(release: CS%cdrag_v) if (allocated(CS%cdrag_v))
+  !$omp target exit data map(release: CS%cdrag_u) if (allocated(CS%cdrag_u))
+  !$omp target exit data map(release: CS%tideamp) if (allocated(CS%tideamp))
+  !$omp target exit data map(release: CS%bbl_v) if (allocated(CS%bbl_v))
+  !$omp target exit data map(release: CS%bbl_u) if (allocated(CS%bbl_u))
+  !$omp target exit data map(release: CS)
+  !$omp end target data
 end subroutine set_viscous_BBL
 
 !> Determine the normalized open length of each interface, given the edge depths and normalized
@@ -2234,6 +2228,8 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
   if (.not.(CS%dynamic_viscous_ML .or. associated(forces%frac_shelf_u) .or. &
             associated(forces%frac_shelf_v)) ) return
 
+  !$omp target update from(u, v, h)
+
   Rho0x400_G = 400.0*(GV%H_to_RZ / GV%g_Earth_Z_T2)
   cdrag_sqrt = sqrt(CS%cdrag)
   cdrag_sqrt_H = cdrag_sqrt * US%L_to_m * GV%m_to_H
@@ -2253,23 +2249,55 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
                    "forces%frac_shelf_v is associated, but the other is not.")
 
   ! Extract the friction velocity from the forcing type.
+  !$omp target data map(to: forces) map(alloc: tv, U_star_2d)
+
+  ! Match find_ustar's input selection; its ustar branch does not read SpV_avg.
+  !$omp target enter data map(to: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+  !$omp target enter data map(to: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+  !$omp target enter data map(alloc: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target update to(tv%SpV_avg) if (allocated(tv%SpV_avg) .and. &
+  !$omp   .not.(associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag))))
+
+  !$omp target update to(U_star_2d)
   call find_ustar(forces, tv, U_star_2d, G, GV, US, halo=1, H_T_units=.true.)
+  !$omp target update from(U_star_2d)
+
+  !$omp target exit data map(release: tv%SpV_avg) if (allocated(tv%SpV_avg))
+  !$omp target exit data map(release: forces%tau_mag) &
+  !$omp if (associated(forces%tau_mag) .and. (.not.associated(forces%ustar) .or. .not.GV%Boussinesq))
+  !$omp target exit data map(release: forces%ustar) &
+  !$omp if (associated(forces%ustar) .and. (GV%Boussinesq .or. .not.associated(forces%tau_mag)))
+  !$omp end target data
 
   if (associated(forces%frac_shelf_u)) then
     ! This configuration has ice shelves, and the appropriate variables need to be
     ! allocated.  If the arrays have already been allocated, these calls do nothing.
-    if (.not.allocated(visc%taux_shelf)) &
+    if (.not.allocated(visc%taux_shelf)) then
       allocate(visc%taux_shelf(G%IsdB:G%IedB, G%jsd:G%jed), source=0.0)
-    if (.not.allocated(visc%tauy_shelf)) &
+      !$omp target enter data map(to: visc%taux_shelf)
+    endif
+    if (.not.allocated(visc%tauy_shelf)) then
       allocate(visc%tauy_shelf(G%isd:G%ied, G%JsdB:G%JedB), source=0.0)
-    if (.not.allocated(visc%tbl_thick_shelf_u)) &
+      !$omp target enter data map(to: visc%tauy_shelf)
+    endif
+    if (.not.allocated(visc%tbl_thick_shelf_u)) then
       allocate(visc%tbl_thick_shelf_u(G%IsdB:G%IedB, G%jsd:G%jed), source=0.0)
-    if (.not.allocated(visc%tbl_thick_shelf_v)) &
+      !$omp target enter data map(to: visc%tbl_thick_shelf_u)
+    endif
+    if (.not.allocated(visc%tbl_thick_shelf_v)) then
       allocate(visc%tbl_thick_shelf_v(G%isd:G%ied, G%JsdB:G%JedB), source=0.0)
-    if (.not.allocated(visc%kv_tbl_shelf_u)) &
+      !$omp target enter data map(to: visc%tbl_thick_shelf_v)
+    endif
+    if (.not.allocated(visc%kv_tbl_shelf_u)) then
       allocate(visc%kv_tbl_shelf_u(G%IsdB:G%IedB, G%jsd:G%jed), source=0.0)
-    if (.not.allocated(visc%kv_tbl_shelf_v)) &
+      !$omp target enter data map(to: visc%kv_tbl_shelf_u)
+    endif
+    if (.not.allocated(visc%kv_tbl_shelf_v)) then
       allocate(visc%kv_tbl_shelf_v(G%isd:G%ied, G%JsdB:G%JedB), source=0.0)
+      !$omp target enter data map(to: visc%kv_tbl_shelf_v)
+    endif
 
     !  With a linear drag law under shelves, the friction velocity is already known.
 !    if (CS%linear_drag) ustar(:) = cdrag_sqrt_H*CS%drag_bg_vel
@@ -2861,6 +2889,13 @@ subroutine set_viscous_ML(u, v, h, tv, forces, visc, dt, G, GV, US, CS)
     endif ! do_any_shelf
 
   enddo ! J-loop at v-points
+
+  !$omp target update to(visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
+  !$omp target update to(visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
+  !$omp target update to(visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))
+  !$omp target update to(visc%tbl_thick_shelf_v) if (allocated(visc%tbl_thick_shelf_v))
+  !$omp target update to(visc%Kv_tbl_shelf_u) if (allocated(visc%Kv_tbl_shelf_u))
+  !$omp target update to(visc%Kv_tbl_shelf_v) if (allocated(visc%Kv_tbl_shelf_v))
 
   if (CS%debug) then
     if (allocated(visc%nkml_visc_u) .and. allocated(visc%nkml_visc_v)) &
@@ -3462,6 +3497,21 @@ subroutine set_visc_init(Time, G, GV, US, param_file, diag, visc, CS, restart_CS
   call register_restart_field_as_obsolete('Kd_turb','Kd_shear', restart_CS)
   call register_restart_field_as_obsolete('Kv_turb','Kv_shear', restart_CS)
 
+  ! MOM owns the separately allocated container.  Attach components only after
+  ! restart values, pointer associations and the initial halo passes are ready.
+  !$omp target update to(visc)
+  !$omp target enter data map(to: visc%Kv_shear) if (associated(visc%Kv_shear))
+  !$omp target enter data map(to: visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
+  !$omp target enter data map(to: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
+  !$omp target enter data map(to: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
+  !$omp target enter data map(to: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
+  !$omp target enter data map(to: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
+  !$omp target enter data map(to: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target enter data map(to: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp target enter data map(to: visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
+  !$omp target enter data map(to: visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
+  !$omp target enter data map(to: visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target enter data map(to: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
 end subroutine set_visc_init
 
 !> This subroutine dellocates any memory in the set_visc control structure.
@@ -3470,6 +3520,23 @@ subroutine set_visc_end(visc, CS)
                                              !! related fields.  Elements are deallocated here.
   type(set_visc_CS),   intent(inout) :: CS   !< The control structure returned by a previous
                                              !! call to set_visc_init.
+
+  !$omp target exit data map(release: visc%bbl_thick_u) if (allocated(visc%bbl_thick_u))
+  !$omp target exit data map(release: visc%bbl_thick_v) if (allocated(visc%bbl_thick_v))
+  !$omp target exit data map(release: visc%Kv_bbl_u) if (allocated(visc%Kv_bbl_u))
+  !$omp target exit data map(release: visc%Kv_bbl_v) if (allocated(visc%Kv_bbl_v))
+  !$omp target exit data map(release: visc%Ray_u) if (allocated(visc%Ray_u))
+  !$omp target exit data map(release: visc%Ray_v) if (allocated(visc%Ray_v))
+  !$omp target exit data map(release: visc%nkml_visc_u) if (allocated(visc%nkml_visc_u))
+  !$omp target exit data map(release: visc%nkml_visc_v) if (allocated(visc%nkml_visc_v))
+  !$omp target exit data map(release: visc%Kv_shear) if (associated(visc%Kv_shear))
+  !$omp target exit data map(release: visc%Kv_shear_Bu) if (associated(visc%Kv_shear_Bu))
+  !$omp target exit data map(release: visc%taux_shelf) if (allocated(visc%taux_shelf))
+  !$omp target exit data map(release: visc%tauy_shelf) if (allocated(visc%tauy_shelf))
+  !$omp target exit data map(release: visc%tbl_thick_shelf_u) if (allocated(visc%tbl_thick_shelf_u))
+  !$omp target exit data map(release: visc%tbl_thick_shelf_v) if (allocated(visc%tbl_thick_shelf_v))
+  !$omp target exit data map(release: visc%Kv_tbl_shelf_u) if (allocated(visc%Kv_tbl_shelf_u))
+  !$omp target exit data map(release: visc%Kv_tbl_shelf_v) if (allocated(visc%Kv_tbl_shelf_v))
 
   if (allocated(visc%bbl_thick_u)) deallocate(visc%bbl_thick_u)
   if (allocated(visc%bbl_thick_v)) deallocate(visc%bbl_thick_v)

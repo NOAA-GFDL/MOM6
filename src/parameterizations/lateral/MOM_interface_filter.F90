@@ -111,8 +111,9 @@ subroutine interface_filter(h, uhtr, vhtr, tv, dt, G, GV, US, CDp, CS)
     "order specified by INTERFACE_FILTER_ORDER.")
 
   ! Calculates interface heights, e, in [Z ~> m].
-  !$omp target data map(always, to: h) map(tofrom: e)
+  !$omp target data map(always, to: h) map(alloc: e)
   call find_eta(h, tv, G, GV, US, e, halo_size=filter_itts)
+  !$omp target update from(e)
   !$omp end target data
 
   ! Set the smoothing length scales to apply at each iteration.

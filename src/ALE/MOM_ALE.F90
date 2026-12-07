@@ -490,8 +490,9 @@ subroutine pre_ALE_diagnostics(G, GV, US, h, u, v, tv, CS)
   if (CS%id_T_preale > 0) call post_data(CS%id_T_preale, tv%T, CS%diag)
   if (CS%id_S_preale > 0) call post_data(CS%id_S_preale, tv%S, CS%diag)
   if (CS%id_e_preale > 0) then
-    !$omp target data map(always, to: h) map(tofrom: eta_preale)
+    !$omp target data map(always, to: h) map(alloc: eta_preale)
     call find_eta(h, tv, G, GV, US, eta_preale, dZref=G%Z_ref)
+    !$omp target update from(eta_preale)
     !$omp end target data
     call post_data(CS%id_e_preale, eta_preale, CS%diag)
   endif
