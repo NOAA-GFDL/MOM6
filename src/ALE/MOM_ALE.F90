@@ -43,6 +43,7 @@ use MOM_remapping,        only : remapping_core_h, remapping_core_w
 use MOM_remapping,        only : remappingSchemesDoc, remappingDefaultScheme
 use MOM_remapping,        only : interpolate_column, reintegrate_column
 use MOM_remapping,        only : remapping_CS, dzFromH1H2, remapping_set_param
+use MOM_remapping,        only : remapping_uses_boundary_extrap, remapping_uses_om4_subcells
 use MOM_string_functions, only : uppercase, extractWord, extract_integer
 use MOM_tracer_registry,  only : tracer_registry_type, tracer_type, MOM_tracer_chkinv
 use MOM_unit_scaling,     only : unit_scale_type
@@ -93,6 +94,7 @@ type, public :: ALE_CS ; private
                             !! in [H ~> m or kg m-2].
 
   logical :: remap_after_initialization !< Indicates whether to regrid/remap after initializing the state.
+  logical :: uses_boundary_extrap !< If true, the remapping scheme depends on REMAP_BOUNDARY_EXTRAP
 
   integer :: answer_date    !< The vintage of the expressions and order of arithmetic to use for
                             !! remapping. Values below 20190101 result in the use of older, less
@@ -189,6 +191,8 @@ subroutine ALE_init( param_file, G, GV, US, max_depth, CS)
   logical           :: remap_boundary_extrap
   logical           :: init_boundary_extrap
   logical           :: om4_remap_via_sub_cells
+  logical           :: uses_init_extrap ! If true, either remapping scheme depends on INIT_BOUNDARY_EXTRAP
+  logical           :: uses_om4_subcells ! If true, either remapping scheme depends on the OM4-era sub-cell options
   type(hybgen_regrid_CS), pointer :: hybgen_regridCS => NULL() ! Control structure for hybgen regridding
                                                          ! for sharing parameters.
   real :: h_neglect, h_neglect_edge ! small thicknesses [H ~> m or kg m-2]
@@ -233,21 +237,35 @@ subroutine ALE_init( param_file, G, GV, US, max_depth, CS)
                  "If true, the results of remapping are checked for "//&
                  "conservation and new extrema and if an inconsistency is "//&
                  "detected then a FATAL error is issued.", default=.false.)
-  call get_param(param_file, mdl, "REMAP_BOUND_INTERMEDIATE_VALUES", force_bounds_in_subcell, &
+  ! Only the OM4-era schemes, and the Recon1d (C_*) schemes that reproduce them, use the following
+  ! options, so they are only read if either remapping scheme uses them. The other Recon1d schemes
+  ! extrapolate in the boundary cells, or not, as their names say.
+  CS%uses_boundary_extrap = remapping_uses_boundary_extrap(string)
+  uses_init_extrap = CS%uses_boundary_extrap .or. remapping_uses_boundary_extrap(vel_string)
+  uses_om4_subcells = remapping_uses_om4_subcells(string) .or. remapping_uses_om4_subcells(vel_string)
+  force_bounds_in_subcell = .false.
+  if (uses_om4_subcells) &
+    call get_param(param_file, mdl, "REMAP_BOUND_INTERMEDIATE_VALUES", force_bounds_in_subcell, &
                  "If true, the values on the intermediate grid used for remapping "//&
                  "are forced to be bounded, which might not be the case due to "//&
                  "round off.", default=.false.)
-  call get_param(param_file, mdl, "REMAP_BOUNDARY_EXTRAP", remap_boundary_extrap, &
+  remap_boundary_extrap = .false.
+  if (CS%uses_boundary_extrap) &
+    call get_param(param_file, mdl, "REMAP_BOUNDARY_EXTRAP", remap_boundary_extrap, &
                  "If true, values at the interfaces of boundary cells are "//&
                  "extrapolated instead of piecewise constant", default=.false.)
-  call get_param(param_file, mdl, "INIT_BOUNDARY_EXTRAP", init_boundary_extrap, &
+  init_boundary_extrap = remap_boundary_extrap
+  if (uses_init_extrap) &
+    call get_param(param_file, mdl, "INIT_BOUNDARY_EXTRAP", init_boundary_extrap, &
                  "If true, values at the interfaces of boundary cells are "//&
                  "extrapolated instead of piecewise constant during initialization.  "//&
                  "Defaults to REMAP_BOUNDARY_EXTRAP.", default=remap_boundary_extrap)
   call get_param(param_file, mdl, "DEFAULT_ANSWER_DATE", default_answer_date, &
                  "This sets the default value for the various _ANSWER_DATE parameters.", &
                  default=99991231)
-  call get_param(param_file, mdl, "REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
+  om4_remap_via_sub_cells = .true.
+  if (uses_om4_subcells) &
+    call get_param(param_file, mdl, "REMAPPING_USE_OM4_SUBCELLS", om4_remap_via_sub_cells, &
                  "This selects the remapping algorithm used in OM4 that does not use "//&
                  "the full reconstruction for the top- and lower-most sub-layers, but instead "//&
                  "assumes they are always vanished (untrue) and so just uses their edge values. "//&
@@ -362,6 +380,8 @@ subroutine ALE_set_extrap_boundaries( param_file, CS)
   type(ALE_CS),            pointer    :: CS         !< Module control structure
 
   logical :: remap_boundary_extrap
+
+  if (.not.CS%uses_boundary_extrap) return ! The remapping scheme does not use this option
   call get_param(param_file, "MOM_ALE", "REMAP_BOUNDARY_EXTRAP", remap_boundary_extrap, &
                  "If true, values at the interfaces of boundary cells are "//&
                  "extrapolated instead of piecewise constant", default=.false.)
