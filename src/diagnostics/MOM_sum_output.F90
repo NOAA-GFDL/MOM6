@@ -2,6 +2,8 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
+#include "do_concurrent_compat.h"
+
 !> Reports integrated quantities for monitoring the model state
 module MOM_sum_output
 
@@ -439,6 +441,7 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   character(len=200) :: mesg
   character(len=32)  :: mesg_intro, time_units, day_str, n_str, date_str, ISO_date_str
   logical :: date_stamped, ISO_date_stamped
+  real :: dt_in_T ! Dynamics timestep used by the CFL kernels [T ~> s].
   type(time_type) :: dt_force ! A time_type version of the forcing timestep.
 
   real :: S_min   ! The global minimum unmasked value of the salinity [ppt]
@@ -527,6 +530,8 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     endif
   endif
 
+  dt_in_T = CS%dt_in_T
+
   RZL4_T2_to_J = US%RZL2_to_kg*US%L_T_to_m_s**2     ! Used to unscale energies
   QRZL2_to_J = US%RZL2_to_kg*US%Q_to_J_kg           ! Used to unscale heat contents
   salt_to_kg = 0.001*US%RZL2_to_kg                  ! Used to unscale salt contents
@@ -565,27 +570,37 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
   if (.not.CS%initialized) call MOM_error(FATAL, &
          "write_energy: Module must be initialized before it is used.")
 
-  do j=js,je ; do i=is,ie
-    areaTm(i,j) = G%mask2dT(i,j)*G%areaT(i,j)
-  enddo ; enddo
+  !$omp target enter data map(alloc: tv)
+  !$omp target data map(alloc: areaTm, tmp1, PE_pt, Salt_int, Temp_int, eta, Z_0APE)
+  if (CS%use_temperature) then
+    !$omp target update to(tv)
+  endif
+  !$omp target enter data map(alloc: tv%S, tv%T) if (CS%use_temperature)
+  !$omp target update to(tv%S, tv%T) if (CS%use_temperature)
 
-  tmp1(:,:,:) = 0.0
-  do k=1,nz ; do j=js,je ; do i=is,ie
+  do concurrent (j=js:je, i=is:ie)
+    areaTm(i,j) = G%mask2dT(i,j)*G%areaT(i,j)
+  enddo
+
+  do concurrent (k=1:size(tmp1,3), j=1:size(tmp1,2), i=1:size(tmp1,1))
+    tmp1(i,j,k) = 0.0
+  enddo
+  do concurrent (k=1:nz, j=js:je, i=is:ie)
     tmp1(i,j,k) = h(i,j,k) * (GV%H_to_RZ*areaTm(i,j))
-  enddo ; enddo ; enddo
-  mass_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=mass_lay, EFP_sum=mass_EFP, unscale=US%RZL2_to_kg)
+  enddo
+  mass_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=mass_lay, EFP_sum=mass_EFP, &
+                            unscale=US%RZL2_to_kg, on_device=.true.)
 
   if (GV%Boussinesq) then
     do k=1,nz ; vol_lay(k) = (1.0 / GV%Rho0) * mass_lay(k) ; enddo
   else
     if (CS%do_APE_calc) then
-      !$omp target data map(always, to: h) map(tofrom: eta)
       call find_eta(h, tv, G, GV, US, eta, dZref=G%Z_ref)
-      !$omp end target data
-      do k=1,nz ; do j=js,je ; do i=is,ie
+      do concurrent (k=1:nz, j=js:je, i=is:ie)
         tmp1(i,j,k) = (eta(i,j,K)-eta(i,j,K+1)) * areaTm(i,j)
-      enddo ; enddo ; enddo
-      vol_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=vol_lay, unscale=US%Z_to_m*US%L_to_m**2)
+      enddo
+      vol_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=vol_lay, &
+                               unscale=US%Z_to_m*US%L_to_m**2, on_device=.true.)
     endif
   endif ! Boussinesq
 
@@ -596,14 +611,14 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
                             stock_units=Tr_units, num_stocks=nTr_stocks,&
                             got_min_max=Tr_minmax_avail, global_min=Tr_min, global_max=Tr_max, &
                             xgmin=Tr_min_x, ygmin=Tr_min_y, zgmin=Tr_min_z,&
-                            xgmax=Tr_max_x, ygmax=Tr_max_y, zgmax=Tr_max_z)
+                            xgmax=Tr_max_x, ygmax=Tr_max_y, zgmax=Tr_max_z, on_device=.true.)
   elseif (CS%write_min_max) then
     call call_tracer_stocks(h, Tr_stocks, G, GV, US, tracer_CSp, stock_names=Tr_names, &
                             stock_units=Tr_units, num_stocks=nTr_stocks,&
-                            got_min_max=Tr_minmax_avail, global_min=Tr_min, global_max=Tr_max)
+                            got_min_max=Tr_minmax_avail, global_min=Tr_min, global_max=Tr_max, on_device=.true.)
   else
     call call_tracer_stocks(h, Tr_stocks, G, GV, US, tracer_CSp, stock_names=Tr_names, &
-                            stock_units=Tr_units, num_stocks=nTr_stocks)
+                            stock_units=Tr_units, num_stocks=nTr_stocks, on_device=.true.)
   endif
   if (nTr_stocks > 0) then
     do m=1,nTr_stocks
@@ -716,9 +731,12 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
     !   Calculate the Available Potential Energy integrated over each interface.  With a nonlinear
     ! equation of state or with a bulk mixed layer this calculation is only approximate.
     ! With an ALE model this does not make sense and should be revisited.
-    PE_pt(:,:,:) = 0.0
+    !$omp target update to(Z_0APE)
+    do concurrent (k=1:size(PE_pt,3), j=1:size(PE_pt,2), i=1:size(PE_pt,1))
+      PE_pt(i,j,k) = 0.0
+    enddo
     if (GV%Boussinesq) then
-      do j=js,je ; do i=is,ie
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(hbelow,hint,hbot,k))
         hbelow = 0.0
         do K=nz,1,-1
           hbelow = hbelow + h(i,j,k) * GV%H_to_Z
@@ -728,18 +746,18 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
           PE_pt(i,j,K) = (0.5 * areaTm(i,j)) * (GV%Rho0*GV%g_prime(K)) * &
                   (hint * hint - hbot * hbot)
         enddo
-      enddo ; enddo
+      enddo
     elseif (GV%semi_Boussinesq) then
-      do j=js,je ; do i=is,ie
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(hint,hbot,k))
         do K=nz,1,-1
           hint = Z_0APE(K) + eta(i,j,K)  ! eta and H_0 have opposite signs.
           hbot = max(Z_0APE(K) - (G%bathyT(i,j) + G%Z_ref), 0.0)
           PE_pt(i,j,K) = (0.5 * areaTm(i,j) * (GV%Rho0*GV%g_prime(K))) * &
                          (hint * hint - hbot * hbot)
         enddo
-      enddo ; enddo
+      enddo
     else
-      do j=js,je ; do i=is,ie
+      do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(hint,hbot,k))
         do K=nz,2,-1
           hint = Z_0APE(K) + eta(i,j,K)  ! eta and H_0 have opposite signs.
           hbot = max(Z_0APE(K) - (G%bathyT(i,j) + G%Z_ref), 0.0)
@@ -751,35 +769,43 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
         hbot = max(Z_0APE(1) - (G%bathyT(i,j) + G%Z_ref), 0.0)
         PE_pt(i,j,1) = (0.5 * areaTm(i,j) * (GV%Rlay(1)*GV%g_prime(1))) * &
                        (hint * hint - hbot * hbot)
-      enddo ; enddo
+      enddo
     endif
 
-    PE_tot = reproducing_sum(PE_pt, isr, ier, jsr, jer, sums=PE, unscale=RZL4_T2_to_J)
+    PE_tot = reproducing_sum(PE_pt, isr, ier, jsr, jer, sums=PE, unscale=RZL4_T2_to_J, on_device=.true.)
   else
     PE_tot = 0.0
     do k=1,nz+1 ; PE(K) = 0.0 ; Z_0APE(K) = 0.0 ; enddo
   endif
 
   ! Calculate the Kinetic Energy integrated over each layer.
-  tmp1(:,:,:) = 0.0
-  do k=1,nz ; do j=js,je ; do i=is,ie
+  do concurrent (k=1:size(tmp1,3), j=1:size(tmp1,2), i=1:size(tmp1,1))
+    tmp1(i,j,k) = 0.0
+  enddo
+  do concurrent (k=1:nz, j=js:je, i=is:ie)
     tmp1(i,j,k) = (0.25 * GV%H_to_RZ*(areaTm(i,j) * h(i,j,k))) * &
             (((u(I-1,j,k)**2) + (u(I,j,k)**2)) + ((v(i,J-1,k)**2) + (v(i,J,k)**2)))
-  enddo ; enddo ; enddo
+  enddo
 
-  KE_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=KE, unscale=RZL4_T2_to_J)
+  KE_tot = reproducing_sum(tmp1, isr, ier, jsr, jer, sums=KE, unscale=RZL4_T2_to_J, on_device=.true.)
 
   ! Use reproducing sums to do global integrals relate to the heat, salinity and water budgets.
   if (CS%use_temperature) then
-    Temp_int(:,:) = 0.0 ; Salt_int(:,:) = 0.0
-    do k=1,nz ; do j=js,je ; do i=is,ie
-      Salt_int(i,j) = Salt_int(i,j) + tv%S(i,j,k) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
-      Temp_int(i,j) = Temp_int(i,j) + (tv%C_p * tv%T(i,j,k)) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
-    enddo ; enddo ; enddo
+    do concurrent (j=1:size(Temp_int,2), i=1:size(Temp_int,1))
+      Temp_int(i,j) = 0.0 ; Salt_int(i,j) = 0.0
+    enddo
+    do concurrent (j=js:je) DO_LOCALITY(local(k))
+      do k=1,nz
+        do concurrent (i=is:ie)
+          Salt_int(i,j) = Salt_int(i,j) + tv%S(i,j,k) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+          Temp_int(i,j) = Temp_int(i,j) + (tv%C_p * tv%T(i,j,k)) * (h(i,j,k)*(GV%H_to_RZ * areaTm(i,j)))
+        enddo
+      enddo
+    enddo
     salt_EFP = reproducing_sum_EFP(Salt_int, isr, ier, jsr, jer, only_on_PE=.true., &
-                                   unscale=US%RZL2_to_kg*US%S_to_ppt)
+                                   unscale=US%RZL2_to_kg*US%S_to_ppt, on_device=.true.)
     heat_EFP = reproducing_sum_EFP(Temp_int, isr, ier, jsr, jer, only_on_PE=.true., &
-                                   unscale=US%RZL2_to_kg*US%Q_to_J_kg)
+                                   unscale=US%RZL2_to_kg*US%Q_to_J_kg, on_device=.true.)
 
     ! Combining the sums avoids multiple blocking all-PE updates.
     EFP_list(1) = salt_EFP ;  EFP_list(2) = heat_EFP ; EFP_list(3) = CS%fresh_water_in_EFP
@@ -795,26 +821,32 @@ subroutine write_energy(u, v, h, tv, day, n, G, GV, US, CS, tracer_CSp, dt_forci
 
   ! Calculate the maximum CFL numbers.
   max_CFL(1:2) = 0.0
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq) &
+      DO_LOCALITY(local(CFL_Iarea,CFL_trans,CFL_lin) reduce(max:max_CFL))
     CFL_Iarea = G%IareaT(i,j)
     if (u(I,j,k) < 0.0) &
       CFL_Iarea = G%IareaT(i+1,j)
 
-    CFL_trans = abs(u(I,j,k) * CS%dt_in_T) * (G%dy_Cu(I,j) * CFL_Iarea)
-    CFL_lin = abs(u(I,j,k) * CS%dt_in_T) * G%IdxCu(I,j)
+    CFL_trans = abs(u(I,j,k) * dt_in_T) * (G%dy_Cu(I,j) * CFL_Iarea)
+    CFL_lin = abs(u(I,j,k) * dt_in_T) * G%IdxCu(I,j)
     max_CFL(1) = max(max_CFL(1), CFL_trans)
     max_CFL(2) = max(max_CFL(2), CFL_lin)
-  enddo ; enddo ; enddo
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie) &
+      DO_LOCALITY(local(CFL_Iarea,CFL_trans,CFL_lin) reduce(max:max_CFL))
     CFL_Iarea = G%IareaT(i,j)
     if (v(i,J,k) < 0.0) &
       CFL_Iarea = G%IareaT(i,j+1)
 
-    CFL_trans = abs(v(i,J,k) * CS%dt_in_T) * (G%dx_Cv(i,J) * CFL_Iarea)
-    CFL_lin = abs(v(i,J,k) * CS%dt_in_T) * G%IdyCv(i,J)
+    CFL_trans = abs(v(i,J,k) * dt_in_T) * (G%dx_Cv(i,J) * CFL_Iarea)
+    CFL_lin = abs(v(i,J,k) * dt_in_T) * G%IdyCv(i,J)
     max_CFL(1) = max(max_CFL(1), CFL_trans)
     max_CFL(2) = max(max_CFL(2), CFL_lin)
-  enddo ; enddo ; enddo
+  enddo
+
+  !$omp target exit data map(release: tv%S, tv%T) if (CS%use_temperature)
+  !$omp end target data
+  !$omp target exit data map(release: tv)
 
   call sum_across_PEs(CS%ntrunc)
 
