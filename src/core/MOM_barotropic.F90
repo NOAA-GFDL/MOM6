@@ -879,14 +879,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
 
   if (id_clock_pass_pre > 0) call cpu_clock_end(id_clock_pass_pre)
 !--- end setup for group halo update
-  !$omp target data map(to: U_in, V_in, eta_in, eta_PF_in, U_Cor, V_Cor, pbce, &
-  !$omp     bc_accel_u, bc_accel_v, visc_rem_u, visc_rem_v, SpV_avg, forces, forces%taux, forces%tauy)
-  !$omp target enter data map(to: eta_PF_start) if (associated(eta_PF_start))
-  if (use_BT_cont) then
-    !$omp target enter data map(to: BT_cont, BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
-    !$omp     BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
-    !$omp     BT_cont%uBT_EE, BT_cont%uBT_WW, BT_cont%vBT_NN, BT_cont%vBT_SS)
-  endif
   !$omp target enter data map(alloc: q, DCor_u, DCor_v, f_4_u, f_4_v)
   !$omp target enter data map(alloc: wt_u, wt_v, Iwt_u_tot, Iwt_v_tot, ubt_Cor, vbt_Cor)
   !$omp target enter data map(alloc: gtot_E, gtot_W, gtot_N, gtot_S, BT_force_u, BT_force_v)
@@ -2591,13 +2583,6 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   else
     !$omp target exit data map(release: Datu, Datv)
   endif
-  if (use_BT_cont) then
-    !$omp target exit data map(release: BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
-    !$omp     BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
-    !$omp     BT_cont%uBT_EE, BT_cont%uBT_WW, BT_cont%vBT_NN, BT_cont%vBT_SS, BT_cont)
-  endif
-  !$omp target exit data map(release: eta_PF_start) if (associated(eta_PF_start))
-  !$omp end target data
 
 end subroutine btstep
 
@@ -4125,15 +4110,22 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
   use_BT_cont = .false.
   if (present(BT_cont)) use_BT_cont = (associated(BT_cont))
 
-  !$omp target data map(to: G, G%IareaT, G%IdxCu, G%IdyCv, G%Coriolis2Bu, CS, gtot_est) &
-  !$omp   map(alloc: Datu, Datv, gtot_E, gtot_W, gtot_N, gtot_S, Idt_max2_field)
+  !$omp target enter data map(alloc: Datu, Datv)
   if (use_BT_cont) then
+    !$omp target data map(to: BT_cont)
+    !$omp target data map(to: BT_cont%FA_u_EE, BT_cont%FA_u_E0, BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+    !$omp BT_cont%FA_v_NN, BT_cont%FA_v_N0, BT_cont%FA_v_S0, BT_cont%FA_v_SS)
     call BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo=0)
+    !$omp end target data
+    !$omp end target data
   elseif (CS%Nonlinear_continuity .and. present(eta)) then
+    !$omp target data map(to: eta)
     call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 0, eta=eta)
+    !$omp end target data
   else
     call find_face_areas(Datu, Datv, G, GV, US, CS, MS, 0, add_max=add_SSH)
   endif
+  !$omp target enter data map(alloc: gtot_E, gtot_W, gtot_N, gtot_S, Idt_max2_field)
 
   det_de = 0.0
   if (CS%calculate_SAL) call scalar_SAL_sensitivity(CS%SAL_CSp, det_de)
@@ -4143,7 +4135,6 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
     dgeo_de = 1.0 + max(0.0, CS%G_extra - det_de)
   endif
   if (present(pbce)) then
-    !$omp target data map(to: pbce, CS%frhatu, CS%frhatv)
     do concurrent (j=js:je) DO_LOCALITY(local(k))
       do concurrent (i=is:ie)
         gtot_E(i,j) = 0.0 ; gtot_W(i,j) = 0.0
@@ -4158,7 +4149,6 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
         enddo
       enddo
     enddo
-    !$omp end target data
   else
     do concurrent (j=js:je, i=is:ie)
       gtot_E(i,j) = gtot_est ; gtot_W(i,j) = gtot_est
@@ -4185,7 +4175,7 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
     if (Idt_max2 * min_max_dt2 > 1.0) min_max_dt2 = 1.0 / Idt_max2
   enddo ; enddo
   !$omp end target
-  !$omp end target data
+  !$omp target exit data map(release: gtot_E, gtot_W, gtot_N, gtot_S, Datu, Datv, Idt_max2_field)
   dtbt_max = sqrt(min_max_dt2 / dgeo_de)
   if (id_clock_sync > 0) call cpu_clock_begin(id_clock_sync)
   call min_across_PEs(dtbt_max)
@@ -5007,9 +4997,8 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
   h_neglect = GV%H_subroundoff
 
-  !$omp target data map(to: h, h_u, h_v, G, G%bathyT, G%mask2dCu, G%mask2dCv, CS) &
-  !$omp   map(tofrom: CS%frhatu, CS%frhatv) &
-  !$omp   map(alloc: hatutot, hatvtot, Ihatutot, Ihatvtot)
+
+  !$omp target enter data map(alloc: hatutot, hatvtot, Ihatutot, Ihatvtot)
 
   do concurrent (j=js:je, I=is-1:ie)
     hatutot(I,j) = 0.0
@@ -5036,9 +5025,7 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
       enddo
     enddo
   elseif (CS%hvel_scheme == HYBRID .or. use_default) then
-    Z_to_H = GV%Z_to_H
-    if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
-
+    Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
     !$omp target data map(alloc: e_u, D_shallow_u)
     do concurrent (j=js:je, I=is-1:ie)
       e_u(I,j,nz+1) = -0.5 * Z_to_H * (G%bathyT(i+1,j) + G%bathyT(i,j))
@@ -5221,7 +5208,7 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
     CS%frhatv(i,J,k) = CS%frhatv(i,J,k) * Ihatvtot(i,J)
   enddo
 
-  !$omp end target data
+  !$omp target exit data map(release: hatutot, hatvtot, Ihatutot, Ihatvtot)
 
   if (CS%debug) then
     !$omp target update from(CS%frhatu, CS%frhatv)
@@ -5229,10 +5216,12 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
                   haloshift=0, symmetric=.true., omit_corners=.true., &
                   scalar_pair=.true.)
     if (present(h_u) .and. present(h_v)) then
+      !$omp target update from(h_u, h_v)
       call uvchksum("btcalc h_[uv]", h_u, h_v, G%HI, haloshift=0, &
                     symmetric=.true., omit_corners=.true., unscale=GV%H_to_MKS, &
                     scalar_pair=.true.)
     endif
+    !$omp target update from(h)
     call hchksum(h, "btcalc h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
   endif
 
@@ -5923,7 +5912,7 @@ subroutine bt_mass_source(h, eta, set_cor, G, GV, CS)
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
 
-  !$omp target data map(to: h, eta) map(alloc: eta_h)
+  !$omp target data map(alloc: eta_h)
   do concurrent (j=js:je) DO_LOCALITY(local(k))
     if (GV%Boussinesq) then
       do concurrent (i=is:ie)

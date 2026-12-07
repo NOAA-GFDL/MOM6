@@ -242,12 +242,13 @@ subroutine thickness_diffuse(h, uhtr, vhtr, tv, dt, G, GV, US, MEKE, VarMix, CDp
 
   ! Calculates interface heights, e, in [Z ~> m]. The ANN streamfunction
   ! needs a wider halo on e; default users keep the original halo_size=1.
-  !$omp target data map(always, to: h) map(tofrom: e)
+  !$omp target data map(always, to: h) map(alloc: e)
   if (CS%use_meso_sfn_ANN) then
     call find_eta(h, tv, G, GV, US, e, halo_size=3)
   else
     call find_eta(h, tv, G, GV, US, e, halo_size=1)
   endif
+  !$omp target update from(e)
   !$omp end target data
 
   ! Set the diffusivities.

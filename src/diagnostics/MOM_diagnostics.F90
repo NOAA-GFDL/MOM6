@@ -996,7 +996,6 @@ subroutine calculate_vertical_integrals(h, tv, p_surf, G, GV, US, CS)
   endif
 
   if (CS%id_col_ht > 0) then
-    ! This diagnostic is host-owned, including any host-updated input thickness.
     !$omp target data map(always, to: h) map(alloc: z_top)
     call find_eta(h, tv, G, GV, US, z_top)
     !$omp target update from(z_top)

@@ -313,8 +313,9 @@ subroutine calc_eta_at_uv(eta_u, eta_v, interp, dmask, h, tv, G, GV, US, eta_bt)
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
 
   ! currently no treatment for using optional find_eta arguments if present
-  !$omp target data map(always, to: h) map(tofrom: eta)
+  !$omp target data map(always, to: h) map(alloc: eta)
   call find_eta(h, tv, G, GV, US, eta, halo_size=1)
+  !$omp target update from(eta)
   !$omp end target data
 
   dz_neglect = GV%dZ_subroundoff

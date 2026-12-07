@@ -694,7 +694,7 @@ end subroutine call_tracer_column_fns
 !! add to the surface state returned to the coupler. These routines are optional.
 subroutine call_tracer_stocks(h, stock_values, G, GV, US, CS, stock_names, stock_units, &
                               num_stocks, stock_index, got_min_max, global_min, global_max, &
-                              xgmin, ygmin, zgmin, xgmax, ygmax, zgmax)
+                              xgmin, ygmin, zgmin, xgmax, ygmax, zgmax, on_device)
   type(ocean_grid_type),          intent(in)  :: G           !< The ocean's grid structure.
   type(verticalGrid_type),        intent(in)  :: GV          !< The ocean's vertical grid structure.
   real, dimension(SZI_(G),SZJ_(G),SZK_(GV)),    &
@@ -728,6 +728,7 @@ subroutine call_tracer_stocks(h, stock_values, G, GV, US, CS, stock_names, stock
   real, dimension(:), optional, intent(out)   :: ygmax       !< The y-position of the global maximum in the
                                                              !! units of G%geoLatT, often [degrees_N] or [km]
   real, dimension(:), optional, intent(out)   :: zgmax       !< The z-position of the global maximum [layer]
+  logical, optional, intent(in) :: on_device !< If true, publish resident h for actual host stock callbacks.
 
   ! Local variables
   character(len=200), dimension(MAX_FIELDS_) :: names, units
@@ -742,6 +743,14 @@ subroutine call_tracer_stocks(h, stock_values, G, GV, US, CS, stock_names, stock
 
   if (.not. associated(CS)) call MOM_error(FATAL, "call_tracer_stocks: "// &
        "Module must be initialized via call_tracer_register before it is used.")
+
+  if (present(on_device)) then
+    !$omp target update from(h) &
+    !$omp if (on_device .and. (CS%use_USER_tracer_example .or. CS%use_ideal_age .or. &
+    !$omp     CS%use_MARBL_tracers .or. CS%use_regional_dyes .or. CS%use_oil .or. &
+    !$omp     CS%use_OCMIP2_CFC .or. CS%use_CFC_cap .or. CS%use_advection_test_tracer .or. &
+    !$omp     CS%use_MOM_generic_tracer .or. CS%use_pseudo_salt_tracer .or. CS%use_boundary_impulse_tracer))
+  endif
 
   index = -1 ; if (present(stock_index)) index = stock_index
   ns_tot = 0
@@ -906,7 +915,7 @@ end subroutine store_stocks
 
 !> This subroutine calls all registered tracer packages to enable them to
 !! add to the surface state returned to the coupler. These routines are optional.
-subroutine call_tracer_surface_state(sfc_state, h, G, GV, US, CS)
+subroutine call_tracer_surface_state(sfc_state, h, G, GV, US, CS, on_device)
   type(surface),                intent(inout) :: sfc_state !< A structure containing fields that
                                                        !! describe the surface state of the ocean.
   type(ocean_grid_type),        intent(in)    :: G     !< The ocean's grid structure.
@@ -916,9 +925,18 @@ subroutine call_tracer_surface_state(sfc_state, h, G, GV, US, CS)
   type(unit_scale_type),        intent(in)    :: US    !< A dimensional unit scaling type
   type(tracer_flow_control_CS), pointer       :: CS    !< The control structure returned by a
                                                        !! previous call to call_tracer_register.
+  logical, optional, intent(in) :: on_device
+    !< If true, h is device-current and actual host callbacks publish it; default false.
 
   if (.not. associated(CS)) call MOM_error(FATAL, "call_tracer_surface_state: "// &
          "Module must be initialized via call_tracer_register before it is used.")
+
+  if (present(on_device)) then
+    !$omp target update from(h) &
+    !$omp if (on_device .and. (CS%use_USER_tracer_example .or. CS%use_DOME_tracer .or. &
+    !$omp     CS%use_ISOMIP_tracer .or. CS%use_ideal_age .or. CS%use_regional_dyes .or. &
+    !$omp     CS%use_oil .or. CS%use_advection_test_tracer .or. CS%use_OCMIP2_CFC .or. CS%use_MOM_generic_tracer))
+  endif
 
 !  Add other user-provided calls here.
   if (CS%use_USER_tracer_example) &

@@ -472,6 +472,10 @@ subroutine set_diffusivity(u, v, h, u_h, v_h, tv, fluxes, optics, visc, dt, Kd_i
   ! be an appropriate place to add a depth-dependent parameterization or another explicit
   ! parameterization of Kd.
 
+  !$omp target update from(visc%Ray_u, visc%Ray_v) &
+  !$omp if (CS%bottomdraglaw .and. ((CS%BBL_effic > 0.0) .or. CS%debug) .and. &
+  !$omp     allocated(visc%Ray_u) .and. allocated(visc%Ray_v))
+
   !$OMP parallel do default(shared) private(dRho_int,N2_lay,Kd_lay_2d,Kd_int_2d,Kv_bkgnd,N2_int,dz, &
   !$OMP                                     N2_bot,rho_bot,h_bot,k_bot,KT_extra,KS_extra,TKE_to_Kd,maxTKE,dissip,kb) &
   !$OMP                             if(.not. CS%use_CVMix_ddiff)
@@ -2017,6 +2021,9 @@ subroutine set_BBL_TKE(u, v, h, tv, fluxes, visc, G, GV, US, CS, OBC)
     endif
     return
   endif
+
+  !$omp target update from(visc%Kv_bbl_u, visc%bbl_thick_u) if (allocated(visc%Kv_bbl_u))
+  !$omp target update from(visc%Kv_bbl_v, visc%bbl_thick_v) if (allocated(visc%Kv_bbl_v))
 
   cdrag_sqrt = sqrt(CS%cdrag)
 

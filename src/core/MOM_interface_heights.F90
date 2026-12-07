@@ -157,7 +157,7 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
-  !$omp target data map(to: G, GV, G%bathyT, h)
+  !$omp target data map(to: h)
   if (GV%Boussinesq) then
     do concurrent (j=jsv:jev, i=isv:iev)
       eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref)
@@ -183,14 +183,14 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
     !$omp target data map(alloc: dz_lay)
     if (associated(tv%eqn_of_state)) then
       !$omp target update from(h)
+      !$omp target update from(tv%T, tv%S)
+      !$omp target update from(tv%p_surf) if (associated(tv%p_surf))
       call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
       !$omp target update to(dz_lay)
     else
-      !$omp target data map(to: GV%Rlay)
       do concurrent (k=1:nz, j=jsv:jev, i=isv:iev)
         dz_lay(i,j,k) = GV%H_to_RZ*h(i,j,k) / GV%Rlay(k)
       enddo
-      !$omp end target data
     endif
     do concurrent (j=jsv:jev, i=isv:iev)
       eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref)
@@ -257,7 +257,6 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
-  !$omp target data map(to: G, GV, G%bathyT)
   if (GV%Boussinesq) then
     if (present(eta_bt)) then
       !$omp target data map(to: eta_bt)
@@ -265,6 +264,7 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
         eta(i,j) = GV%H_to_Z*eta_bt(i,j) - dZ_ref
       enddo
       !$omp end target data
+      return
     else
       !$omp target data map(to: h)
       do concurrent (j=js:je, i=is:ie)
@@ -279,14 +279,14 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
     !$omp target data map(to: h) map(alloc: dz_lay)
     if (associated(tv%eqn_of_state)) then
       !$omp target update from(h)
+      !$omp target update from(tv%T, tv%S)
+      !$omp target update from(tv%p_surf) if (associated(tv%p_surf))
       call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
       !$omp target update to(dz_lay)
     else
-      !$omp target data map(to: GV%Rlay)
       do concurrent (k=1:nz, j=js:je, i=is:ie)
         dz_lay(i,j,k) = GV%H_to_RZ*h(i,j,k) / GV%Rlay(k)
       enddo
-      !$omp end target data
     endif
     do concurrent (j=js:je, i=is:ie)
       eta(i,j) = -(G%bathyT(i,j) + dZ_ref)
@@ -310,7 +310,7 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
     endif
     !$omp end target data
   endif
-  !$omp end target data
+
 end subroutine find_eta_2d
 
 

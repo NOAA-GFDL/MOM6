@@ -3844,7 +3844,6 @@ subroutine diag_update_remap_grids(diag_cs, alt_h, alt_T, alt_S, update_intensiv
   update_extensive_local = .false.
   if (present(update_extensive)) update_extensive_local = update_extensive
 
-  ! Refresh required host vertical-grid-dependent fields from device-current state.
   copy_h = .false. ; copy_TS = .false. ; copy_SpV = .false.
 
   if (present(on_device)) then ; if (on_device) then
