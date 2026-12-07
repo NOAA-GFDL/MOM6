@@ -3442,6 +3442,26 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     G%ke = GV%ke
   endif
 
+  !$omp target enter data map(to: CS%G_in)
+  if (CS%rotate_index) then
+    !$omp target enter data map(to: CS%G)
+  endif
+  !$omp target enter data map(to: G%dxT, G%dxCu, G%dxCv, G%dxBu)
+  !$omp target enter data map(to: G%dyT, G%dyCu, G%dyCv, G%dyBu)
+  !$omp target enter data map(to: G%dx_Cv, G%dy_Cu)
+  !$omp target enter data map(to: G%IdxT, G%IdxCu, G%IdxCv, G%IdxBu)
+  !$omp target enter data map(to: G%IdyT, G%IdyCu, G%IdyCv, G%IdyBu)
+  !$omp target enter data map(to: G%mask2dBu, G%mask2dT)
+  !$omp target enter data map(to: G%areaT, G%areaCu, G%areaCv)
+  !$omp target enter data map(to: G%IareaT, G%IareaCu, G%IareaCv, G%IareaBu)
+  !$omp target enter data map(to: G%bathyT)
+  !$omp target enter data map(to: G%CoriolisBu, G%Coriolis2Bu)
+  !$omp target enter data map(to: G%dF_dx, G%dF_dy)
+  !$omp target enter data map(to: G%mask2dCu, G%mask2dCv)
+  !$omp target enter data map(to: G%OBCmaskCu, G%OBCmaskCv)
+  !$omp target enter data map(to: G%IdxCu_OBCmask, G%IdyCv_OBCmask)
+  !$omp target enter data map(to: G%meanSL)
+
   ! At this point, all user-modified initialization code has been called.  The
   ! remainder of this subroutine is controlled by the parameters that have
   ! have already been set.
@@ -3521,6 +3541,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
    call callTree_waypoint("returned from ALE_init() (initialize_MOM)")
    call ALE_updateVerticalGridType( CS%ALE_CSp, GV )
   endif
+  !$omp target enter data map(to: CS%GV)
+  !$omp target enter data map(to: GV%g_prime, GV%Rlay, GV%sLayer, GV%sInterface)
+
   ! The basic state variables have now been fully initialized, so update their halos and
   ! calculate any derived thermodynmics quantities.
 
@@ -4717,7 +4740,28 @@ subroutine MOM_end(CS)
   if (associated(CS%update_OBC_CSp)) call OBC_register_end(CS%update_OBC_CSp)
   if (associated(CS%OBC)) call open_boundary_end(CS%OBC)
 
+  !$omp target exit data map(delete: CS%GV%g_prime, CS%GV%Rlay, CS%GV%sLayer, CS%GV%sInterface)
+  !$omp target exit data map(delete: CS%GV)
   call verticalGridEnd(CS%GV)
+  !$omp target exit data map(delete: CS%G%dxT, CS%G%dxCu, CS%G%dxCv, CS%G%dxBu)
+  !$omp target exit data map(delete: CS%G%dyT, CS%G%dyCu, CS%G%dyCv, CS%G%dyBu)
+  !$omp target exit data map(delete: CS%G%dx_Cv, CS%G%dy_Cu)
+  !$omp target exit data map(delete: CS%G%IdxT, CS%G%IdxCu, CS%G%IdxCv, CS%G%IdxBu)
+  !$omp target exit data map(delete: CS%G%IdyT, CS%G%IdyCu, CS%G%IdyCv, CS%G%IdyBu)
+  !$omp target exit data map(delete: CS%G%mask2dBu, CS%G%mask2dT)
+  !$omp target exit data map(delete: CS%G%areaT, CS%G%areaCu, CS%G%areaCv)
+  !$omp target exit data map(delete: CS%G%IareaT, CS%G%IareaCu, CS%G%IareaCv, CS%G%IareaBu)
+  !$omp target exit data map(delete: CS%G%bathyT)
+  !$omp target exit data map(delete: CS%G%CoriolisBu, CS%G%Coriolis2Bu)
+  !$omp target exit data map(delete: CS%G%dF_dx, CS%G%dF_dy)
+  !$omp target exit data map(delete: CS%G%mask2dCu, CS%G%mask2dCv)
+  !$omp target exit data map(delete: CS%G%OBCmaskCu, CS%G%OBCmaskCv)
+  !$omp target exit data map(delete: CS%G%IdxCu_OBCmask, CS%G%IdyCv_OBCmask)
+  !$omp target exit data map(delete: CS%G%meanSL)
+  if (CS%rotate_index) then
+    !$omp target exit data map(delete: CS%G)
+  endif
+  !$omp target exit data map(delete: CS%G_in)
   call MOM_grid_end(CS%G)
 
   if (CS%debug .or. CS%G%symmetric) &
