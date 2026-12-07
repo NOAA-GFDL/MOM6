@@ -5,6 +5,8 @@
 !> Barotropic solver
 module MOM_barotropic
 
+#include "do_concurrent_compat.h"
+
 use MOM_checksums, only : chksum0
 use MOM_coms,      only : any_across_PEs
 use MOM_cpu_clock, only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
@@ -1144,20 +1146,25 @@ subroutine btstep(U_in, V_in, eta_in, dt, bc_accel_u, bc_accel_v, forces, pbce, 
   ! accelerations across the various faces, with names for the relative
   ! locations of the faces to the pressure point.  They will have their halos
   ! updated later on.
-  !$OMP parallel do default(shared)
-  do j=js,je
-    do k=1,nz ; do I=is-1,ie
-      gtot_E(i,j)   = gtot_E(i,j)   + pbce(i,j,k)   * wt_u(I,j,k)
-      gtot_W(i+1,j) = gtot_W(i+1,j) + pbce(i+1,j,k) * wt_u(I,j,k)
-    enddo ; enddo
+  !$omp target data map(to: pbce, wt_u, wt_v) map(tofrom: gtot_E, gtot_W, gtot_N, gtot_S)
+  do concurrent (j=js:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (I=is-1:ie)
+        gtot_E(i,j)   = gtot_E(i,j)   + pbce(i,j,k)   * wt_u(I,j,k)
+        gtot_W(i+1,j) = gtot_W(i+1,j) + pbce(i+1,j,k) * wt_u(I,j,k)
+      enddo
+    enddo
   enddo
-  !$OMP parallel do default(shared)
-  do J=js-1,je
-    do k=1,nz ; do i=is,ie
-      gtot_N(i,j)   = gtot_N(i,j)   + pbce(i,j,k)   * wt_v(i,J,k)
-      gtot_S(i,j+1) = gtot_S(i,j+1) + pbce(i,j+1,k) * wt_v(i,J,k)
-    enddo ; enddo
+
+  do concurrent (J=js-1:je) DO_LOCALITY(local(k))
+    do k=1,nz
+      do concurrent (i=is:ie)
+        gtot_N(i,j)   = gtot_N(i,j)   + pbce(i,j,k)   * wt_v(i,J,k)
+        gtot_S(i,j+1) = gtot_S(i,j+1) + pbce(i,j+1,k) * wt_v(i,J,k)
+      enddo
+    enddo
   enddo
+  !$omp end target data
 
   if (CS%BT_OBC%u_OBCs_on_PE) then
     do j=js,je ; do I=is-1,ie
@@ -3729,6 +3736,7 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
   real :: dtbt_max    ! The maximum barotropic timestep [T ~> s]
   real :: Idt_max2    ! The squared inverse of the local maximum stable
                       ! barotropic time step [T-2 ~> s-2].
+  real :: Idt_max2_field(SZI_(G),SZJ_(G)) ! The cellwise squared inverse stable timestep [T-2 ~> s-2].
   logical :: use_BT_cont
   type(memory_size_type) :: MS
   character(len=200) :: mesg
@@ -3751,6 +3759,8 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
   use_BT_cont = .false.
   if (present(BT_cont)) use_BT_cont = (associated(BT_cont))
 
+  !$omp target data map(to: G, G%IareaT, G%IdxCu, G%IdyCv, G%Coriolis2Bu, CS, gtot_est) &
+  !$omp   map(alloc: Datu, Datv, gtot_E, gtot_W, gtot_N, gtot_S, Idt_max2_field)
   if (use_BT_cont) then
     call BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo=0)
   elseif (CS%Nonlinear_continuity .and. present(eta)) then
@@ -3767,25 +3777,31 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
     dgeo_de = 1.0 + max(0.0, CS%G_extra - det_de)
   endif
   if (present(pbce)) then
-    do j=js,je ; do i=is,ie
-      gtot_E(i,j) = 0.0 ; gtot_W(i,j) = 0.0
-      gtot_N(i,j) = 0.0 ; gtot_S(i,j) = 0.0
-    enddo ; enddo
-    do k=1,nz ; do j=js,je ; do i=is,ie
-      gtot_E(i,j) = gtot_E(i,j) + pbce(i,j,k) * CS%frhatu(I,j,k)
-      gtot_W(i,j) = gtot_W(i,j) + pbce(i,j,k) * CS%frhatu(I-1,j,k)
-      gtot_N(i,j) = gtot_N(i,j) + pbce(i,j,k) * CS%frhatv(i,J,k)
-      gtot_S(i,j) = gtot_S(i,j) + pbce(i,j,k) * CS%frhatv(i,J-1,k)
-    enddo ; enddo ; enddo
+    !$omp target data map(to: pbce, CS%frhatu, CS%frhatv)
+    do concurrent (j=js:je) DO_LOCALITY(local(k))
+      do concurrent (i=is:ie)
+        gtot_E(i,j) = 0.0 ; gtot_W(i,j) = 0.0
+        gtot_N(i,j) = 0.0 ; gtot_S(i,j) = 0.0
+      enddo
+      do k=1,nz
+        do concurrent (i=is:ie)
+          gtot_E(i,j) = gtot_E(i,j) + pbce(i,j,k) * CS%frhatu(I,j,k)
+          gtot_W(i,j) = gtot_W(i,j) + pbce(i,j,k) * CS%frhatu(I-1,j,k)
+          gtot_N(i,j) = gtot_N(i,j) + pbce(i,j,k) * CS%frhatv(i,J,k)
+          gtot_S(i,j) = gtot_S(i,j) + pbce(i,j,k) * CS%frhatv(i,J-1,k)
+        enddo
+      enddo
+    enddo
+    !$omp end target data
   else
-    do j=js,je ; do i=is,ie
+    do concurrent (j=js:je, i=is:ie)
       gtot_E(i,j) = gtot_est ; gtot_W(i,j) = gtot_est
       gtot_N(i,j) = gtot_est ; gtot_S(i,j) = gtot_est
-    enddo ; enddo
+    enddo
   endif
 
   min_max_dt2 = 1.0e38*US%s_to_T**2  ! A huge value for the permissible timestep squared.
-  do j=js,je ; do i=is,ie
+  do concurrent (j=js:je, i=is:ie) DO_LOCALITY(local(Idt_max2))
     !   This is pretty accurate for gravity waves, but it is a conservative
     ! estimate since it ignores the stabilizing effect of the bottom drag.
     Idt_max2 = 0.5 * (1.0 + 2.0*CS%bebt) * (G%IareaT(i,j) * &
@@ -3793,8 +3809,17 @@ subroutine set_dtbt(G, GV, US, CS, pbce, gtot_est, BT_cont, eta, SSH_add, Time)
        ((gtot_N(i,j)*Datv(i,J)*G%IdyCv(i,J)) + (gtot_S(i,j)*Datv(i,J-1)*G%IdyCv(i,J-1)))) + &
       ((G%Coriolis2Bu(I,J) + G%Coriolis2Bu(I-1,J-1)) + &
        (G%Coriolis2Bu(I-1,J) + G%Coriolis2Bu(I,J-1))) * CS%BT_Coriolis_scale**2 )
+    Idt_max2_field(i,j) = Idt_max2
+  enddo
+
+  ! Preserve the scan order when neighboring stability limits differ only by roundoff.
+  !$omp target map(tofrom: min_max_dt2) private(i,j,Idt_max2)
+  do j=js,je ; do i=is,ie
+    Idt_max2 = Idt_max2_field(i,j)
     if (Idt_max2 * min_max_dt2 > 1.0) min_max_dt2 = 1.0 / Idt_max2
   enddo ; enddo
+  !$omp end target
+  !$omp end target data
   dtbt_max = sqrt(min_max_dt2 / dgeo_de)
   if (id_clock_sync > 0) call cpu_clock_begin(id_clock_sync)
   call min_across_PEs(dtbt_max)
@@ -4572,23 +4597,21 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
   type(ocean_OBC_type), optional, pointer :: OBC !< Open boundary control structure.
 
   ! Local variables
-  real :: hatu(SZIB_(G),SZK_(GV)) ! The layer thicknesses interpolated to u points [H ~> m or kg m-2]
-  real :: hatv(SZI_(G),SZK_(GV))  ! The layer thicknesses interpolated to v points [H ~> m or kg m-2]
-  real :: hatutot(SZIB_(G))    ! The sum of the layer thicknesses interpolated to u points [H ~> m or kg m-2].
-  real :: hatvtot(SZI_(G))     ! The sum of the layer thicknesses interpolated to v points [H ~> m or kg m-2].
-  real :: Ihatutot(SZIB_(G))   ! Ihatutot is the inverse of hatutot [H-1 ~> m-1 or m2 kg-1].
-  real :: Ihatvtot(SZI_(G))    ! Ihatvtot is the inverse of hatvtot [H-1 ~> m-1 or m2 kg-1].
+  real :: hatutot(SZIB_(G),SZJ_(G)) ! The sum of the layer thicknesses at u points [H ~> m or kg m-2].
+  real :: hatvtot(SZI_(G),SZJB_(G)) ! The sum of the layer thicknesses at v points [H ~> m or kg m-2].
+  real :: Ihatutot(SZIB_(G),SZJ_(G)) ! The inverse of hatutot [H-1 ~> m-1 or m2 kg-1].
+  real :: Ihatvtot(SZI_(G),SZJB_(G)) ! The inverse of hatvtot [H-1 ~> m-1 or m2 kg-1].
   real :: h_arith              ! The arithmetic mean thickness [H ~> m or kg m-2].
   real :: h_harm               ! The harmonic mean thicknesses [H ~> m or kg m-2].
   real :: h_neglect            ! A thickness that is so small it is usually lost
                                ! in roundoff and can be neglected [H ~> m or kg m-2].
   real :: wt_arith             ! The weight for the arithmetic mean thickness [nondim].
                                ! The harmonic mean uses a weight of (1 - wt_arith).
-  real :: e_u(SZIB_(G),SZK_(GV)+1) ! The interface heights at u-velocity points [H ~> m or kg m-2]
-  real :: e_v(SZI_(G),SZK_(GV)+1)  ! The interface heights at v-velocity points [H ~> m or kg m-2]
-  real :: D_shallow_u(SZI_(G)) ! The height of the shallower of the adjacent bathymetric depths
+  real :: e_u(SZIB_(G),SZJ_(G),SZK_(GV)+1) ! The interface heights at u-velocity points [H ~> m or kg m-2]
+  real :: e_v(SZI_(G),SZJB_(G),SZK_(GV)+1) ! The interface heights at v-velocity points [H ~> m or kg m-2]
+  real :: D_shallow_u(SZIB_(G),SZJ_(G)) ! The height of the shallower of the adjacent bathymetric depths
                                ! around a u-point (positive upward) [H ~> m or kg m-2]
-  real :: D_shallow_v(SZIB_(G))! The height of the shallower of the adjacent bathymetric depths
+  real :: D_shallow_v(SZI_(G),SZJB_(G)) ! The height of the shallower of the adjacent bathymetric depths
                                ! around a v-point (positive upward) [H ~> m or kg m-2]
   real :: Z_to_H               ! A local conversion factor [H Z-1 ~> nondim or kg m-3]
 
@@ -4618,63 +4641,89 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
   Isq = G%IscB ; Ieq = G%IecB ; Jsq = G%JscB ; Jeq = G%JecB
   h_neglect = GV%H_subroundoff
 
+  !$omp target data map(to: h, h_u, h_v, G, G%bathyT, G%mask2dCu, G%mask2dCv, CS) &
+  !$omp   map(tofrom: CS%frhatu, CS%frhatv) &
+  !$omp   map(alloc: hatutot, hatvtot, Ihatutot, Ihatvtot)
 
-  !$OMP parallel do default(none) shared(is,ie,js,je,nz,h_u,CS,h_neglect,h,use_default,G,GV) &
-  !$OMP                          private(hatu,hatutot,Ihatutot,e_u,D_shallow_u,h_arith,h_harm,wt_arith,Z_to_H)
-  do j=js,je
-    do I=is-1,ie ; hatutot(I) = 0.0 ; enddo
+  do concurrent (j=js:je, I=is-1:ie)
+    hatutot(I,j) = 0.0
+  enddo
 
-    if (present(h_u)) then
-      do k=1,nz ; do I=is-1,ie
-        hatu(I,k) = h_u(I,j,k)
-        hatutot(I) = hatutot(I) + hatu(I,k)
-      enddo ; enddo
-    elseif (CS%hvel_scheme == ARITHMETIC) then
-      do k=1,nz ; do I=is-1,ie
-        hatu(I,k) = 0.5 * (h(i+1,j,k) + h(i,j,k))
-        hatutot(I) = hatutot(I) + hatu(I,k)
-      enddo ; enddo
-    elseif (CS%hvel_scheme == HYBRID .or. use_default) then
-      Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
-      do I=is-1,ie
-        e_u(I,nz+1) = -0.5 * Z_to_H * (G%bathyT(i+1,j) + G%bathyT(i,j))
-        D_shallow_u(I) = -Z_to_H * min(G%bathyT(i+1,j), G%bathyT(i,j))
+  if (present(h_u)) then
+    do concurrent (k=1:nz, j=js:je, I=is-1:ie)
+      CS%frhatu(I,j,k) = h_u(I,j,k)
+    enddo
+
+    do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(k))
+      do k=1,nz
+        hatutot(I,j) = hatutot(I,j) + CS%frhatu(I,j,k)
       enddo
-      do k=nz,1,-1 ; do I=is-1,ie
-        e_u(I,K) = e_u(I,K+1) + 0.5 * (h(i+1,j,k) + h(i,j,k))
+    enddo
+  elseif (CS%hvel_scheme == ARITHMETIC) then
+    do concurrent (k=1:nz, j=js:je, I=is-1:ie)
+      CS%frhatu(I,j,k) = 0.5 * (h(i+1,j,k) + h(i,j,k))
+    enddo
+
+    do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(k))
+      do k=1,nz
+        hatutot(I,j) = hatutot(I,j) + CS%frhatu(I,j,k)
+      enddo
+    enddo
+  elseif (CS%hvel_scheme == HYBRID .or. use_default) then
+    Z_to_H = GV%Z_to_H
+    if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
+
+    !$omp target data map(alloc: e_u, D_shallow_u)
+    do concurrent (j=js:je, I=is-1:ie)
+      e_u(I,j,nz+1) = -0.5 * Z_to_H * (G%bathyT(i+1,j) + G%bathyT(i,j))
+      D_shallow_u(I,j) = -Z_to_H * min(G%bathyT(i+1,j), G%bathyT(i,j))
+    enddo
+
+    do k=nz,1,-1
+      do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(h_arith, h_harm, wt_arith))
+        e_u(I,j,K) = e_u(I,j,K+1) + 0.5 * (h(i+1,j,k) + h(i,j,k))
         h_arith = 0.5 * (h(i+1,j,k) + h(i,j,k))
-        if (e_u(I,K+1) >= D_shallow_u(I)) then
-          hatu(I,k) = h_arith
+        if (e_u(I,j,K+1) >= D_shallow_u(I,j)) then
+          CS%frhatu(I,j,k) = h_arith
         else
           h_harm = (h(i+1,j,k) * h(i,j,k)) / (h_arith + h_neglect)
-          if (e_u(I,K) <= D_shallow_u(I)) then
-            hatu(I,k) = h_harm
+          if (e_u(I,j,K) <= D_shallow_u(I,j)) then
+            CS%frhatu(I,j,k) = h_harm
           else
-            wt_arith = (e_u(I,K) - D_shallow_u(I)) / (h_arith + h_neglect)
-            hatu(I,k) = wt_arith*h_arith + (1.0-wt_arith)*h_harm
+            wt_arith = (e_u(I,j,K) - D_shallow_u(I,j)) / (h_arith + h_neglect)
+            CS%frhatu(I,j,k) = wt_arith*h_arith + (1.0-wt_arith)*h_harm
           endif
         endif
-        hatutot(I) = hatutot(I) + hatu(I,k)
-      enddo ; enddo
-    elseif (CS%hvel_scheme == HARMONIC) then
-      !   Interpolates thicknesses onto u grid points with the
-      ! second order accurate estimate h = 2*(h+ * h-)/(h+ + h-).
-      do k=1,nz ; do I=is-1,ie
-        hatu(I,k) = 2.0*(h(i+1,j,k) * h(i,j,k)) / &
-                        ((h(i+1,j,k) + h(i,j,k)) + h_neglect)
-        hatutot(I) = hatutot(I) + hatu(I,k)
-      enddo ; enddo
-    endif
+        hatutot(I,j) = hatutot(I,j) + CS%frhatu(I,j,k)
+      enddo
+    enddo
+    !$omp end target data
+  elseif (CS%hvel_scheme == HARMONIC) then
+    !   Interpolates thicknesses onto u grid points with the
+    ! second order accurate estimate h = 2*(h+ * h-)/(h+ + h-).
+    do concurrent (k=1:nz, j=js:je, I=is-1:ie)
+      CS%frhatu(I,j,k) = 2.0*(h(i+1,j,k) * h(i,j,k)) / &
+                       ((h(i+1,j,k) + h(i,j,k)) + h_neglect)
+    enddo
 
-    if (CS%BT_OBC%u_OBCs_on_PE) then
+    do concurrent (j=js:je, I=is-1:ie) DO_LOCALITY(local(k))
+      do k=1,nz
+        hatutot(I,j) = hatutot(I,j) + CS%frhatu(I,j,k)
+      enddo
+    enddo
+  endif
+
+  if (CS%BT_OBC%u_OBCs_on_PE) then
+    !$omp target update from(CS%frhatu, hatutot)
+    do j=js,je
       ! Reset velocity point thicknesses and their sums at OBC points
       if ((j >= CS%BT_OBC%js_u_E_obc) .and. (j <= CS%BT_OBC%je_u_E_obc)) then
         do I = max(is-1,CS%BT_OBC%Is_u_E_obc), min(ie,CS%BT_OBC%Ie_u_E_obc)
           if (CS%BT_OBC%u_OBC_type(I,j) > 0) then ! Eastern boundary condition
-            hatutot(I) = 0.0
+            hatutot(I,j) = 0.0
             do k=1,nz
-              hatu(I,k) = h(i,j,k)
-              hatutot(I) = hatutot(I) + hatu(I,k)
+              CS%frhatu(I,j,k) = h(i,j,k)
+              hatutot(I,j) = hatutot(I,j) + CS%frhatu(I,j,k)
             enddo
           endif
         enddo
@@ -4682,76 +4731,102 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
       if ((j >= CS%BT_OBC%js_u_W_obc) .and. (j <= CS%BT_OBC%je_u_W_obc)) then
         do I = max(is-1,CS%BT_OBC%Is_u_W_obc), min(ie,CS%BT_OBC%Ie_u_W_obc)
           if (CS%BT_OBC%u_OBC_type(I,j) < 0) then ! Western boundary condition
-            hatutot(I) = 0.0
+            hatutot(I,j) = 0.0
             do k=1,nz
-              hatu(I,k) = h(i+1,j,k)
-              hatutot(I) = hatutot(I) + hatu(I,k)
+              CS%frhatu(I,j,k) = h(i+1,j,k)
+              hatutot(I,j) = hatutot(I,j) + CS%frhatu(I,j,k)
             enddo
           endif
         enddo
       endif
-    endif
+    enddo
+    !$omp target update to(CS%frhatu, hatutot)
+  endif
 
-    ! Determine the fractional thickness of each layer at the velocity points.
-    do I=is-1,ie ; Ihatutot(I) = G%mask2dCu(I,j) / (hatutot(I) + h_neglect) ; enddo
-    do k=1,nz ; do I=is-1,ie
-      CS%frhatu(I,j,k) = hatu(I,k) * Ihatutot(I)
-    enddo ; enddo
+  ! Determine the fractional thickness of each layer at the velocity points.
+  do concurrent (j=js:je, I=is-1:ie)
+    Ihatutot(I,j) = G%mask2dCu(I,j) / (hatutot(I,j) + h_neglect)
   enddo
 
-  !$OMP parallel do default(none) shared(is,ie,js,je,nz,CS,G,GV,h_v,h_neglect,h,use_default) &
-  !$OMP                          private(hatv,hatvtot,Ihatvtot,e_v,D_shallow_v,h_arith,h_harm,wt_arith,Z_to_H)
-  do J=js-1,je
-    do i=is,ie ; hatvtot(i) = 0.0 ; enddo
-    if (present(h_v)) then
-      do k=1,nz ; do i=is,ie
-        hatv(i,k) = h_v(i,J,k)
-        hatvtot(i) = hatvtot(i) + hatv(i,k)
-      enddo ; enddo
-    elseif (CS%hvel_scheme == ARITHMETIC) then
-      do k=1,nz ; do i=is,ie
-        hatv(i,k) = 0.5 * (h(i,j+1,k) + h(i,j,k))
-        hatvtot(i) = hatvtot(i) + hatv(i,k)
-      enddo ; enddo
-    elseif (CS%hvel_scheme == HYBRID .or. use_default) then
-      Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
-      do i=is,ie
-        e_v(i,nz+1) = -0.5 * Z_to_H * (G%bathyT(i,j+1) + G%bathyT(i,j))
-        D_shallow_v(I) = -Z_to_H * min(G%bathyT(i,j+1), G%bathyT(i,j))
+  do concurrent (k=1:nz, j=js:je, I=is-1:ie)
+    CS%frhatu(I,j,k) = CS%frhatu(I,j,k) * Ihatutot(I,j)
+  enddo
+
+  do concurrent (J=js-1:je, i=is:ie)
+    hatvtot(i,J) = 0.0
+  enddo
+
+  if (present(h_v)) then
+    do concurrent (k=1:nz, J=js-1:je, i=is:ie)
+      CS%frhatv(i,J,k) = h_v(i,J,k)
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie) DO_LOCALITY(local(k))
+      do k=1,nz
+        hatvtot(i,J) = hatvtot(i,J) + CS%frhatv(i,J,k)
       enddo
-      do k=nz,1,-1 ; do i=is,ie
-        e_v(i,K) = e_v(i,K+1) + 0.5 * (h(i,j+1,k) + h(i,j,k))
+    enddo
+  elseif (CS%hvel_scheme == ARITHMETIC) then
+    do concurrent (k=1:nz, J=js-1:je, i=is:ie)
+      CS%frhatv(i,J,k) = 0.5 * (h(i,j+1,k) + h(i,j,k))
+    enddo
+
+    do concurrent (J=js-1:je, i=is:ie) DO_LOCALITY(local(k))
+      do k=1,nz
+        hatvtot(i,J) = hatvtot(i,J) + CS%frhatv(i,J,k)
+      enddo
+    enddo
+  elseif (CS%hvel_scheme == HYBRID .or. use_default) then
+    Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
+    !$omp target data map(alloc: e_v, D_shallow_v)
+    do concurrent (J=js-1:je, i=is:ie)
+      e_v(i,J,nz+1) = -0.5 * Z_to_H * (G%bathyT(i,j+1) + G%bathyT(i,j))
+      D_shallow_v(i,J) = -Z_to_H * min(G%bathyT(i,j+1), G%bathyT(i,j))
+    enddo
+
+    do k=nz,1,-1
+      do concurrent (J=js-1:je, i=is:ie) DO_LOCALITY(local(h_arith, h_harm, wt_arith))
+        e_v(i,J,K) = e_v(i,J,K+1) + 0.5 * (h(i,j+1,k) + h(i,j,k))
         h_arith = 0.5 * (h(i,j+1,k) + h(i,j,k))
-        if (e_v(i,K+1) >= D_shallow_v(i)) then
-          hatv(i,k) = h_arith
+        if (e_v(i,J,K+1) >= D_shallow_v(i,J)) then
+          CS%frhatv(i,J,k) = h_arith
         else
           h_harm = (h(i,j+1,k) * h(i,j,k)) / (h_arith + h_neglect)
-          if (e_v(i,K) <= D_shallow_v(i)) then
-            hatv(i,k) = h_harm
+          if (e_v(i,J,K) <= D_shallow_v(i,J)) then
+            CS%frhatv(i,J,k) = h_harm
           else
-            wt_arith = (e_v(i,K) - D_shallow_v(i)) / (h_arith + h_neglect)
-            hatv(i,k) = wt_arith*h_arith + (1.0-wt_arith)*h_harm
+            wt_arith = (e_v(i,J,K) - D_shallow_v(i,J)) / (h_arith + h_neglect)
+            CS%frhatv(i,J,k) = wt_arith*h_arith + (1.0-wt_arith)*h_harm
           endif
         endif
-        hatvtot(i) = hatvtot(i) + hatv(i,k)
-      enddo ; enddo
-    elseif (CS%hvel_scheme == HARMONIC) then
-      do k=1,nz ; do i=is,ie
-        hatv(i,k) = 2.0*(h(i,j+1,k) * h(i,j,k)) / &
-                        ((h(i,j+1,k) + h(i,j,k)) + h_neglect)
-        hatvtot(i) = hatvtot(i) + hatv(i,k)
-      enddo ; enddo
-    endif
+        hatvtot(i,J) = hatvtot(i,J) + CS%frhatv(i,J,k)
+      enddo
+    enddo
+    !$omp end target data
+  elseif (CS%hvel_scheme == HARMONIC) then
+    do concurrent (k=1:nz, J=js-1:je, i=is:ie)
+      CS%frhatv(i,J,k) = 2.0*(h(i,j+1,k) * h(i,j,k)) / &
+                       ((h(i,j+1,k) + h(i,j,k)) + h_neglect)
+    enddo
 
-    if (CS%BT_OBC%v_OBCs_on_PE) then
+    do concurrent (J=js-1:je, i=is:ie) DO_LOCALITY(local(k))
+      do k=1,nz
+        hatvtot(i,J) = hatvtot(i,J) + CS%frhatv(i,J,k)
+      enddo
+    enddo
+  endif
+
+  if (CS%BT_OBC%v_OBCs_on_PE) then
+    !$omp target update from(CS%frhatv, hatvtot)
+    do J=js-1,je
       ! Reset v-velocity point thicknesses and their sums at OBC points
       if ((J >= CS%BT_OBC%Js_v_N_obc) .and. (J <= CS%BT_OBC%Je_v_N_obc)) then
         do i = max(is,CS%BT_OBC%is_v_N_obc), min(ie,CS%BT_OBC%ie_v_N_obc)
           if (CS%BT_OBC%v_OBC_type(i,J) > 0) then ! Northern boundary condition
-            hatvtot(i) = 0.0
+            hatvtot(i,J) = 0.0
             do k=1,nz
-              hatv(i,k) = h(i,j,k)
-              hatvtot(i) = hatvtot(i) + hatv(i,k)
+              CS%frhatv(i,J,k) = h(i,j,k)
+              hatvtot(i,J) = hatvtot(i,J) + CS%frhatv(i,J,k)
             enddo
           endif
         enddo
@@ -4759,31 +4834,38 @@ subroutine btcalc(h, G, GV, CS, h_u, h_v, may_use_default, OBC)
       if ((J >= CS%BT_OBC%Js_v_S_obc) .and. (J <= CS%BT_OBC%Je_v_S_obc)) then
         do i = max(is,CS%BT_OBC%is_v_S_obc), min(ie,CS%BT_OBC%ie_v_S_obc)
           if (CS%BT_OBC%v_OBC_type(i,J) < 0) then ! Southern boundary condition
-            hatvtot(i) = 0.0
+            hatvtot(i,J) = 0.0
             do k=1,nz
-              hatv(i,k) = h(i,j+1,k)
-              hatvtot(i) = hatvtot(i) + hatv(i,k)
+              CS%frhatv(i,J,k) = h(i,j+1,k)
+              hatvtot(i,J) = hatvtot(i,J) + CS%frhatv(i,J,k)
             enddo
           endif
         enddo
       endif
-    endif
+    enddo
+    !$omp target update to(CS%frhatv, hatvtot)
+  endif
 
-    ! Determine the fractional thickness of each layer at the velocity points.
-    do i=is,ie ; Ihatvtot(i) = G%mask2dCv(i,J) / (hatvtot(i) + h_neglect) ; enddo
-    do k=1,nz ; do i=is,ie
-      CS%frhatv(i,J,k) = hatv(i,k) * Ihatvtot(i)
-    enddo ; enddo
+  ! Determine the fractional thickness of each layer at the velocity points.
+  do concurrent (J=js-1:je, i=is:ie)
+    Ihatvtot(i,J) = G%mask2dCv(i,J) / (hatvtot(i,J) + h_neglect)
   enddo
+
+  do concurrent (k=1:nz, J=js-1:je, i=is:ie)
+    CS%frhatv(i,J,k) = CS%frhatv(i,J,k) * Ihatvtot(i,J)
+  enddo
+
+  !$omp end target data
 
   if (CS%debug) then
     call uvchksum("btcalc frhat[uv]", CS%frhatu, CS%frhatv, G%HI, &
                   haloshift=0, symmetric=.true., omit_corners=.true., &
                   scalar_pair=.true.)
-    if (present(h_u) .and. present(h_v)) &
+    if (present(h_u) .and. present(h_v)) then
       call uvchksum("btcalc h_[uv]", h_u, h_v, G%HI, haloshift=0, &
                     symmetric=.true., omit_corners=.true., unscale=GV%H_to_MKS, &
                     scalar_pair=.true.)
+    endif
     call hchksum(h, "btcalc h", G%HI, haloshift=1, unscale=GV%H_to_MKS)
   endif
 
@@ -5307,14 +5389,23 @@ subroutine BT_cont_to_face_areas(BT_cont, Datu, Datv, G, US, MS, halo)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   hs = 1 ; if (present(halo)) hs = max(halo,0)
 
-  do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+  !$omp target data map(to: BT_cont, BT_cont%FA_u_EE, BT_cont%FA_u_E0, &
+  !$omp     BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+  !$omp     BT_cont%FA_v_NN, BT_cont%FA_v_N0, &
+  !$omp     BT_cont%FA_v_S0, BT_cont%FA_v_SS) &
+  !$omp   map(tofrom: Datu, Datv)
+
+  do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs)
     Datu(I,j) = max(BT_cont%FA_u_EE(I,j), BT_cont%FA_u_E0(I,j), &
                     BT_cont%FA_u_W0(I,j), BT_cont%FA_u_WW(I,j))
-  enddo ; enddo
-  do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+  enddo
+
+  do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs)
     Datv(i,J) = max(BT_cont%FA_v_NN(i,J), BT_cont%FA_v_N0(i,J), &
                     BT_cont%FA_v_S0(i,J), BT_cont%FA_v_SS(i,J))
-  enddo ; enddo
+  enddo
+
+  !$omp end target data
 
 end subroutine BT_cont_to_face_areas
 
@@ -5352,76 +5443,75 @@ subroutine find_face_areas(Datu, Datv, G, GV, US, CS, MS, halo, eta, add_max)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
   hs = max(halo,0)
 
-  !$OMP parallel default(shared) private(H1,H2,Z_to_H)
+  !$omp target data map(to: G, G%meanSL, G%bathyT, GV, &
+  !$omp     CS, CS%bathyT, CS%dy_Cu, CS%dx_Cv, eta) &
+  !$omp   map(tofrom: Datu, Datv)
+
   if (present(eta)) then
     ! The use of harmonic mean thicknesses ensure positive definiteness.
     if (GV%Boussinesq) then
-      !$OMP do
-      do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+      do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
         H1 = CS%bathyT(i,j)*GV%Z_to_H + eta(i,j) ; H2 = CS%bathyT(i+1,j)*GV%Z_to_H + eta(i+1,j)
         Datu(I,j) = 0.0 ; if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * H1 * H2) / (H1 + H2)
         ! Datu(I,j) = CS%dy_Cu(I,j) * 0.5 * (H1 + H2)
-      enddo ; enddo
-      !$OMP do
-      do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+      enddo
+
+      do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
         H1 = CS%bathyT(i,j)*GV%Z_to_H + eta(i,j) ; H2 = CS%bathyT(i,j+1)*GV%Z_to_H + eta(i,j+1)
         Datv(i,J) = 0.0 ; if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * H1 * H2) / (H1 + H2)
         ! Datv(i,J) = CS%dy_v(i,J) * 0.5 * (H1 + H2)
-      enddo ; enddo
+      enddo
     else
-      !$OMP do
-      do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+      do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs)
         Datu(I,j) = 0.0 ; if ((eta(i,j) > 0.0) .and. (eta(i+1,j) > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * eta(i,j) * eta(i+1,j)) / &
                                   (eta(i,j) + eta(i+1,j))
         ! Datu(I,j) = CS%dy_Cu(I,j) * 0.5 * (eta(i,j) + eta(i+1,j))
-      enddo ; enddo
-      !$OMP do
-      do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+      enddo
+
+      do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs)
         Datv(i,J) = 0.0 ; if ((eta(i,j) > 0.0) .and. (eta(i,j+1) > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * eta(i,j) * eta(i,j+1)) / &
                                   (eta(i,j) + eta(i,j+1))
         ! Datv(i,J) = CS%dy_v(i,J) * 0.5 * (eta(i,j) + eta(i,j+1))
-      enddo ; enddo
+      enddo
     endif
   elseif (present(add_max)) then
     Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
 
-    !$OMP do
-    do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+    do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max((G%meanSL(i+1,j) + add_max) + G%bathyT(i+1,j), 0.0)
       H2 = max((G%meanSL(i,j) + add_max) + G%bathyT(i,j), 0.0)
       Datu(I,j) = CS%dy_Cu(I,j) * Z_to_H * max(H1, H2)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+    enddo
+
+    do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max((G%meanSL(i,j+1) + add_max) + G%bathyT(i,j+1), 0.0)
       H2 = max((G%meanSL(i,j) + add_max) + G%bathyT(i,j), 0.0)
       Datv(i,J) = CS%dx_Cv(i,J) * Z_to_H * max(H1, H2)
-    enddo ; enddo
+    enddo
   else
     Z_to_H = GV%Z_to_H ; if (.not.GV%Boussinesq) Z_to_H = GV%RZ_to_H * CS%Rho_BT_lin
 
-    !$OMP do
-    do j=js-hs,je+hs ; do I=is-1-hs,ie+hs
+    do concurrent (j=js-hs:je+hs, I=is-1-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * Z_to_H
       H2 = max(G%meanSL(i+1,j) + G%bathyT(i+1,j), 0.0) * Z_to_H
       Datu(I,j) = 0.0
       if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datu(I,j) = CS%dy_Cu(I,j) * (2.0 * H1 * H2) / (H1 + H2)
-    enddo ; enddo
-    !$OMP do
-    do J=js-1-hs,je+hs ; do i=is-hs,ie+hs
+    enddo
+
+    do concurrent (J=js-1-hs:je+hs, i=is-hs:ie+hs) DO_LOCALITY(local(H1,H2))
       H1 = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * Z_to_H
       H2 = max(G%meanSL(i,j+1) + G%bathyT(i,j+1), 0.0) * Z_to_H
       Datv(i,J) = 0.0
       if ((H1 > 0.0) .and. (H2 > 0.0)) &
         Datv(i,J) = CS%dx_Cv(i,J) * (2.0 * H1 * H2) / (H1 + H2)
-    enddo ; enddo
+    enddo
   endif
-  !$OMP end parallel
+  !$omp end target data
 
 end subroutine find_face_areas
 
