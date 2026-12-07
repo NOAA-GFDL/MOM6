@@ -24,6 +24,7 @@ use polynomial_functions, only : average_value_ppoly
 use polynomial_functions, only : INTEGRATION_PCM, INTEGRATION_PLM, INTEGRATION_PPM, INTEGRATION_PQM
 
 use Recon1d_factory, only : Recon1d, new_recon1d
+use Recon1d_factory, only : recon1d_follows_om4_options, recon1d_uses_boundary_extrapolation
 use Recon1d_factory, only : PCM, PLM_CW, PLM_hybgen, PLM_hybgen_poly, PLM_CWK, MPLM_CWK, EMPLM_CWK
 use Recon1d_factory, only : MPLM_WA, EMPLM_WA, MPLM_WA_poly, EMPLM_WA_poly, PLM_WLS
 use Recon1d_factory, only : PPM_CW, PPM_hybgen, PPM_hybgen_v1, PPM_CWK, EPPM_CWK, PPM_H4_2019, PPM_H4_2018
@@ -80,6 +81,7 @@ public remapping_core_h, remapping_core_w
 public initialize_remapping, end_remapping, remapping_set_param, extract_member_remapping_CS
 public remapping_unit_tests, build_reconstructions_1d, average_value_ppoly
 public interpolate_column, reintegrate_column, dzFromH1H2
+public remapping_uses_boundary_extrap, remapping_uses_om4_subcells
 
 ! The following are private parameter constants
 integer, parameter  :: REMAPPING_PCM        = 0 !< O(h^1) remapping scheme
@@ -108,6 +110,33 @@ character(len=360), public :: remappingSchemesDoc = &
 character(len=3), public :: remappingDefaultScheme = "PLM" !< Default remapping method
 
 contains
+
+!> Returns true if the named remapping scheme depends on the boundary extrapolation option,
+!! as all of the OM4-era schemes and some of the Recon1d (C_*) schemes do
+logical function remapping_uses_boundary_extrap(remapping_scheme)
+  character(len=*), intent(in) :: remapping_scheme !< The name of the remapping scheme
+
+  if (index(uppercase(trim(remapping_scheme)),'C_')>0) then
+    remapping_uses_boundary_extrap = recon1d_uses_boundary_extrapolation(remapping_scheme)
+  else
+    remapping_uses_boundary_extrap = .true.
+  endif
+
+end function remapping_uses_boundary_extrap
+
+!> Returns true if the named remapping scheme depends on the OM4-era sub-cell options (the OM4-era
+!! sub-cell remapping and bounding of the sub-cells), as all of the OM4-era schemes and the Recon1d
+!! (C_*) schemes that reproduce them do
+logical function remapping_uses_om4_subcells(remapping_scheme)
+  character(len=*), intent(in) :: remapping_scheme !< The name of the remapping scheme
+
+  if (index(uppercase(trim(remapping_scheme)),'C_')>0) then
+    remapping_uses_om4_subcells = recon1d_follows_om4_options(remapping_scheme)
+  else
+    remapping_uses_om4_subcells = .true.
+  endif
+
+end function remapping_uses_om4_subcells
 
 !> Set parameters within remapping object
 subroutine remapping_set_param(CS, remapping_scheme, boundary_extrapolation,  &
