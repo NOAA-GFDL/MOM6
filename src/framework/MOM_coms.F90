@@ -57,6 +57,7 @@ real, parameter, dimension(efp_digits) :: &
   !! units [a]
 real, parameter, dimension(efp_digits) :: &
     I_pr = [r_prec**(-2), r_prec**(-1), 1., r_prec, r_prec**2, r_prec**3]
+!$omp declare target(pr, I_pr)
   !< An array of the inverse of the real precision of each of the integers in
   !! arbitrary units [a-1]
 real, parameter :: max_efp_float = pr(1) * real(huge(1_int64))
@@ -114,7 +115,8 @@ contains
 !! the result returned as an extended fixed point type that can be converted back to a real number
 !! using EFP_to_real.  This technique is described in Hallberg & Adcroft, 2014, Parallel Computing,
 !! doi:10.1016/j.parco.2014.04.007.
-function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, only_on_PE, unscale) result(EFP_sum)
+function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, only_on_PE, unscale, &
+                                on_device) result(EFP_sum)
   real, dimension(:,:),     intent(in)  :: array   !< The array to be summed in arbitrary units [a], or in
                                                    !! arbitrary scaled units [A ~> a] if unscale is present
   integer,        optional, intent(in)  :: isr     !< The starting i-index of the sum, noting
@@ -137,6 +139,7 @@ function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, 
   real,           optional, intent(in)  :: unscale !< A factor that is used to undo scaling of array before it is
                                                    !! summed, often to compensate for the scaling in [a A-1 ~> 1]
   type(EFP_type)                        :: EFP_sum !< The result in extended fixed point format
+  logical,        optional, intent(in) :: on_device !< If true, sum device-current array; default host.
 
   !   This subroutine uses a conversion to an integer representation
   ! of real numbers to give order-invariant sums that will reproduce
@@ -185,8 +188,12 @@ function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, 
   ints_sum(:) = 0
   if (over_check) then
     call increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
-        max_mag_term, prec_error)
+        max_mag_term, prec_error, on_device)
   else
+    if (present(on_device)) then
+      ! Preserve the unchecked legacy algorithm on the host.
+      !$omp target update from(array) if (on_device)
+    endif
     do j=js,je ; do i=is,ie
       sgn = 1 ; if (array(i,j)<0.0) sgn = -1
       rs = abs(descale*array(i,j))
@@ -233,7 +240,7 @@ end function reproducing_EFP_sum_2d
 !! This technique is described in Hallberg & Adcroft, 2014, Parallel Computing,
 !! doi:10.1016/j.parco.2014.04.007.
 function reproducing_sum_2d(array, isr, ier, jsr, jer, EFP_sum, reproducing, &
-                            overflow_check, err, only_on_PE, unscale) result(sum)
+                            overflow_check, err, only_on_PE, unscale, on_device) result(sum)
   real, dimension(:,:),     intent(in)  :: array   !< The array to be summed in arbitrary units [a], or in
                                                    !! arbitrary scaled units [A ~> a] if unscale is present
   integer,        optional, intent(in)  :: isr     !< The starting i-index of the sum, noting
@@ -260,6 +267,7 @@ function reproducing_sum_2d(array, isr, ier, jsr, jer, EFP_sum, reproducing, &
                                                    !! summed, often to compensate for the scaling in [a A-1 ~> 1]
   real                                  :: sum     !< The sum of the values in array in the same
                                                    !! arbitrary units as array [a] or [A ~> a]
+  logical,        optional, intent(in) :: on_device !< If true, sum device-current array; default host.
 
   ! Local variables
   integer(kind=int64), dimension(efp_digits)  :: ints_sum
@@ -306,11 +314,14 @@ function reproducing_sum_2d(array, isr, ier, jsr, jer, EFP_sum, reproducing, &
   endif
 
   if (repro) then
-    EFP_val = reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, only_on_PE, unscale)
+    EFP_val = reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, only_on_PE, unscale, on_device)
     sum = ints_to_real(EFP_val%v) * I_unscale
     if (present(EFP_sum)) EFP_sum = EFP_val
     if (debug) ints_sum(:) = EFP_sum%v(:)
   else
+    if (present(on_device)) then
+      !$omp target update from(array) if (on_device)
+    endif
     rsum(1) = 0.0
     do j=js,je ; do i=is,ie
       rsum(1) = rsum(1) + descale*array(i,j)
@@ -346,8 +357,8 @@ end function reproducing_sum_2d
 !! order-invariant sum of distributed 3-D arrays that reproduces across domain decomposition.
 !! This technique is described in Hallberg & Adcroft, 2014, Parallel Computing,
 !! doi:10.1016/j.parco.2014.04.007.
-function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_sums, err, only_on_PE, unscale) &
-                            result(sum)
+function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_sums, err, &
+                            only_on_PE, unscale, on_device) result(sum)
   real, dimension(:,:,:),       intent(in)  :: array   !< The array to be summed in arbitrary units [a], or in
                                                        !! arbitrary scaled units [A ~> a] if unscale is present
   integer,            optional, intent(in)  :: isr     !< The starting i-index of the sum, noting
@@ -372,6 +383,7 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
                                                        !! summed, often to compensate for the scaling in [a A-1 ~> 1]
   real                                      :: sum     !< The sum of the values in array in the same
                                                        !! arbitrary units as array [a] or [A ~> a]
+  logical,            optional, intent(in) :: on_device !< If true, sum device-current array; default host.
 
   ! Local variables
   real    :: val ! The real number that is extracted in arbitrary units [a]
@@ -428,7 +440,7 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
     ints_sums(:,:) = 0
     do k=1,ke
       call increment_block_ints(array(:,:,k), is, ie, js, je, descale, &
-          ints_sums(:,k), max_mag_term, prec_error)
+          ints_sums(:,k), max_mag_term, prec_error, on_device)
     enddo
 
     if (present(err)) then
@@ -476,7 +488,7 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
     ints_sum(:) = 0
     do k=1,ke
       call increment_block_ints(array(:,:,k), is, ie, js, je, descale, &
-          ints_sum, max_mag_term, prec_error)
+          ints_sum, max_mag_term, prec_error, on_device)
     enddo
 
     if (present(err)) then
@@ -612,7 +624,7 @@ end subroutine increment_ints
 !> Sum the elements of an array in EFP form and append the result to an
 !! existing EFP array.
 subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
-    max_mag_term, prec_error)
+    max_mag_term, prec_error, on_device)
   real, intent(in) :: array(:,:)
     !< The field being added, in arbitrary units [A ~> a]
   integer, intent(in) :: is
@@ -631,6 +643,7 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
     !< A running maximum magnitude of the r's, in arbitrary units [a]
   integer(kind=int64), intent(in) :: prec_error
     !< The maximum resolvable value for a given number of PEs
+  logical, optional, intent(in) :: on_device !< If true, reduce device-current input; default host.
 
   integer :: i, j, ib, jb, ibs, ibe, jbs, jbe
     ! Loop indices
@@ -657,7 +670,9 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
     ! Thread-safe tracking of NaN and overflow state
   integer :: max_sum_count
     ! The total number of local sum operations that ensures no carry overflow
+  logical :: run_device ! True if the caller supplies current mapped device input.
 
+  run_device = .false. ; if (present(on_device)) run_device = on_device
   max_pos = max(0., max_mag_term)
   max_neg = max(0., -max_mag_term)
   inan = 0 ; iovf = 0
@@ -713,6 +728,9 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
     block_max_neg = 0.
 
     ! Compute the sum of each block
+    !$omp target teams distribute parallel do collapse(2) if (run_device) &
+    !$omp map(to: array) private(r, e, rmag, lnan, lovf) &
+    !$omp reduction(+: block_sum) reduction(max: block_max_pos, block_max_neg, inan, iovf)
     do j=jbs,jbe ; do i=ibs,ibe
 
       ! Convert array(i,j) to EFP form
@@ -768,6 +786,7 @@ end subroutine increment_block_ints
 !! overflows are reported by flags, rather than the module-level error
 !! logicals, so that the routine is free of side effects.
 pure subroutine efp_decompose(r, e, rmag, is_nan, is_ovf)
+  !$omp declare target
   real, intent(in)  :: r
     !< The real number being decomposed [a]
   integer(kind=int64), intent(out) :: e(efp_digits)
