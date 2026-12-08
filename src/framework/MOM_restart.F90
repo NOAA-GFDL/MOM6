@@ -18,7 +18,7 @@ use MOM_io, only : MOM_read_data, read_data, MOM_write_field, field_exists
 use MOM_io, only : vardesc, var_desc, query_vardesc, modify_vardesc
 use MOM_io, only : MULTIPLE, READONLY_FILE, SINGLE_FILE
 use MOM_io, only : CENTER, CORNER, NORTH_FACE, EAST_FACE
-use MOM_io, only : axis_info, get_axis_info
+use MOM_io, only : axis_info, get_axis_info, delete_axis_info
 use MOM_io, only : insert_ensemble_appendix
 use MOM_string_functions, only : lowercase
 use MOM_time_manager,  only : time_type, time_type_to_real, real_to_time
@@ -1634,8 +1634,9 @@ subroutine save_restart(directory, time, G, CS, time_stamped, filename, GV, num_
   integer :: start_var, next_var        ! The starting variables of the
                                         ! current and next files.
   type(MOM_infra_file) :: IO_handle     ! The I/O handle of the open fileset
-  integer :: m, nz, na
+  integer :: m, nz, na, nx
   integer :: num_files                  ! The number of restart files that will be used.
+  integer :: threading                  ! SINGLE_FILE or MULTIPLE threading mode for create_MOM_file
   integer :: seconds, days, year, month, hour, minute
   character(len=8) :: z_grid, t_grid    ! Variable grid info.
   integer :: pos                        ! A coded integer indicating the horizontal staggering of a variable
@@ -1649,11 +1650,12 @@ subroutine save_restart(directory, time, G, CS, time_stamped, filename, GV, num_
   integer :: isL, ieL, jsL, jeL
   integer :: turns                      ! Number of quarter turns from input to model domain
   integer, parameter :: nmax_extradims = 5
-  type(axis_info), dimension(:), allocatable :: extra_axes
+  type(axis_info) :: var_extra_axes(nmax_extradims) ! Extra axes for a single restart variable
+  type(axis_info), dimension(:), allocatable :: file_extra_axes ! Unique extra axes in this file
+  integer :: n_extra_axes               ! Number of unique extra axes in the current restart file
+  logical :: axis_found                 ! True if an extra axis is already in file_extra_axes
 
   turns = CS%turns
-
-  allocate (extra_axes(nmax_extradims))
 
   if (.not.CS%initialized) call MOM_error(FATAL, "MOM_restart " // &
       "save_restart: Module must be initialized before it is used.")
@@ -1698,12 +1700,13 @@ subroutine save_restart(directory, time, G, CS, time_stamped, filename, GV, num_
     do m=start_var,CS%novars
       call query_vardesc(CS%restart_field(m)%vars, position=pos, &
                          z_grid=z_grid, t_grid=t_grid, caller="save_restart", &
-                         extra_axes=extra_axes)
+                         extra_axes=var_extra_axes)
 
       var_sz = get_variable_byte_size(pos, z_grid, t_grid, G, nz)
-      ! factor in size of extra axes, or multiply by 1
+      ! Factor in size of any extra axes.
       do na=1,nmax_extradims
-        var_sz = var_sz*extra_axes(na)%ax_size
+        if (var_extra_axes(na)%ax_size > 1) &
+          var_sz = var_sz * var_extra_axes(na)%ax_size
       enddo
 
       if ((m==start_var) .OR. (size_in_file < max_file_size-var_sz)) then
@@ -1779,13 +1782,50 @@ subroutine save_restart(directory, time, G, CS, time_stamped, filename, GV, num_
       endif
     enddo
 
+    ! Collect all unique extra axes needed by the variables written to this file.
+    allocate(file_extra_axes(nmax_extradims * (next_var - start_var)))
+    n_extra_axes = 0
+    do m=start_var,next_var-1
+      call query_vardesc(CS%restart_field(m)%vars, caller="save_restart", &
+                         extra_axes=var_extra_axes)
+      do na=1,nmax_extradims
+        if ((len_trim(var_extra_axes(na)%name) > 0) .and. &
+            (var_extra_axes(na)%ax_size >= 1)) then
+          axis_found = .false.
+          do nx=1,n_extra_axes
+            if (lowercase(trim(file_extra_axes(nx)%name)) == &
+                lowercase(trim(var_extra_axes(na)%name))) then
+              if (file_extra_axes(nx)%ax_size /= var_extra_axes(na)%ax_size) then
+                call MOM_error(FATAL, "MOM_restart save_restart: Conflicting sizes for extra axis "//&
+                               trim(var_extra_axes(na)%name)//" in restart file "//trim(restartpath))
+              endif
+              axis_found = .true.
+              exit
+            endif
+          enddo
+          if (.not. axis_found) then
+            n_extra_axes = n_extra_axes + 1
+            file_extra_axes(n_extra_axes) = var_extra_axes(na)
+          endif
+        endif
+      enddo
+    enddo
+
     if (CS%parallel_restartfiles) then
+      threading = MULTIPLE
+    else
+      threading = SINGLE_FILE
+    endif
+    if (n_extra_axes > 0) then
       call create_MOM_file(IO_handle, trim(restartpath), vars, next_var-start_var, &
-          fields, MULTIPLE, G=G, GV=GV, checksums=check_val, extra_axes=extra_axes)
+          fields, threading, G=G, GV=GV, checksums=check_val, &
+          extra_axes=file_extra_axes(1:n_extra_axes))
     else
       call create_MOM_file(IO_handle, trim(restartpath), vars, next_var-start_var, &
-          fields, SINGLE_FILE, G=G, GV=GV, checksums=check_val, extra_axes=extra_axes)
+          fields, threading, G=G, GV=GV, checksums=check_val)
     endif
+    call delete_axis_info(file_extra_axes)
+    deallocate(file_extra_axes)
 
     do m=start_var,next_var-1
       if (associated(CS%var_ptr3d(m)%p)) then
@@ -1816,6 +1856,8 @@ subroutine save_restart(directory, time, G, CS, time_stamped, filename, GV, num_
     num_files = num_files+1
 
   enddo
+
+  call delete_axis_info(var_extra_axes)
 
   if (present(num_rest_files)) num_rest_files = num_files
 

@@ -226,6 +226,7 @@ type, public :: int_tide_CS ; private
   type(wave_speed_CS) :: wave_speed  !< Wave speed control structure
   type(diag_ctrl), pointer :: diag => NULL() !< A structure that is used to regulate the
                         !! timing of diagnostic output.
+  real, allocatable, dimension(:,:,:) :: mask3d_ang !< 3-d land mask for angular diagnostics [nondim]
 
   !>@{ Diag handles
   ! Diag handles relevant to all modes, frequencies, and angles
@@ -1214,7 +1215,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
     ! Output 3-D (i,j,a) energy density for each frequency and mode
     do m=1,CS%nMode ; do fr=1,CS%Nfreq ; if (CS%id_En_ang_mode(fr,m) > 0) then
-      call post_data(CS%id_En_ang_mode(fr,m), CS%En(:,:,:,fr,m) , CS%diag)
+      call post_data(CS%id_En_ang_mode(fr,m), CS%En(:,:,:,fr,m), CS%diag, mask=CS%mask3d_ang)
     endif ; enddo ; enddo
 
     ! Output 2-D energy loss (summed over angles, freq, modes)
@@ -1317,7 +1318,8 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
     ! Output 3-D (i,j,a) energy loss for each frequency and mode
     do m=1,CS%nMode ; do fr=1,CS%Nfreq ; if (CS%id_itidal_loss_ang_mode(fr,m) > 0) then
-      call post_data(CS%id_itidal_loss_ang_mode(fr,m), CS%TKE_itidal_loss(:,:,:,fr,m) , CS%diag)
+      call post_data(CS%id_itidal_loss_ang_mode(fr,m), CS%TKE_itidal_loss(:,:,:,fr,m), CS%diag, &
+                     mask=CS%mask3d_ang)
     endif ; enddo ; enddo
 
     ! Output 2-D period-averaged horizontal near-bottom mode velocity for each frequency and mode
@@ -4304,6 +4306,13 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
                                                     var_descript, 'J/m', conversion=HZ2_T2_to_J_m2*GV%Z_to_H*US%m_to_Z)
   enddo ; enddo
 
+  if (any(CS%id_En_ang_mode > 0) .or. any(CS%id_itidal_loss_ang_mode > 0)) then
+    allocate(CS%mask3d_ang(isd:ied, jsd:jed, CS%nAngle), source=0.0)
+    do a=1,CS%nAngle ; do j=jsd,jed ; do i=isd,ied
+      CS%mask3d_ang(i,j,a) = G%mask2dT(i,j)
+    enddo ; enddo ; enddo
+  endif
+
 
   do m=1,CS%nMode
 
@@ -4412,7 +4421,8 @@ subroutine internal_tides_end(CS)
   if (allocated(CS%En_restart_mode4)) deallocate(CS%En_restart_mode4)
   if (allocated(CS%En_restart_mode5)) deallocate(CS%En_restart_mode5)
 
-  ! Diagnostic handles
+  ! Diagnostic handles and masks
+  if (allocated(CS%mask3d_ang)) deallocate(CS%mask3d_ang)
   if (allocated(CS%id_cn)) deallocate(CS%id_cn)
   if (allocated(CS%id_En_mode)) deallocate(CS%id_En_mode)
   if (allocated(CS%id_En_ang_mode)) deallocate(CS%id_En_ang_mode)

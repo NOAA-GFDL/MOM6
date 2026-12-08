@@ -1959,6 +1959,7 @@ subroutine set_axis_info(axis, name, units, longname, ax_size, ax_data, cartesia
   else
     axis%ax_size = size(ax_data)
   endif
+  if (allocated(axis%ax_data)) deallocate(axis%ax_data)
   if (present(ax_data)) then
     allocate(axis%ax_data(axis%ax_size)) ; axis%ax_data(:) = ax_data(:)
   endif
@@ -2070,7 +2071,7 @@ subroutine query_vardesc(vd, name, units, longname, hor_grid, z_grid, t_grid, &
 
   integer :: n
   integer, parameter :: nmax_extraaxes = 5
-  character(len=120) :: cllr, varname
+  character(len=120) :: cllr
   cllr = "mod_vardesc"
   if (present(caller)) cllr = trim(caller)
 
@@ -2107,14 +2108,10 @@ subroutine query_vardesc(vd, name, units, longname, hor_grid, z_grid, t_grid, &
   endif
 
   if (present(extra_axes)) then
-    ! save_restart expects 5 extra axes (can be empty)
+    call delete_axis_info(extra_axes)
     do n=1, nmax_extraaxes
-      if (vd%extra_axes(n)%ax_size>=1) then
+      if (vd%extra_axes(n)%ax_size >= 1) then
         extra_axes(n) = vd%extra_axes(n)
-      else
-        ! return an empty axis
-        write(varname,"('dummy',i1.1)") n
-        call set_axis_info(extra_axes(n), name=trim(varname), ax_size=1)
       endif
     enddo
   endif
