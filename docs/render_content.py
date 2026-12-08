@@ -11,7 +11,7 @@ from docutils import nodes
 from docutils.core import publish_doctree, publish_from_doctree
 from docutils.parsers.rst import Parser
 from docutils.parsers.rst.states import Inliner
-from docutils.writers.html5_polyglot import Writer
+from docutils.writers.html5_polyglot import HTMLTranslator, Writer
 from pybtex.database import BibliographyData, parse_file
 from pybtex.plugin import find_plugin
 
@@ -61,6 +61,15 @@ SCIENCE_PAGES = {name: path.read_text(encoding='utf-8').splitlines()[2]
                  for name, path in SCIENCE_SOURCES.items()}
 
 
+class GuideTranslator(HTMLTranslator):
+    """Preserve reference tooltips in the HTML5 output."""
+
+    def starttag(self, node, tagname, suffix='\n', empty=False, **attributes):
+        if tagname == 'a' and node.get('reftitle'):
+            attributes['title'] = node['reftitle']
+        return super().starttag(node, tagname, suffix, empty, **attributes)
+
+
 class GuideInliner(Inliner):
     """Capture manual references for resolution after all chapters are parsed."""
     # Docutils interpolates these patterns from vars(type(self)), rather than
@@ -74,7 +83,7 @@ class GuideInliner(Inliner):
     emailc = Inliner.emailc
 
     def interpreted(self, rawsource, text, role, lineno):
-        if role in ('cite', 'ref', 'doc'):
+        if role in ('cite', 'ref', 'doc', 'api'):
             node = nodes.inline(rawsource, text)
             node['manual_role'] = role
             node['manual_text'] = text
@@ -152,6 +161,71 @@ def section_links(document, depth):
     return result
 
 
+FORTRAN_NAME = r'[a-zA-Z][a-zA-Z0-9_]*'
+QUALIFIED_NAME = re.compile(
+    rf'(?<![\w:]){FORTRAN_NAME}(?:::{FORTRAN_NAME})+(?![\w:])(?:\(\))?')
+
+
+def api_key(text):
+    return text.strip().removesuffix('()').lower()
+
+
+def api_destinations(documents, manual_pages):
+    """Index actual Flint targets and module titles, retaining ambiguous aliases."""
+    destinations = {}
+
+    def add(symbol, url):
+        destinations.setdefault(symbol, set()).add(url)
+
+    for page, document in documents.items():
+        if page in manual_pages:
+            continue
+        heading = next(iter(document.findall(nodes.title)), None)
+        module = re.fullmatch(rf'({FORTRAN_NAME}) module reference', heading.astext(),
+                              re.IGNORECASE) if heading is not None else None
+        if module:
+            add(module[1].lower(), page + '.html')
+        for label, target in document.nameids.items():
+            if not label.startswith('flint-') or target is None:
+                continue
+            # Flint uses reversible escapes: _ -> -0 and :: -> -1.
+            symbol = label.removeprefix('flint-').replace('-1', '::').replace('-0', '_')
+            if not re.fullmatch(rf'{FORTRAN_NAME}(?:::{FORTRAN_NAME})*', symbol):
+                continue
+            url = page + '.html#' + target
+            add(symbol.lower(), url)
+            add(symbol.rsplit('::', 1)[-1].lower(), url)
+    return destinations
+
+
+def link_api_names(document, destinations):
+    """Link qualified names in prose without interpreting literal or linked text."""
+    excluded = (nodes.reference, nodes.literal, nodes.literal_block, nodes.math,
+                nodes.math_block, nodes.raw, nodes.comment, nodes.target,
+                nodes.problematic, nodes.system_message)
+    for node in list(document.findall(nodes.Text)):
+        parent = node.parent
+        in_table = False
+        while parent is not None and not isinstance(parent, excluded):
+            in_table = in_table or isinstance(parent, nodes.table)
+            parent = parent.parent
+        if parent is not None:
+            continue
+        text = str(node)
+        parts, start = [], 0
+        for match in QUALIFIED_NAME.finditer(text):
+            urls = destinations.get(api_key(match[0]), set())
+            if len(urls) != 1:
+                continue
+            label = match[0] if in_table else match[0].rsplit('::', 1)[-1]
+            parts.extend((nodes.Text(text[start:match.start()]),
+                          nodes.reference('', label, refuri=next(iter(urls)), reftitle=match[0])))
+            start = match.end()
+        if parts:
+            parts.append(nodes.Text(text[start:]))
+            node.parent.replace(node, parts)
+
+
 def render_guides(rst_dir, warning_stream, html_dir=None, *, api_reader=None):
     """Resolve chapters and optional API pages together before writing HTML.
 
@@ -195,6 +269,7 @@ def render_guides(rst_dir, warning_stream, html_dir=None, *, api_reader=None):
         for node in document.findall(nodes.inline):
             if node.get('manual_role') == 'cite':
                 keys.update(key.strip() for key in node['manual_text'].split(','))
+    api_targets = api_destinations(documents, manual_pages)
     citations, bibliography_html = bibliography(keys)
     if keys and 'zzbibliography' not in documents:
         raise ValueError('Citations require the bibliography chapter')
@@ -220,12 +295,25 @@ def render_guides(rst_dir, warning_stream, html_dir=None, *, api_reader=None):
             label, target = explicit.groups() if explicit else (None, text)
             if role == 'doc':
                 url, title = chapter_destination(target, titles)
+            elif role == 'api':
+                short = target.startswith('~')
+                if short:
+                    target = target[1:]
+                urls = api_targets.get(api_key(target), set())
+                if len(urls) != 1:
+                    reason = 'Ambiguous' if urls else 'Unknown'
+                    raise ValueError(f'{name}:{node.line}: {reason} API reference {target}')
+                url = next(iter(urls))
+                title = target.rsplit('::', 1)[-1] if short else target
             else:
                 destination = targets.get(nodes.fully_normalize_name(target))
                 if destination is None:
                     raise ValueError(f'{name}:{node.line}: Unknown manual reference {target}')
                 url, title = destination
-            node.replace_self(nodes.reference('', label or title, refuri=url))
+            attributes = {'reftitle': target} if role == 'api' and short else {}
+            node.replace_self(nodes.reference('', label or title, refuri=url, **attributes))
+        if name in manual_pages:
+            link_api_names(document, api_targets)
         for container in list(document.findall(nodes.container)):
             if 'manual-bibliography' in container['classes']:
                 container.replace_self(nodes.raw('', bibliography_html, format='html'))
@@ -260,8 +348,9 @@ def render_guides(rst_dir, warning_stream, html_dir=None, *, api_reader=None):
                 destination = html_dir / image['uri']
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(original, destination)
-        # Use the ordinary HTML5 writer without global role/directive registrations.
+        # Keep role/directive handling local to this renderer.
         writer = Writer()
+        writer.translator_class = GuideTranslator
         with contextlib.chdir(rst_dir):
             publish_from_doctree(document, writer=writer,
                                  settings_overrides={**settings, 'image_loading': 'embed'

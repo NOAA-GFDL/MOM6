@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from build_docs import build as build_site, check_links, generate_reference
-from render_site import render_site
+from render_site import GraphReader, render_site
 from render_content import GUIDE_PAGES, SCIENCE_PAGES, render_guides
 
 
@@ -24,6 +24,13 @@ MANUAL_API_FIXTURES = {
     'mom_spherical_harmonics': 'section_spherical_harmonics',
     'mom_unit_scaling': None,
 }
+MANUAL_API_FIXTURES.update(dict.fromkeys((
+    'recon1d_pcm', 'recon1d_plm_cw', 'recon1d_plm_hybgen', 'recon1d_plm_hybgen_poly',
+    'recon1d_mplm_wa', 'recon1d_mplm_wa_poly', 'recon1d_emplm_wa', 'recon1d_emplm_wa_poly',
+    'recon1d_plm_cwk', 'recon1d_mplm_cwk', 'recon1d_emplm_cwk', 'recon1d_ppm_cw',
+    'recon1d_ppm_hybgen', 'recon1d_ppm_h4_2018', 'recon1d_ppm_h4_2019',
+    'recon1d_ppm_cwk', 'recon1d_eppm_cwk',
+)))
 
 
 def build(*args, **kwargs):
@@ -39,7 +46,8 @@ def build(*args, **kwargs):
             path = rst_dir / (page + '.rst')
             assert not path.exists(), f'Fixture would overwrite generated page: {page}'
             target = f'.. _{label}:\n\n' if label else ''
-            path.write_text(target + page + '\n' + '=' * len(page) + '\n\n'
+            title = page + ' module reference'
+            path.write_text(target + title + '\n' + '=' * len(title) + '\n\n'
                             'Local API destination for the manual fixture.\n')
         return summary
     with patch('build_docs.generate_reference', generate_with_manual_fixtures):
@@ -47,6 +55,58 @@ def build(*args, **kwargs):
 
 
 class ApiDocumentationTests(unittest.TestCase):
+    def test_science_api_links_use_generated_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'source'
+            source.mkdir()
+            (source / 'demo.F90').write_text(
+                'module demo\n'
+                'type state\ninteger :: n\nend type state\ncontains\n'
+                'subroutine run()\nend subroutine run\nend module demo\n'
+                'module other\ncontains\nsubroutine run()\n'
+                'end subroutine run\nend module other\n')
+            rst = root / 'rst'
+            with contextlib.redirect_stdout(io.StringIO()):
+                generate_reference([source], rst, root / 'reports', graph_depth=0)
+            for path in rst.glob('*.rst'):
+                if path.stem not in ('demo', 'other'):
+                    path.unlink()
+            guide = rst / 'first.rst'
+            guide.write_text(
+                'First\n=====\n\nDemo::RUN(), demo::state and missing::run(). run().\n\n'
+                ':api:`DEMO` and :api:`advance <demo::run()>`.\n\n'
+                ':api:`~Demo::RUN()`.\n\n'
+                '.. list-table::\n\n   * - Demo::RUN()\n     - demo::state\n\n'
+                '``demo::run()`` and `demo::run() <https://example.org>`__.\n\n'
+                '.. code-block:: text\n\n   demo::run()\n\n'
+                ':math:`demo::run()`\n\n.. math::\n\n   demo::run()\n')
+            with patch('render_content.GUIDE_PAGES', {'first': 'First'}), \
+                    patch('render_content.SCIENCE_PAGES', {}):
+                pages = render_guides(rst, io.StringIO(), api_reader=GraphReader)
+                body = pages['first']
+                self.assertIn('title="Demo::RUN()">Demo::RUN()</a>', body)
+                self.assertIn('title="demo::state">demo::state</a>', body)
+                self.assertIn('title="demo::state">state</a>', body)
+                self.assertIn('href="demo.html">DEMO</a>', body)
+                self.assertIn('href="demo.html#flint-demo-1run">advance</a>', body)
+                self.assertIn('href="demo.html#flint-demo-1run" title="Demo::RUN()">RUN()</a>', body)
+                self.assertEqual(body.count('title="Demo::RUN()">RUN()</a>'), 2)
+                self.assertEqual(body.count('href="demo.html#flint-demo-1run"'), 4)
+                self.assertIn('missing::run(). run().', body)
+                for name, html in pages.items():
+                    (rst / (name + '.html')).write_text(html)
+                check_links(rst)
+                for text, error in ((':api:`missing`', 'Unknown'),
+                                    (':api:`~demo::missing()`', 'Unknown'),
+                                    (':api:`run()`', 'Ambiguous')):
+                    guide.write_text('First\n=====\n\n' + text + '\n')
+                    with self.assertRaisesRegex(ValueError, f'first:4: {error} API reference'):
+                        render_guides(rst, io.StringIO(), api_reader=GraphReader)
+                guide.write_text('First\n=====\n\n:api:`state`\n')
+                pages = render_guides(rst, io.StringIO(), api_reader=GraphReader)
+                self.assertIn('href="demo.html#flint-demo-1state">state</a>', pages['first'])
+
     def test_link_validation_rejects_duplicate_ids_within_each_page(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

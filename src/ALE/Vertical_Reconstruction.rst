@@ -67,55 +67,55 @@ The following table summarizes the newly refactored methods based on the class r
      - Module
    * - C_PCM
      - Piecewise Constant Method (equivalent to PCM)
-     - recon1d_pcm
+     - :api:`recon1d_pcm`
    * - C_PLM_CW
      - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
-     - recon1d_plm_cw
+     - :api:`recon1d_plm_cw`
    * - C_PLM_HYBGEN
      - PLM ported from Hycom (equivalent to PLM_HYBGEN except for vanished intervals)
-     - recon1d_plm_hybgen
+     - :api:`recon1d_plm_hybgen`
    * - C_PLM_HYBGEN_POLY
      - PLM ported from Hycom (equivalent to PLM_HYBGEN)
-     - recon1d_plm_hybgen_poly (extends recon1d_plm_hybgen)
+     - :api:`recon1d_plm_hybgen_poly` (extends :api:`recon1d_plm_hybgen`)
    * - C_MPLM_WA
      - Monotonized Piecewise Linear Method (faithful to White and Adcroft :cite:`white2008`)
-     - recon1d_mplm_wa
+     - :api:`recon1d_mplm_wa`
    * - C_MPLM_WA_POLY
      - MPLM using polynomial representation (euivalent to PLM)
-     - recon1d_mplm_wa_poly
+     - :api:`recon1d_mplm_wa_poly`
    * - C_EMPLM_WA
      - Boundary extrapolation of MPLM_WA (faithful to White and Adcroft :cite:`white2008`)
-     - recon1d_emplm_wa
+     - :api:`recon1d_emplm_wa`
    * - C_EMPLM_WA_POLY
      - Boundary extrapolation of MPLM using polynomial repesentation (equivalent to PLM)
-     - recon1d_emplm_wa_poly
+     - :api:`recon1d_emplm_wa_poly`
    * - C_PLM_CWK
      - Piecewise Linear Method in index space (grid independent)
-     - recon1d_plm_cwk
+     - :api:`recon1d_plm_cwk`
    * - C_MPLM_CWK
      - Monotonized Piecewise Linear Method in index space (grid independent)
-     - recon1d_mplm_cwk
+     - :api:`recon1d_mplm_cwk`
    * - C_EMPLM_CWK
      - Boundary extrapolatino of Monotonized Piecewise Linear Method in index space (grid independent)
-     - recon1d_emplm_cwk
+     - :api:`recon1d_emplm_cwk`
    * - C_PPM_CW
      - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
-     - recon1d_ppm_cw
+     - :api:`recon1d_ppm_cw`
    * - C_PPM_HYBGEN
      - PPM (equivalent to PPM_HYBGEN)
-     - recon1d_ppm_hybgen
+     - :api:`recon1d_ppm_hybgen`
    * - C_PPM_H4_2018
      - (equivalent to PPM_H4 with answers circa 2018)
-     - recon1d_ppm_h4_2018
+     - :api:`recon1d_ppm_h4_2018`
    * - C_PPM_H4_2019
      - (equivalent to PPM_H4 with answers post 2019)
-     - recon1d_ppm_h4_2019
+     - :api:`recon1d_ppm_h4_2019`
    * - C_PPM_CWK
      - Piecewise Parabolic Method in index space (grid independent)
-     - recon1d_ppm_cwk
+     - :api:`recon1d_ppm_cwk`
    * - C_EPPM_CWK
      - Piecewise Parabolic Method in index space (grid independent)
-     - recon1d_eppm_cwk (extends recon1d_ppm_cwk)
+     - :api:`recon1d_eppm_cwk` (extends :api:`recon1d_ppm_cwk`)
 
 
 The motivation for some of the schemes in the last table was to recover certain numerical of computationsl properties, summarized in the next table.
