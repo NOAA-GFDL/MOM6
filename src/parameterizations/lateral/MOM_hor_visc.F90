@@ -3028,6 +3028,7 @@ subroutine hor_visc_init(Time, G, GV, US, param_file, diag, CS, ADp)
                            ! recreate the bugs, or if false bugs are only used if actively selected.
   real    :: backscatter_Ro_c ! Coefficient in Rossby number function for backscatter [nondim]
   integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags
+  integer :: default_nkblock      ! The default k-direction block size, set by DEFAULT_NKBLOCK.
   character(len=200) :: inputdir, filename ! Input file names and paths
   character(len=80) ::  Kh_var ! Input variable names
   real    :: deg2rad       ! Converts degrees to radians [radians degree-1]
@@ -3056,10 +3057,12 @@ subroutine hor_visc_init(Time, G, GV, US, param_file, diag, CS, ADp)
   ! Read parameters and write them to the model log.
   call log_version(param_file, mdl, version, "")
 
+  call get_param(param_file, mdl, "DEFAULT_NKBLOCK", default_nkblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "HORVISC_NKBLOCK", CS%nkblock, &
-                 "advection calculations. A value of 0 uses the full "//&
-                 "vertical column.", &
-                 default=1, layoutParam=.true.)
+                 "The k-direction block size used in the horizontal viscosity "//&
+                 "calculations. A value of 0 uses the full vertical column.", &
+                 default=default_nkblock, layoutParam=.true.)
 
   if (CS%nkblock < 0) &
     call MOM_error(FATAL, "HORVISC_NKBLOCK must be nonnegative.")

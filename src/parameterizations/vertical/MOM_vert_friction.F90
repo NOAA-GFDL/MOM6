@@ -3773,6 +3773,8 @@ subroutine vertvisc_init(MIS, Time, G, GV, US, param_file, diag, ADp, dirs, &
   real :: Kv_BBL  ! A viscosity in the bottom boundary layer with a simple scheme [H Z T-1 ~> m2 s-1 or Pa s]
   real :: Kv_back_z  ! A background kinematic viscosity [Z2 T-1 ~> m2 s-1]
   integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags.
+  integer :: default_niblock  ! The default i-direction block size, set by DEFAULT_NIBLOCK.
+  integer :: default_njblock  ! The default j-direction block size, set by DEFAULT_NJBLOCK.
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nz
   logical :: lfpmix
   character(len=200) :: kappa_gl90_file, inputdir, kdgl90_varname
@@ -4046,14 +4048,18 @@ subroutine vertvisc_init(MIS, Time, G, GV, US, param_file, diag, ADp, dirs, &
                  "1e-30 m/s, which is less than an Angstrom divided by "//&
                  "the age of the universe.", units="m s-1", default=0.0, scale=US%m_s_to_L_T)
 
+  call get_param(param_file, mdl, "DEFAULT_NIBLOCK", default_niblock, &
+      default=0, do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "DEFAULT_NJBLOCK", default_njblock, &
+      default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "VERT_FRICTION_NIBLOCK", CS%niblock, &
       "The i-direction block size for vertical viscosity calculations. " // &
       "A value of 0 uses the full computational i-domain extent.", &
-      default=0, layoutParam=.true.)
+      default=default_niblock, layoutParam=.true.)
   call get_param(param_file, mdl, "VERT_FRICTION_NJBLOCK", CS%njblock, &
       "The j-direction block size for vertical viscosity calculations. " // &
       "A value of 0 uses the full computational j-domain extent.", &
-      default=1, layoutParam=.true.)
+      default=default_njblock, layoutParam=.true.)
   if (CS%niblock < 0) &
     call MOM_error(FATAL, &
         "MOM_vert_friction_init: VERT_FRICTION_NIBLOCK must be nonnegative.")

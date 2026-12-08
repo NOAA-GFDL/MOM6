@@ -2582,6 +2582,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   logical :: bound_salinity    ! If true, salt is added to keep salinity above
                                ! a minimum value, and the deficit is reported.
   integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags.
+  integer :: default_niblock   ! Default i-loop block size (*_NIBLOCK)
+  integer :: default_njblock   ! Default j-loop block size (*_NJBLOCK)
+  integer :: default_nkblock   ! Default k-loop block size (*_NKBLOCK)
   logical :: use_conT_absS     ! If true, the prognostics T & S are conservative temperature
                                ! and absolute salinity. Care should be taken to convert them
                                ! to potential temperature and practical salinity before
@@ -2997,6 +3000,24 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   call get_param(param_file, "MOM", "DEFAULT_ANSWER_DATE", default_answer_date, &
                  "This sets the default value for the various _ANSWER_DATE parameters.", &
                  default=99991231)
+
+  ! The block sizes are used as defaults by several modules, each of which reads them without logging.
+  call get_param(param_file, "MOM", "DEFAULT_NIBLOCK", default_niblock, &
+                 "The default for the i-direction loop block sizes set by the various "//&
+                 "_NIBLOCK parameters, such as CONTINUITY_NIBLOCK.  A value of 0 uses the "//&
+                 "full computational i-domain extent.", default=0, layoutParam=.true.)
+  call get_param(param_file, "MOM", "DEFAULT_NJBLOCK", default_njblock, &
+                 "The default for the j-direction loop block sizes set by the various "//&
+                 "_NJBLOCK parameters, such as CONTINUITY_NJBLOCK.  A value of 0 uses the "//&
+                 "full computational j-domain extent.", default=1, layoutParam=.true.)
+  call get_param(param_file, "MOM", "DEFAULT_NKBLOCK", default_nkblock, &
+                 "The default for the k-direction loop block sizes set by the various "//&
+                 "_NKBLOCK parameters, such as CONTINUITY_NKBLOCK.  A value of 0 uses the "//&
+                 "full vertical column.", default=1, layoutParam=.true.)
+  if (default_niblock < 0) call MOM_error(FATAL, "initialize_MOM: DEFAULT_NIBLOCK must be nonnegative.")
+  if (default_njblock < 0) call MOM_error(FATAL, "initialize_MOM: DEFAULT_NJBLOCK must be nonnegative.")
+  if (default_nkblock < 0) call MOM_error(FATAL, "initialize_MOM: DEFAULT_NKBLOCK must be nonnegative.")
+
   call get_param(param_file, "MOM", "SURFACE_ANSWER_DATE", CS%answer_date, &
                "The vintage of the expressions for the surface properties.  Values below "//&
                "20190101 recover the answers from the end of 2018, while higher values "//&

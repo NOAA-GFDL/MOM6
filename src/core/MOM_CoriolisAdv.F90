@@ -2129,6 +2129,7 @@ subroutine CoriolisAdv_init(Time, G, GV, US, param_file, diag, AD, CS)
   character(len=20)  :: tmpstr
   character(len=400) :: mesg
   logical :: use_weno
+  integer :: default_nkblock  ! The default k-direction block size, set by DEFAULT_NKBLOCK.
   integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB, nz
 
   isd = G%isd ; ied = G%ied ; jsd = G%jsd ; jed = G%jed ; nz = GV%ke
@@ -2140,10 +2141,13 @@ subroutine CoriolisAdv_init(Time, G, GV, US, param_file, diag, AD, CS)
   ! Read all relevant parameters and write them to the model log.
   call log_version(param_file, mdl, version, "")
 
+  call get_param(param_file, mdl, "DEFAULT_NKBLOCK", default_nkblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "CORIOLIS_ADV_NKBLOCK", CS%nkblock, &
+                 "The k-direction block size used in the Coriolis and momentum "//&
                  "advection calculations. A value of 0 uses the full "//&
                  "vertical column.", &
-                 default=1, layoutParam=.true.)
+                 default=default_nkblock, layoutParam=.true.)
 
   if (CS%nkblock < 0) &
     call MOM_error(FATAL, "CORIOLIS_ADV_NKBLOCK must be nonnegative.")

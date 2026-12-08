@@ -3539,6 +3539,9 @@ subroutine continuity_PPM_init(Time, G, GV, US, param_file, diag, CS, OBC)
   logical :: local_open_BC, use_h_marg_min
   type(OBC_segment_type), pointer :: segment => NULL()
   integer :: n
+  integer :: default_niblock  ! The default i-direction block size, set by DEFAULT_NIBLOCK.
+  integer :: default_njblock  ! The default j-direction block size, set by DEFAULT_NJBLOCK.
+  integer :: default_nkblock  ! The default k-direction block size, set by DEFAULT_NKBLOCK.
 
   !> This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -3613,21 +3616,27 @@ subroutine continuity_PPM_init(Time, G, GV, US, param_file, diag, CS, OBC)
                  "If true, the marginal thickness used and returned from continuity "//&
                  "is bounded from below by a sub-roundoff value.  Otherwise the "//&
                  "minimum is a large negative value to recreate previous answers.", default=.false.)
+  call get_param(param_file, mdl, "DEFAULT_NIBLOCK", default_niblock, &
+                 default=0, do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "DEFAULT_NJBLOCK", default_njblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "DEFAULT_NKBLOCK", default_nkblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "CONTINUITY_NIBLOCK", CS%niblock, &
                  "The i-direction block size used in the mass and volume "//&
                  "flux calculations. A value of 0 uses the full "//&
                  "computational i-domain extent.", &
-                 default=0, layoutParam=.true.)
+                 default=default_niblock, layoutParam=.true.)
   call get_param(param_file, mdl, "CONTINUITY_NJBLOCK", CS%njblock, &
                  "The j-direction block size used in the mass and volume "//&
                  "flux calculations. A value of 0 uses the full "//&
                  "computational j-domain extent.", &
-                 default=1, layoutParam=.true.)
+                 default=default_njblock, layoutParam=.true.)
   call get_param(param_file, mdl, "CONTINUITY_NKBLOCK", CS%nkblock, &
                  "The k-direction block size used in PPM reconstruction "//&
                  "edge value calculations. A value of 0 uses the full "//&
                  "vertical column.", &
-                 default=1, layoutParam=.true.)
+                 default=default_nkblock, layoutParam=.true.)
 
   if (CS%niblock < 0) &
     call MOM_error(FATAL, "CONTINUITY_NIBLOCK must be nonnegative.")

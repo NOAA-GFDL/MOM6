@@ -2131,6 +2131,7 @@ subroutine PressureForce_FV_init(Time, G, GV, US, param_file, diag, CS, ADp, SAL
 
   ! Local variables
   integer :: default_answer_date ! Global answer date
+  integer :: default_nkblock   ! The default k-direction block size, set by DEFAULT_NKBLOCK.
   logical :: use_temperature   ! If true, temperature and salinity are used as state variables.
   logical :: use_EOS           ! If true, density calculated from T & S using an equation of state.
   logical :: useMassWghtInterp ! If true, use near-bottom mass weighting for T and S
@@ -2156,10 +2157,12 @@ subroutine PressureForce_FV_init(Time, G, GV, US, param_file, diag, CS, ADp, SAL
 
   mdl = "MOM_PressureForce_FV"
   call log_version(param_file, mdl, version, "")
+  call get_param(param_file, mdl, "DEFAULT_NKBLOCK", default_nkblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "PRESSURE_NKBLOCK", CS%nkblock, &
                  "Number of vertical levels per block for pressure integrals. "//&
                  "A value of 0 uses the full vertical column.", &
-                 default=1, layoutParam=.true.)
+                 default=default_nkblock, layoutParam=.true.)
   if (CS%nkblock < 0) &
     call MOM_error(FATAL, "MOM_PressureForce_FV_init: PRESSURE_NKBLOCK must be nonnegative.")
 
