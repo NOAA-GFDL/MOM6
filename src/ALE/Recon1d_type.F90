@@ -21,6 +21,10 @@ type, abstract :: Recon1d
   logical :: check = .false. !< If true, enable some consistency checking
   logical :: follows_om4_options = .false. !< If true, this reconstruction reproduces an OM4-era scheme and
                               !! follows the OM4-era remapping options. This is only set by new_recon1d().
+  logical :: om4_sub_cells = .false. !< If true, remap_to_sub_grid() uses the OM4-era sub-cell remapping
+  logical :: force_bounds_in_subcell = .false. !< If true, remap_to_sub_grid() bounds the sub-cell
+                              !! averages by the edge values of each source cell, as the OM4-era schemes
+                              !! do with REMAP_BOUND_INTERMEDIATE_VALUES=True
 
   logical :: debug = .false. !< If true, dump info as calculations are made (do not enable)
 
@@ -76,6 +80,12 @@ contains
   procedure :: x => x
   !> Remaps the column to subgrid h_sub
   procedure :: remap_to_sub_grid => remap_to_sub_grid
+  !> Remaps the column to subgrid h_sub as the OM4-era schemes do
+  procedure, non_overridable :: remap_to_sub_grid_legacy => remap_to_sub_grid_legacy
+  !> Remaps the column to subgrid h_sub using the OM4-era sub-cell algorithm
+  procedure, non_overridable :: remap_to_sub_grid_om4 => remap_to_sub_grid_om4
+  !> Sets the OM4-era remapping options, for reconstructions that follow them
+  procedure, non_overridable :: set_om4_options => set_om4_options
   !> Set debugging
   procedure :: set_debug => a_set_debug
 
@@ -272,7 +282,10 @@ end function x
 !! can be constructed by joining a contiguous set of h_sub cells. The integer
 !! indices isrc_start, isrc_end, isub_src provide this mapping, and are
 !! calculated in MOM_remapping
-subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
+!!
+!! This follows mom_remapping::remap_src_to_sub_grid(). The reconstructions that reproduce the
+!! OM4-era schemes call remap_to_sub_grid_legacy() instead.
+subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, h0_eff, &
                                    isrc_start, isrc_end, isrc_max, isub_src, &
                                    u_sub, uh_sub, u02_err)
   class(Recon1d), intent(in) :: this !< 1-D reconstruction type
@@ -280,6 +293,8 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
   real,    intent(in)  :: u0(*)  !< Source grid widths (size n0) [H]
   integer, intent(in)  :: n1      !< Number of cells in target grid
   real,    intent(in)  :: h_sub(*) !< Overlapping sub-cell thicknesses, h_sub [H]
+  real,    intent(in)  :: h0_eff(*) !< Effective thickness of source cells (size n0) [H].
+                                 !! This is only used by the OM4-era sub-cell remapping.
   integer, intent(in)  :: isrc_start(*) !< Index of first sub-cell within each source cell
   integer, intent(in)  :: isrc_end(*) !< Index of last sub-cell within each source cell
   integer, intent(in)  :: isrc_max(*) !< Index of thickest sub-cell within each source cell
@@ -297,17 +312,17 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
   real :: duh ! The total amount of accumulated stuff (u*h) [A H]
   real :: dh0_eff ! Running sum of source cell thickness [H]
   integer :: i0_last_thick_cell, n0
-! real :: u0_min(this%n), u0_max(this%n) ! Min/max of u0 for each source cell [A]
-! real :: ul, ur ! Left/right edge values [A]
+
+  if (this%follows_om4_options) then
+    call this%remap_to_sub_grid_legacy(h0, u0, n1, h_sub, h0_eff, isrc_start, isrc_end, isrc_max, isub_src, &
+                                       u_sub, uh_sub, u02_err)
+    return
+  endif
 
   n0 = this%n
 
   i0_last_thick_cell = 0
   do i0 = 1, n0
-!   ul = this%f(i0, 0.)
-!   ur = this%f(i0, 1.)
-!   u0_min(i0) = min(ul, ur)
-!   u0_max(i0) = max(ul, ur)
     if (h0(i0)>0.) i0_last_thick_cell = i0
   enddo
 
@@ -337,8 +352,6 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
       xb = 1.
       u_sub(i_sub) = u0(i0)
     endif
-!   u_sub(i_sub) = max( u_sub(i_sub), u0_min(i0) )
-!   u_sub(i_sub) = min( u_sub(i_sub), u0_max(i0) )
     uh_sub(i_sub) = dh * u_sub(i_sub)
 
     if (isub_src(i_sub+1) /= i0) then
@@ -368,8 +381,6 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
     xb = 1.
     u_sub(i_sub) = u0(i0)
   endif
-! u_sub(i_sub) = max( u_sub(i_sub), u0_min(i0) )
-! u_sub(i_sub) = min( u_sub(i_sub), u0_max(i0) )
   uh_sub(i_sub) = dh * u_sub(i_sub)
 
   ! Loop over each source cell substituting the integral/average for the thickest sub-cell (within
@@ -397,6 +408,290 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
   endif
 
 end subroutine remap_to_sub_grid
+
+!> Remaps the column to subgrid h_sub as the OM4-era schemes do
+!!
+!! It is assumed that h_sub is a perfect sub-grid of h0, meaning each h0 cell
+!! can be constructed by joining a contiguous set of h_sub cells. The integer
+!! indices isrc_start, isrc_end, isub_src provide this mapping, and are
+!! calculated in MOM_remapping
+!!
+!! This follows mom_remapping::remap_src_to_sub_grid(), including the bounds on the sub-cell
+!! averages if force_bounds_in_subcell is set, or calls remap_to_sub_grid_om4() if the OM4-era
+!! sub-cell remapping is selected. It is only used by the reconstructions that reproduce the OM4-era
+!! schemes, and keeps their expressions so that it is compiled as they are.
+subroutine remap_to_sub_grid_legacy(this, h0, u0, n1, h_sub, h0_eff, &
+                                   isrc_start, isrc_end, isrc_max, isub_src, &
+                                   u_sub, uh_sub, u02_err)
+  class(Recon1d), intent(in) :: this !< 1-D reconstruction type
+  real,    intent(in)  :: h0(*)  !< Source grid widths (size n0) [H]
+  real,    intent(in)  :: u0(*)  !< Source grid widths (size n0) [H]
+  integer, intent(in)  :: n1      !< Number of cells in target grid
+  real,    intent(in)  :: h_sub(*) !< Overlapping sub-cell thicknesses, h_sub [H]
+  real,    intent(in)  :: h0_eff(*) !< Effective thickness of source cells (size n0) [H].
+                                 !! This is only used by the OM4-era sub-cell remapping.
+  integer, intent(in)  :: isrc_start(*) !< Index of first sub-cell within each source cell
+  integer, intent(in)  :: isrc_end(*) !< Index of last sub-cell within each source cell
+  integer, intent(in)  :: isrc_max(*) !< Index of thickest sub-cell within each source cell
+  integer, intent(in)  :: isub_src(*) !< Index of source cell for each sub-cell
+  real,    intent(out) :: u_sub(*) !< Sub-cell cell averages (size n1) [A]
+  real,    intent(out) :: uh_sub(*) !< Sub-cell cell integrals (size n1) [A H]
+  real,    intent(out) :: u02_err !< Integrated reconstruction error estimates [A H]
+  ! Local variables
+  integer :: i_sub ! Index of sub-cell
+  integer :: i0 ! Index into h0(1:n0), source column
+  integer :: i_max ! Used to record which sub-cell is the largest contribution of a source cell
+  real :: dh_max ! Used to record which sub-cell is the largest contribution of a source cell [H]
+  real :: xa, xb ! Non-dimensional position within a source cell (0..1) [nondim]
+  real :: dh ! The width of the sub-cell [H]
+  real :: duh ! The total amount of accumulated stuff (u*h) [A H]
+  real :: dh0_eff ! Running sum of source cell thickness [H]
+  real :: u0_min(this%n), u0_max(this%n) ! Min/max of the edge values of each source cell [A]
+  real :: u_orig ! The original value of the reconstruction in a sub-cell [A]
+  integer :: i0_last_thick_cell, n0
+
+  if (this%om4_sub_cells) then
+    call this%remap_to_sub_grid_om4(h0, u0, n1, h_sub, h0_eff, isrc_start, isrc_end, isrc_max, isub_src, &
+                                    u_sub, uh_sub, u02_err)
+    return
+  endif
+
+  n0 = this%n
+
+  i0_last_thick_cell = 0
+  do i0 = 1, n0
+    if (this%force_bounds_in_subcell) then
+      u0_min(i0) = min( this%f(i0, 0.), this%f(i0, 1.) )
+      u0_max(i0) = max( this%f(i0, 0.), this%f(i0, 1.) )
+    endif
+    if (h0(i0)>0.) i0_last_thick_cell = i0
+  enddo
+
+  ! Loop over each sub-cell to calculate average/integral values within each sub-cell.
+  ! Uses: h_sub, isub_src, h0_eff
+  ! Sets: u_sub, uh_sub
+  xa = 0.
+  dh0_eff = 0.
+  u02_err = 0.
+  do i_sub = 1, n0+n1
+
+    ! Sub-cell thickness from loop above
+    dh = h_sub(i_sub)
+
+    ! Source cell
+    i0 = isub_src(i_sub)
+
+    ! Evaluate average and integral for sub-cell i_sub.
+    ! Integral is over distance dh but expressed in terms of non-dimensional
+    ! positions with source cell from xa to xb  (0 <= xa <= xb <= 1).
+    dh0_eff = dh0_eff + dh ! Cumulative thickness within the source cell
+    if (h0(i0)>0.) then
+      xb = dh0_eff / h0(i0) ! This expression yields xa <= xb <= 1.0
+      xb = min(1., xb) ! This is only needed when the total target column is wider than the source column
+      u_sub(i_sub) = this%average( i0, xa, xb )
+    else ! Vanished cell
+      xb = 1.
+      u_sub(i_sub) = u0(i0)
+    endif
+    if (this%force_bounds_in_subcell) then
+      u_orig = u_sub(i_sub)
+      u_sub(i_sub) = max( u_sub(i_sub), u0_min(i0) )
+      u_sub(i_sub) = min( u_sub(i_sub), u0_max(i0) )
+      u02_err = u02_err + dh*abs( u_sub(i_sub) - u_orig )
+    endif
+    uh_sub(i_sub) = dh * u_sub(i_sub)
+
+    if (isub_src(i_sub+1) /= i0) then
+      ! If the next sub-cell is in a different source cell, reset the position counters
+      dh0_eff = 0.
+      xa = 0.
+    else
+      xa = xb ! Next integral will start at end of last
+    endif
+
+  enddo
+  i_sub = n0+n1+1
+  ! Sub-cell thickness from loop above
+  dh = h_sub(i_sub)
+  ! Source cell
+  i0 = isub_src(i_sub)
+
+  ! Evaluate average and integral for sub-cell i_sub.
+  ! Integral is over distance dh but expressed in terms of non-dimensional
+  ! positions with source cell from xa to xb  (0 <= xa <= xb <= 1).
+  dh0_eff = dh0_eff + dh ! Cumulative thickness within the source cell
+  if (h0(i0)>0.) then
+    xb = dh0_eff / h0(i0) ! This expression yields xa <= xb <= 1.0
+    xb = min(1., xb) ! This is only needed when the total target column is wider than the source column
+    u_sub(i_sub) = this%average( i0, xa, xb )
+  else ! Vanished cell
+    xb = 1.
+    u_sub(i_sub) = u0(i0)
+  endif
+  if (this%force_bounds_in_subcell) then
+    u_orig = u_sub(i_sub)
+    u_sub(i_sub) = max( u_sub(i_sub), u0_min(i0) )
+    u_sub(i_sub) = min( u_sub(i_sub), u0_max(i0) )
+    u02_err = u02_err + dh*abs( u_sub(i_sub) - u_orig )
+  endif
+  uh_sub(i_sub) = dh * u_sub(i_sub)
+
+  ! Loop over each source cell substituting the integral/average for the thickest sub-cell (within
+  ! the source cell) with the residual of the source cell integral minus the other sub-cell integrals
+  ! aka a genius algorithm for accurate conservation when remapping from Robert Hallberg (\@Hallberg-NOAA).
+  ! Uses: i0_last_thick_cell, isrc_max, h_sub, isrc_start, isrc_end, uh_sub, u0, h0
+  ! Updates: uh_sub
+  do i0 = 1, i0_last_thick_cell
+    i_max = isrc_max(i0)
+    dh_max = h_sub(i_max)
+    if (dh_max > 0.) then
+      ! duh will be the sum of sub-cell integrals within the source cell except for the thickest sub-cell.
+      duh = 0.
+      do i_sub = isrc_start(i0), isrc_end(i0)
+        if (i_sub /= i_max) duh = duh + uh_sub(i_sub)
+      enddo
+      uh_sub(i_max) = u0(i0)*h0(i0) - duh
+      u02_err = u02_err + max( abs(uh_sub(i_max)), abs(u0(i0)*h0(i0)), abs(duh) )
+    endif
+  enddo
+
+  ! This should not generally be used
+  if (this%check) then
+    if ( this%check_reconstruction(h0, u0) ) stop 910 ! A debugger is required to understand why this failed
+  endif
+
+end subroutine remap_to_sub_grid_legacy
+
+!> Remaps the column to subgrid h_sub using the OM4-era sub-cell algorithm
+!!
+!! This reproduces mom_remapping::remap_src_to_sub_grid_om4(), which is used with
+!! REMAPPING_USE_OM4_SUBCELLS=True, using f() for the edge values and average() for the
+!! sub-cell averages. The top and bottom sub-cells take the edge values at the top and bottom
+!! of the column, and the positions within each source cell are relative to the effective
+!! thickness, h0_eff, rather than to h0. It is only used by the reconstructions that reproduce
+!! the OM4-era schemes, for which f(k,0.) and f(k,1.) are the edge values used by those schemes.
+subroutine remap_to_sub_grid_om4(this, h0, u0, n1, h_sub, h0_eff, &
+                                 isrc_start, isrc_end, isrc_max, isub_src, &
+                                 u_sub, uh_sub, u02_err)
+  class(Recon1d), intent(in) :: this !< 1-D reconstruction type
+  real,    intent(in)  :: h0(*)  !< Source grid widths (size n0) [H]
+  real,    intent(in)  :: u0(*)  !< Source cell means (size n0) [A]
+  integer, intent(in)  :: n1      !< Number of cells in target grid
+  real,    intent(in)  :: h_sub(*) !< Overlapping sub-cell thicknesses, h_sub [H]
+  real,    intent(in)  :: h0_eff(*) !< Effective thickness of source cells (size n0) [H]
+  integer, intent(in)  :: isrc_start(*) !< Index of first sub-cell within each source cell
+  integer, intent(in)  :: isrc_end(*) !< Index of last sub-cell within each source cell
+  integer, intent(in)  :: isrc_max(*) !< Index of thickest sub-cell within each source cell
+  integer, intent(in)  :: isub_src(*) !< Index of source cell for each sub-cell
+  real,    intent(out) :: u_sub(*) !< Sub-cell cell averages (size n0+n1+1) [A]
+  real,    intent(out) :: uh_sub(*) !< Sub-cell cell integrals (size n0+n1+1) [A H]
+  real,    intent(out) :: u02_err !< Integrated reconstruction error estimates [A H]
+  ! Local variables
+  integer :: i_sub ! Index of sub-cell
+  integer :: i0 ! Index into h0(1:n0), source column
+  integer :: i_max ! Used to record which sub-cell is the largest contribution of a source cell
+  real :: dh_max ! Used to record which sub-cell is the largest contribution of a source cell [H]
+  real :: xa, xb ! Non-dimensional position within a source cell (0..1) [nondim]
+  real :: dh ! The width of the sub-cell [H]
+  real :: duh ! The total amount of accumulated stuff (u*h) [A H]
+  real :: dh0_eff ! Running sum of source cell thickness [H]
+  real :: u0_min(this%n), u0_max(this%n) ! Min/max of the edge values of each source cell [A]
+  real :: u_orig ! The original value of the reconstruction in a sub-cell [A]
+  integer :: i0_last_thick_cell, n0
+
+  n0 = this%n
+
+  i0_last_thick_cell = 0
+  do i0 = 1, n0
+    u0_min(i0) = min( this%f(i0, 0.), this%f(i0, 1.) )
+    u0_max(i0) = max( this%f(i0, 0.), this%f(i0, 1.) )
+    if (h0(i0)>0.) i0_last_thick_cell = i0
+  enddo
+
+  ! Loop over each sub-cell to calculate average/integral values within each sub-cell.
+  ! Uses: h_sub, isub_src, h0_eff
+  ! Sets: u_sub, uh_sub
+  xa = 0.
+  dh0_eff = 0.
+  uh_sub(1) = 0.
+  u_sub(1) = this%f(1, 0.)
+  u02_err = 0.
+  do i_sub = 2, n0+n1
+
+    ! Sub-cell thickness from loop above
+    dh = h_sub(i_sub)
+
+    ! Source cell
+    i0 = isub_src(i_sub)
+
+    ! Evaluate average and integral for sub-cell i_sub.
+    ! Integral is over distance dh but expressed in terms of non-dimensional
+    ! positions with source cell from xa to xb  (0 <= xa <= xb <= 1).
+    dh0_eff = dh0_eff + dh ! Cumulative thickness within the source cell
+    if (h0_eff(i0)>0.) then
+      xb = dh0_eff / h0_eff(i0) ! This expression yields xa <= xb <= 1.0
+      xb = min(1., xb) ! This is only needed when the total target column is wider than the source column
+      u_sub(i_sub) = this%average( i0, xa, xb )
+    else ! Vanished cell
+      xb = 1.
+      u_sub(i_sub) = u0(i0)
+    endif
+    if (this%force_bounds_in_subcell) then
+      u_orig = u_sub(i_sub)
+      u_sub(i_sub) = max( u_sub(i_sub), u0_min(i0) )
+      u_sub(i_sub) = min( u_sub(i_sub), u0_max(i0) )
+      u02_err = u02_err + dh*abs( u_sub(i_sub) - u_orig )
+    endif
+    uh_sub(i_sub) = dh * u_sub(i_sub)
+
+    if (isub_src(i_sub+1) /= i0) then
+      ! If the next sub-cell is in a different source cell, reset the position counters
+      dh0_eff = 0.
+      xa = 0.
+    else
+      xa = xb ! Next integral will start at end of last
+    endif
+
+  enddo
+  u_sub(n0+n1+1) = this%f(n0, 1.)                   ! This value is only needed when total target column
+  uh_sub(n0+n1+1) = this%f(n0, 1.) * h_sub(n0+n1+1) ! is wider than the source column
+
+  ! Loop over each source cell substituting the integral/average for the thickest sub-cell (within
+  ! the source cell) with the residual of the source cell integral minus the other sub-cell integrals
+  ! aka a genius algorithm for accurate conservation when remapping from Robert Hallberg (\@Hallberg-NOAA).
+  ! Uses: i0_last_thick_cell, isrc_max, h_sub, isrc_start, isrc_end, uh_sub, u0, h0
+  ! Updates: uh_sub
+  do i0 = 1, i0_last_thick_cell
+    i_max = isrc_max(i0)
+    dh_max = h_sub(i_max)
+    if (dh_max > 0.) then
+      ! duh will be the sum of sub-cell integrals within the source cell except for the thickest sub-cell.
+      duh = 0.
+      do i_sub = isrc_start(i0), isrc_end(i0)
+        if (i_sub /= i_max) duh = duh + uh_sub(i_sub)
+      enddo
+      uh_sub(i_max) = u0(i0)*h0(i0) - duh
+      u02_err = u02_err + max( abs(uh_sub(i_max)), abs(u0(i0)*h0(i0)), abs(duh) )
+    endif
+  enddo
+
+end subroutine remap_to_sub_grid_om4
+
+!> Sets the OM4-era remapping options used by remap_to_sub_grid(), if this reconstruction follows them
+!!
+!! Only the reconstructions that reproduce the OM4-era schemes follow these options, as marked by
+!! new_recon1d(). For all other reconstructions this has no effect, so that they never use the
+!! OM4-era sub-cell algorithm or bound the sub-cell averages.
+subroutine set_om4_options(this, om4_sub_cells, force_bounds_in_subcell)
+  class(Recon1d), intent(inout) :: this !< 1-D reconstruction type
+  logical,        intent(in)    :: om4_sub_cells !< If true, use the OM4-era sub-cell remapping
+  logical,        intent(in)    :: force_bounds_in_subcell !< If true, bound the sub-cell averages by
+                                                 !! the edge values of each source cell
+
+  this%om4_sub_cells = om4_sub_cells .and. this%follows_om4_options
+  this%force_bounds_in_subcell = force_bounds_in_subcell .and. this%follows_om4_options
+
+end subroutine set_om4_options
 
 !> Turns on debugging
 subroutine a_set_debug(this)

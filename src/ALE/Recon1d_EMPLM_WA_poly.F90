@@ -31,7 +31,7 @@ public EMPLM_WA_poly
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa -> recon1d_plm_cw.destroy()
 !! - set_PCM_cells()       -> recon1d_mplm_wa_poly.set_PCM_cells()
-!! - remap_to_sub_grid()       *locally defined
+!! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa.init()
 !! - reconstruct_parent()   -> recon1d_mplm_wa_poly           -> recon1d_mplm_wa.reconstruct()
 type, extends (MPLM_WA_poly) :: EMPLM_WA_poly
