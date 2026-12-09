@@ -59,6 +59,11 @@ contains
   procedure(i_unit_tests), deferred :: unit_tests
   !> Deferred implementation of deallocation
   procedure(i_destroy), deferred :: destroy
+  !> Deferred implementation of replacing the reconstruction with PCM in indicated cells
+  !!
+  !! Called after reconstruct(), so that average(), f() and dfdx() return the PCM values
+  !! (the cell mean, and zero slope) in the indicated cells.
+  procedure(i_set_PCM_cells), deferred :: set_PCM_cells
 
   ! The following functions/subroutines are shared across all reconstructions and provided by this module
   ! unless replaced for the purpose of optimization
@@ -161,6 +166,13 @@ interface
     import :: Recon1d
     class(Recon1d), intent(inout) :: this !< This reconstruction
   end subroutine i_destroy
+
+  !> Replace the reconstruction with PCM in the cells where PCM_cell is true
+  subroutine i_set_PCM_cells(this, PCM_cell)
+    import :: Recon1d
+    class(Recon1d), intent(inout) :: this        !< This reconstruction
+    logical,        intent(in)    :: PCM_cell(*) !< If true, use PCM in this cell
+  end subroutine i_set_PCM_cells
 
   !> Second interface to init(), or to parent init()
   subroutine i_init_parent(this, n, h_neglect, check)

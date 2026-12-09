@@ -32,6 +32,7 @@ public MPLM_WA_poly
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_wa   -> recon1d_plm_cw.destroy()
+!! - set_PCM_cells()           *locally defined
 !! - remap_to_sub_grid()       *locally defined
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
@@ -48,6 +49,8 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of the MPLM_WA_poly average over an interval [A]
   procedure :: average => average
+  !> Implementation of setting PCM in indicated cells of the MPLM_WA_poly reconstruction
+  procedure :: set_PCM_cells => set_PCM_cells
   !> Implementation of unit tests for the MPLM_WA_poly reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -285,6 +288,24 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
 
 end subroutine remap_to_sub_grid
 #endif
+
+!> Replace the reconstruction with PCM in the cells where PCM_cell is true
+subroutine set_PCM_cells(this, PCM_cell)
+  class(MPLM_WA_poly), intent(inout) :: this        !< This reconstruction
+  logical,             intent(in)    :: PCM_cell(*) !< If true, use PCM in this cell
+  ! Local variables
+  integer :: k
+
+  call this%MPLM_WA%set_PCM_cells(PCM_cell)
+
+  do k = 1, this%n
+    if (PCM_cell(k)) then
+      this%poly_coef(k,1) = this%u_mean(k)
+      this%poly_coef(k,2) = 0.
+    endif
+  enddo
+
+end subroutine set_PCM_cells
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)
