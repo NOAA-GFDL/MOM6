@@ -72,7 +72,7 @@ The following table summarizes the newly refactored methods based on the class r
      - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
      - :api:`recon1d_plm_cw`
    * - C_PLM_HYBGEN
-     - PLM ported from Hycom (equivalent to PLM_HYBGEN except for vanished intervals)
+     - PLM ported from Hycom, with reflection symmetric evaluation
      - :api:`recon1d_plm_hybgen`
    * - C_PLM_HYBGEN_POLY
      - PLM ported from Hycom (equivalent to PLM_HYBGEN)

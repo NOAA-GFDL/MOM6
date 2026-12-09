@@ -86,9 +86,6 @@ subroutine init(this, n, h_neglect, check)
   this%check = .false.
   if (present(check)) this%check = check
 
-  ! Not reflection symmetric because average() uses the one-sided form of PLM_HYBGEN
-  this%claims_reflection = .false.
-
   this%is_initialized = .true.
 
   ! Not checked because the random-column consistency test (formerly in MOM_remapping) failed
@@ -230,42 +227,20 @@ real function average(this, k, xa, xb)
   integer,       intent(in) :: k    !< Cell number
   real,          intent(in) :: xa   !< Start of averaging interval on element (0 to 1) [nondim]
   real,          intent(in) :: xb   !< End of averaging interval on element (0 to 1) [nondim]
-  real :: xmab ! Mid-point between xa and xb (0 to 1)
-! real :: u_a, u_b ! Values at xa and xb [A]
-
-  ! This form is not guaranteed to be bounded by {ul,ur}
-! u_a = this%ul(k) * ( 1. - xa ) + this%ur(k) * xa
-! u_b = this%ul(k) * ( 1. - xb ) + this%ur(k) * xb
-! average = 0.5 * ( u_a + u_b )
+  real :: xmab ! Mid-point between xa and xb (0 to 1) [nondim]
+  real :: u_a, u_b ! Two estimates of the average [A]
 
   ! Mid-point between xa and xb
   xmab = 0.5 * ( xa + xb )
 
-  ! The following expression is exact at xmab=0 and xmab=1,
-  ! i.e. gives the numerically correct values.
-  ! It is not obvious that the expression is monotonic but according to
-  ! https://math.stackexchange.com/questions/907329/accurate-floating-point-linear-interpolation
-  ! it will be for the default rounding behavior. Otherwise is it
-  ! then possible this expression can be outside the range of ul and ur?
-! average = this%ul(k) * ( 1. - xmab ) + this%ur(k) * xmab
-  ! Emperically it fails the uniform value test
-
-  ! The following is more complicated but seems to ensure being within bounds.
   ! This expression for u_a can overshoot u_r but is good for xmab<<1
-! u_a = this%ul(k) + ( this%ur(k)  - this%ul(k) ) * xmab
+  u_a = this%ul(k) + ( this%ur(k) - this%ul(k) ) * xmab
   ! This expression for u_b can overshoot u_l but is good for 1-xmab<<1
-! u_b = this%ur(k) + ( this%ul(k)  - this%ur(k) ) * ( 1. - xmab )
-  ! Replace xmab with -1 for xmab<0.5, 1 for xmab>=0.5
-! xmab = sign(1., xmab-0.5)
-  ! Select either u_a or u_b, depending whether mid-point of xa, xb is smaller/larger than 0.5
-! average = xmab * u_b + ( 1. - xmab ) * u_a
+  u_b = this%ur(k) + ( this%ul(k) - this%ur(k) ) * ( 1. - xmab )
 
-  ! Since u_a and u_b are both bounded, this will perserve uniformity but will the
-  ! sum be bounded? Emperically it seems to work...
-! average = 0.5 * ( u_a + u_b )
-
-  ! This expression is equivalent to integrating the polynomial form of the PLM reconstruction
-  average = this%ul(k) + xmab * this%slp(k)
+  ! Since u_a and u_b are both bounded, this preserves uniformity. Using both expressions
+  ! equally makes the average reflection symmetric.
+  average = 0.5 * ( u_a + u_b )
 
 end function average
 
