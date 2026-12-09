@@ -23,6 +23,7 @@ use MOM_grid, only          : ocean_grid_type
 use MOM_int_tide_input, only: int_tide_input_CS, get_input_TKE, get_barotropic_tidal_vel
 use MOM_io, only            : slasher, MOM_read_data, file_exists, axis_info
 use MOM_io, only            : set_axis_info, get_axis_info, stdout
+use MOM_intrinsic_functions, only : cuberoot
 use MOM_restart, only       : register_restart_field, MOM_restart_CS, restart_init, save_restart
 use MOM_restart, only       : lock_check, restart_registry_lock
 use MOM_spatial_means, only : global_area_integral
@@ -314,7 +315,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
     drag_scale     ! bottom drag scale [T-1 ~> s-1]
   real, dimension(SZI_(G),SZJ_(G)) :: &
     f2_h, &        ! The squared Coriolis parameter interpolated to tracer points [T-2 ~> s-2]
-    beta_h, &      ! |grad(f)| at h-points [L-1 T-1 ~> m-1 s-1]
+    beta2_h, &     ! |grad(f)|**2 at h-points [L-2 T-2 ~> m-2 s-2]
     tot_vel_btTide2, & ! [L2 T-2 ~> m2 s-2]
     tot_En, &      ! energy summed over angles, modes, frequencies [H Z2 T-2 ~> m3 s-2 or J m-2]
     tot_leak_loss, tot_quad_loss, tot_itidal_loss, tot_Froude_loss, tot_residual_loss, tot_allprocesses_loss, &
@@ -344,7 +345,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: W0       ! rescaled magnitude of vertical profile [Z T-1 ~> m s-1]
   real :: c_phase  ! The phase speed [L T-1 ~> m s-1]
   ! real :: loss_rate  ! An energy loss rate [T-1 ~> s-1]
-  real :: Fr2_max    ! The column maximum internal wave Froude number squared [nondim]
+  real :: I_Fr2_max    ! The column maximum internal wave inverse Froude number squared [nondim]
   real :: cn_subRO        ! A tiny wave speed to prevent division by zero [L T-1 ~> m s-1]
   real :: en_subRO        ! A tiny energy to prevent division by zero [H Z2 T-2 ~> m3 s-2 or J m-2]
   real :: En_a, En_b                                 ! Energies for time stepping [H Z2 T-2 ~> m3 s-2 or J m-2]
@@ -352,12 +353,12 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: HZ2_T2_to_J_m2                             ! unit conversion factor for Energy from internal units
                                                      ! to mks [T2 kg H-1 Z-2 s-2 ~> kg m-3 or 1]
   real :: J_m2_to_HZ2_T2                             ! unit conversion factor for Energy from mks to internal
+                                                     ! units [H Z2 s2 T-2 kg-1 ~> m3 kg-1 or 1]
   real :: df_dx, df_dy         ! Coriolis gradient components [L-1 T-1 ~> m-1 s-1]
   real :: freq                 ! Tidal frequency magnitude [T-1 ~> s-1]
   real :: cn2                  ! Effective squared mode speed [L2 T-2 ~> m2 s-2]
   real :: Kmin2                ! Airy-scale minimum squared wavenumber [L-2 ~> m-2]
-  real, parameter :: two_thirds = 2.0 / 3.0
-                                                     ! units [H Z2 s2 T-2 kg-1 ~> m3 kg-1 or 1]
+  real, parameter :: C2_3 = 2.0 / 3.0 ! A rational constant [nondim]
   character(len=160) :: mesg  ! The text of an error message
   integer :: En_halo_ij_stencil ! The halo size needed for energy advection
   integer :: a, m, fr, i, j, k, is, ie, js, je, isd, ied, jsd, jed, nAngle, nc
@@ -953,11 +954,11 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   if (CS%apply_Froude_drag) then
     ! Precompute planetary vorticity gradient |grad(f)| at h-points from corner CoriolisBu
     do j=js,je ; do i=is,ie
-      df_dx = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I-1,J)) + &
-                     (G%CoriolisBu(I,J-1) - G%CoriolisBu(I-1,J-1))) * G%IdxT(i,j)
-      df_dy = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I,J-1)) + &
-                     (G%CoriolisBu(I-1,J) - G%CoriolisBu(I-1,J-1))) * G%IdyT(i,j)
-      beta_h(i,j) = sqrt(df_dx**2 + df_dy**2)
+      df_dx = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I-1,J-1)) + &
+                     (G%CoriolisBu(I,J-1) - G%CoriolisBu(I-1,J))) * G%IdxT(i,j)
+      df_dy = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I-1,J-1)) + &
+                     (G%CoriolisBu(I-1,J) - G%CoriolisBu(I,J-1))) * G%IdyT(i,j)
+      beta2_h(i,j) = df_dx**2 + df_dy**2
     enddo ; enddo
 
     ! Pick out maximum baroclinic velocity values; calculate Fr=max(u)/c_phase
@@ -972,15 +973,16 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
         CS%TKE_Froude_loss(i,j,:,fr,m) = 0. ! init for all angles
         if (Kmag2 > 0.0) then
           ! Hard Airy-scale cap: L_Airy = (cn2 / (2*freq*beta))**(1/3)
-          Kmin2 = ((2.0 * freq * beta_h(i,j)) / cn2)**two_thirds
-          Kmag2 = max(Kmag2, Kmin2)
+          if (Kmag2**3 * cn2**2 < 4.0 *freq2 * beta2_h(i,j)) then
+            Kmag2 = cuberoot(4.0 *freq2 * beta2_h(i,j) / (cn2**2))
+          endif
           c_phase = sqrt(freq2 / Kmag2)
-          Fr2_max = (Umax(i,j,fr,m) / c_phase)**2
+          I_Fr2_max = (c_phase / Umax(i,j,fr,m))**2
           ! Dissipate energy if Fr>1; done here with an arbitrary time scale
-          if (Fr2_max > 1.0) then
+          if (1.0 > I_Fr2_max) then
             do a=1,CS%nAngle
               En_b = CS%En(i,j,a,fr,m)
-              En_a = CS%En(i,j,a,fr,m) / Fr2_max
+              En_a = CS%En(i,j,a,fr,m) * I_Fr2_max
               CS%TKE_Froude_loss(i,j,a,fr,m) = (En_b - En_a) * I_dt
               CS%En(i,j,a,fr,m) = En_a
             enddo
