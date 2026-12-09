@@ -1884,20 +1884,22 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     endif
 
     ! Evaluate 1/h y.Div(h Grad u) or the biharmonic equivalent.
-    do kk=1,kke ; do J=Jsq,Jeq ; do i=is,ie
-      k = ksb + kk - 1
-      diffv(i,J,k) = ((G%IdyCv(i,J)*((CS%dy2q(I-1,J)*str_xy(I-1,J,kk)) - (CS%dy2q(I,J)*str_xy(I,J,kk))) - &
-                       G%IdxCv(i,J)*((CS%dx2h(i,j)*str_xx(i,j,kk)) - (CS%dx2h(i,j+1)*str_xx(i,j+1,kk)))) * &
-                     G%IareaCv(i,J)) / (h_v(i,J,kk) + h_neglect)
-    enddo ; enddo ; enddo
     ! Divergence damping enters diffv with the opposite sign convention from str_xx,
     ! because isotropic div-damping has str_yy = +str_div rather than -str_xx.
     if (CS%div_damp) then
       do kk=1,kke ; do J=Jsq,Jeq ; do i=is,ie
         k = ksb + kk - 1
-        diffv(i,J,k) = diffv(i,J,k) + &
-                       ((G%IdxCv(i,J)*((CS%dx2h(i,j)*str_div(i,j,kk)) - (CS%dx2h(i,j+1)*str_div(i,j+1,kk)))) * &
-                      G%IareaCv(i,J)) / (h_v(i,J,kk) + h_neglect)
+        diffv(i,J,k) = ((G%IdyCv(i,J)*((CS%dy2q(I-1,J)*str_xy(I-1,J,kk)) - (CS%dy2q(I,J)*str_xy(I,J,kk))) - &
+                         G%IdxCv(i,J)*((CS%dx2h(i,j)*(str_xx(i,j,kk)-str_div(i,j,kk))) - &
+                                       (CS%dx2h(i,j+1)*(str_xx(i,j+1,kk)-str_div(i,j+1,kk))))) * &
+                       G%IareaCv(i,J)) / (h_v(i,J,kk) + h_neglect)
+      enddo ; enddo ; enddo
+    else
+      do kk=1,kke ; do J=Jsq,Jeq ; do i=is,ie
+        k = ksb + kk - 1
+        diffv(i,J,k) = ((G%IdyCv(i,J)*((CS%dy2q(I-1,J)*str_xy(I-1,J,kk)) - (CS%dy2q(I,J)*str_xy(I,J,kk))) - &
+                         G%IdxCv(i,J)*((CS%dx2h(i,j)*str_xx(i,j,kk)) - (CS%dx2h(i,j+1)*str_xx(i,j+1,kk)))) * &
+                       G%IareaCv(i,J)) / (h_v(i,J,kk) + h_neglect)
       enddo ; enddo ; enddo
     endif
 
