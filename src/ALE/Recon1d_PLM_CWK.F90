@@ -34,6 +34,7 @@ public PLM_CWK
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()           -> recon1d_plm_cw.unit_tests()
 !! - destroy()              -> recon1d_plm_cw.destroy()
+!! - set_PCM_cells()       -> recon1d_plm_cw.set_PCM_cells()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
