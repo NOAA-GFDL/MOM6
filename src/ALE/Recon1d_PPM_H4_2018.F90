@@ -30,7 +30,7 @@ public PPM_H4_2018, testing
 !! - average()              -> recon1d_ppm_h4_2019.average()
 !! - f()                    -> recon1d_ppm_h4_2019.f()
 !! - dfdx()                 -> recon1d_ppm_h4_2019.dfdx()
-!! - check_reconstruction() -> recon1d_ppm_h4_2019.check_reconstruction()
+!! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_ppm_h4_2019.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()

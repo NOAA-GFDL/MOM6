@@ -11,7 +11,8 @@
 !! This does not yield monotonic profiles for the general remapping problem.
 module Recon1d_PLM_CW
 
-use Recon1d_type, only : Recon1d, testing
+use Recon1d_type, only : testing
+use Recon1d_PLM, only : PLM
 
 implicit none ; private
 
@@ -26,16 +27,13 @@ public PLM_CW, testing
 !! - f()                       *locally defined
 !! - dfdx()                    *locally defined
 !! - x()                       *locally defined
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
-type, extends (Recon1d) :: PLM_CW
-
-  real, allocatable :: ul(:) !< Left edge value [A]
-  real, allocatable :: ur(:) !< Right edge value [A]
+type, extends (PLM) :: PLM_CW
 
 contains
   !> Implementation of the PLM_CW initialization
@@ -52,8 +50,6 @@ contains
   procedure :: x => x
   !> Implementation of deallocation for PLM_CW
   procedure :: destroy => destroy
-  !> Implementation of check reconstruction for the PLM_CW reconstruction
-  procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the PLM_CW reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -85,6 +81,9 @@ subroutine init(this, n, h_neglect, check)
   if (present(check)) this%check = check
 
   this%is_initialized = .true.
+
+  ! PLM is not globally monotonic, so the edge values are not ordered across edges
+  this%check_edges_ordered = .false.
 
 end subroutine init
 
@@ -279,55 +278,6 @@ subroutine destroy(this)
   deallocate( this%u_mean, this%ul, this%ur )
 
 end subroutine destroy
-
-!> Checks the PLM_CW reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(PLM_CW), intent(in) :: this !< This reconstruction
-  real,          intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,          intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! PLM is not globally monotonic (expected)
-
-! ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-! do K = 1, this%n-1
-!   if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-! ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-! do K = 2, this%n
-!   if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-end function check_reconstruction
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)
