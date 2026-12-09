@@ -141,8 +141,8 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   ! Local variables
   real :: dz_lay(SZI_(G),SZJ_(G),SZK_(GV)) ! The change in height across a layer [Z ~> m]
-  real :: dilate(SZI_(G))                 ! A non-dimensional dilation factor [nondim]
-  real :: htot(SZI_(G))                   ! total thickness [H ~> m or kg m-2]
+  real :: dilate(SZI_(G),SZJ_(G))         ! A non-dimensional dilation factor [nondim]
+  real :: htot(SZI_(G),SZJ_(G))           ! total thickness [H ~> m or kg m-2]
   real :: dZ_ref    ! The difference in the reference height between G%bathyT and eta [Z ~> m].
                     ! dZ_ref is 0 unless the optional argument dZref is present.
   integer :: i, j, k, isv, iev, jsv, jev, nz, halo
@@ -157,60 +157,70 @@ subroutine find_eta_3d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   dZ_ref = 0.0 ; if (present(dZref)) dZ_ref = dZref
 
+  !$omp target data map(to: h)
   if (GV%Boussinesq) then
-    !$OMP parallel default(shared) private(dilate,htot)
-    !$OMP do
-    do j=jsv,jev ; do i=isv,iev ; eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref) ; enddo ; enddo
-    !$OMP do
-    do j=jsv,jev ; do k=nz,1,-1 ; do i=isv,iev
-      eta(i,j,K) = eta(i,j,K+1) + h(i,j,k)*GV%H_to_Z
-    enddo ; enddo ; enddo
+    do concurrent (j=jsv:jev, i=isv:iev)
+      eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref)
+      do k=nz,1,-1
+        eta(i,j,K) = eta(i,j,K+1) + h(i,j,k)*GV%H_to_Z
+      enddo
+    enddo
     if (present(eta_bt)) then
       ! Dilate the water column to agree with the free surface height
       ! that is used for the dynamics.
-      !$OMP do
-      do j=jsv,jev    !$OMP parallel do default(shared)
-
-        do i=isv,iev
-          dilate(i) = (eta_bt(i,j)*GV%H_to_Z + G%bathyT(i,j)) / &
-                      (eta(i,j,1) + (G%bathyT(i,j) + dZ_ref))
+      !$omp target data map(to: eta_bt) map(alloc: dilate)
+      do concurrent (j=jsv:jev, i=isv:iev)
+        dilate(i,j) = (eta_bt(i,j)*GV%H_to_Z + G%bathyT(i,j)) &
+            / (eta(i,j,1) + (G%bathyT(i,j) + dZ_ref))
+        do k=1,nz
+          eta(i,j,K) = dilate(i,j) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) &
+              - (G%bathyT(i,j) + dZ_ref)
         enddo
-        do k=1,nz ; do i=isv,iev
-          eta(i,j,K) = dilate(i) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) - &
-                       (G%bathyT(i,j) + dZ_ref)
-        enddo ; enddo
+      enddo
+      !$omp end target data
+    endif
+  else
+    !$omp target data map(alloc: dz_lay)
+    if (associated(tv%eqn_of_state)) then
+      !$omp target update from(h)
+      !$omp target update from(tv%T, tv%S)
+      !$omp target update from(tv%p_surf) if (associated(tv%p_surf))
+      call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
+      !$omp target update to(dz_lay)
+    else
+      do concurrent (k=1:nz, j=jsv:jev, i=isv:iev)
+        dz_lay(i,j,k) = GV%H_to_RZ*h(i,j,k) / GV%Rlay(k)
       enddo
     endif
-    !$OMP end parallel
-  else
-    call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
-    !$OMP parallel default(shared) private(dilate,htot)
-    !$OMP do
-    do j=jsv,jev
-      do i=isv,iev ; eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref) ; enddo
-      do k=nz,1,-1 ; do i=isv,iev
+    do concurrent (j=jsv:jev, i=isv:iev)
+      eta(i,j,nz+1) = -(G%bathyT(i,j) + dZ_ref)
+      do k=nz,1,-1
         eta(i,j,K) = eta(i,j,K+1) + dz_lay(i,j,k)
-      enddo ; enddo
+      enddo
     enddo
 
     if (present(eta_bt)) then
       ! Dilate the water column to agree with the free surface height
       ! from the time-averaged barotropic solution.
-      !$OMP do
-      do j=jsv,jev
-        do i=isv,iev ; htot(i) = GV%H_subroundoff ; enddo
-        do k=1,nz ; do i=isv,iev ; htot(i) = htot(i) + h(i,j,k) ; enddo ; enddo
-        do i=isv,iev ; dilate(i) = eta_bt(i,j) / htot(i) ; enddo
-        do k=1,nz ; do i=isv,iev
-          eta(i,j,K) = dilate(i) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) - &
-                       (G%bathyT(i,j) + dZ_ref)
-        enddo ; enddo
+      !$omp target data map(to: eta_bt) map(alloc: dilate, htot)
+      do concurrent (j=jsv:jev, i=isv:iev)
+        htot(i,j) = GV%H_subroundoff
+        do k=1,nz
+          htot(i,j) = htot(i,j) + h(i,j,k)
+        enddo
+        dilate(i,j) = eta_bt(i,j) / htot(i,j)
+        do k=1,nz
+          eta(i,j,K) = dilate(i,j) * (eta(i,j,K) + (G%bathyT(i,j) + dZ_ref)) &
+              - (G%bathyT(i,j) + dZ_ref)
+        enddo
       enddo
+      !$omp end target data
     endif
-    !$OMP end parallel
+    !$omp end target data
   endif
-
+  !$omp end target data
 end subroutine find_eta_3d
+
 
 !> Calculates the free surface height, using the appropriate form for consistency
 !! with the calculation of the pressure gradient forces.  Additionally, the sea
@@ -232,11 +242,11 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
   integer,                          optional, intent(in)  :: halo_size !< width of halo points on
                                                                  !! which to calculate eta.
   real,                             optional, intent(in)  :: dZref !< The difference in the
-                    !! reference height between G%bathyT and eta [Z ~> m]. The default is 0.
+                     !! reference height between G%bathyT and eta [Z ~> m]. The default is 0.
 
   ! Local variables
   real :: dz_lay(SZI_(G),SZJ_(G),SZK_(GV)) ! The change in height across a layer [Z ~> m]
-  real :: htot(SZI_(G))  ! The sum of all layers' thicknesses [H ~> m or kg m-2].
+  real :: htot(SZI_(G),SZJ_(G)) ! The sum of all layers' thicknesses [H ~> m or kg m-2].
   real :: dZ_ref    ! The difference in the reference height between G%bathyT and eta [Z ~> m].
                     ! dZ_ref is 0 unless the optional argument dZref is present.
   integer :: i, j, k, is, ie, js, je, nz, halo
@@ -249,43 +259,56 @@ subroutine find_eta_2d(h, tv, G, GV, US, eta, eta_bt, halo_size, dZref)
 
   if (GV%Boussinesq) then
     if (present(eta_bt)) then
-      !$OMP parallel do default(shared)
-      do j=js,je ; do i=is,ie
+      !$omp target data map(to: eta_bt)
+      do concurrent (j=js:je, i=is:ie)
         eta(i,j) = GV%H_to_Z*eta_bt(i,j) - dZ_ref
-      enddo ; enddo
-    else
-      !$OMP parallel do default(shared)
-      do j=js,je
-        do i=is,ie ; eta(i,j) = -(G%bathyT(i,j) + dZ_ref) ; enddo
-        do k=1,nz ; do i=is,ie
-          eta(i,j) = eta(i,j) + h(i,j,k)*GV%H_to_Z
-        enddo ; enddo
       enddo
+      !$omp end target data
+      return
+    else
+      !$omp target data map(to: h)
+      do concurrent (j=js:je, i=is:ie)
+        eta(i,j) = -(G%bathyT(i,j) + dZ_ref)
+        do k=1,nz
+          eta(i,j) = eta(i,j) + h(i,j,k)*GV%H_to_Z
+        enddo
+      enddo
+      !$omp end target data
     endif
   else
-    call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
-    !$OMP parallel default(shared) private(htot)
-    !$OMP do
-    do j=js,je
-      do i=is,ie ; eta(i,j) = -(G%bathyT(i,j) + dZ_ref) ; enddo
-      do k=1,nz ; do i=is,ie
+    !$omp target data map(to: h) map(alloc: dz_lay)
+    if (associated(tv%eqn_of_state)) then
+      !$omp target update from(h)
+      !$omp target update from(tv%T, tv%S)
+      !$omp target update from(tv%p_surf) if (associated(tv%p_surf))
+      call find_dz_for_eta(h, tv, G, GV, US, dz_lay, halo_size)
+      !$omp target update to(dz_lay)
+    else
+      do concurrent (k=1:nz, j=js:je, i=is:ie)
+        dz_lay(i,j,k) = GV%H_to_RZ*h(i,j,k) / GV%Rlay(k)
+      enddo
+    endif
+    do concurrent (j=js:je, i=is:ie)
+      eta(i,j) = -(G%bathyT(i,j) + dZ_ref)
+      do k=1,nz
         eta(i,j) = eta(i,j) + dz_lay(i,j,k)
-      enddo ; enddo
+      enddo
     enddo
     if (present(eta_bt)) then
       !   Dilate the water column to agree with the time-averaged column
       ! mass from the barotropic solution.
-      !$OMP do
-      do j=js,je
-        do i=is,ie ; htot(i) = GV%H_subroundoff ; enddo
-        do k=1,nz ; do i=is,ie ; htot(i) = htot(i) + h(i,j,k) ; enddo ; enddo
-        do i=is,ie
-          eta(i,j) = (eta_bt(i,j) / htot(i)) * (eta(i,j) + (G%bathyT(i,j) + dZ_ref)) - &
-                     (G%bathyT(i,j) + dZ_ref)
+      !$omp target data map(to: eta_bt) map(alloc: htot)
+      do concurrent (j=js:je, i=is:ie)
+        htot(i,j) = GV%H_subroundoff
+        do k=1,nz
+          htot(i,j) = htot(i,j) + h(i,j,k)
         enddo
+        eta(i,j) = (eta_bt(i,j) / htot(i,j)) &
+            * (eta(i,j) + (G%bathyT(i,j) + dZ_ref)) - (G%bathyT(i,j) + dZ_ref)
       enddo
+      !$omp end target data
     endif
-    !$OMP end parallel
+    !$omp end target data
   endif
 
 end subroutine find_eta_2d
@@ -879,7 +902,7 @@ end subroutine dz_to_thickness_simple
 !> Converts layer thicknesses in thickness units to the vertical distance between edges in height
 !! units, perhaps by multiplication by the precomputed layer-mean specific volume stored in an
 !! array in the thermo_var_ptrs type when in non-Boussinesq mode.
-subroutine thickness_to_dz_3d(h, tv, dz, G, GV, US, halo_size)
+subroutine thickness_to_dz_3d(h, tv, dz, G, GV, US, halo_size, offload)
   type(ocean_grid_type),   intent(in)    :: G  !< The ocean's grid structure
   type(verticalGrid_type), intent(in)    :: GV !< The ocean's vertical grid structure
   type(unit_scale_type),   intent(in)    :: US !< A dimensional unit scaling type
@@ -893,10 +916,15 @@ subroutine thickness_to_dz_3d(h, tv, dz, G, GV, US, halo_size)
                                                !! inout to preserve any initialized values in halo points.
   integer,       optional, intent(in)    :: halo_size !< Width of halo within which to
                                                !! calculate thicknesses
+  logical,       optional, intent(in)    :: offload
+    !< If true, compute geometric thickness on the device.
   ! Local variables
   character(len=128) :: mesg    ! A string for error messages
   integer :: i, j, k, is, ie, js, je, halo, nz
+  logical :: use_device
+    !< If true, use concurrent device loops instead of the host loops.
 
+  use_device = .false. ; if (present(offload)) use_device = offload
   halo = 0 ; if (present(halo_size)) halo = max(0,halo_size)
   is = G%isc-halo ; ie = G%iec+halo ; js = G%jsc-halo ; je = G%jec+halo ; nz = GV%ke
 
@@ -911,13 +939,25 @@ subroutine thickness_to_dz_3d(h, tv, dz, G, GV, US, halo_size)
       call MOM_error(FATAL, "thickness_to_dz called in fully non-Boussinesq mode with "//trim(mesg))
     endif
 
-    do k=1,nz ; do j=js,je ; do i=is,ie
-      dz(i,j,k) = GV%H_to_RZ * h(i,j,k) * tv%SpV_avg(i,j,k)
-    enddo ; enddo ; enddo
+    if (use_device) then
+      do concurrent (k=1:nz, j=js:je, i=is:ie)
+        dz(i,j,k) = GV%H_to_RZ * h(i,j,k) * tv%SpV_avg(i,j,k)
+      enddo
+    else
+      do k=1,nz ; do j=js,je ; do i=is,ie
+        dz(i,j,k) = GV%H_to_RZ * h(i,j,k) * tv%SpV_avg(i,j,k)
+      enddo ; enddo ; enddo
+    endif
   else
-    do k=1,nz ; do j=js,je ; do i=is,ie
-      dz(i,j,k) = GV%H_to_Z * h(i,j,k)
-    enddo ; enddo ; enddo
+    if (use_device) then
+      do concurrent (k=1:nz, j=js:je, i=is:ie)
+        dz(i,j,k) = GV%H_to_Z * h(i,j,k)
+      enddo
+    else
+      do k=1,nz ; do j=js,je ; do i=is,ie
+        dz(i,j,k) = GV%H_to_Z * h(i,j,k)
+      enddo ; enddo ; enddo
+    endif
   endif
 
 end subroutine thickness_to_dz_3d

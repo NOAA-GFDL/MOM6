@@ -34,12 +34,25 @@ use fms_affinity_mod, only : fms_affinity_init, fms_affinity_set, fms_affinity_g
 ! This subroutine is not in MOM6/src but may be required by legacy drivers
 ! use mpp_domains_mod, only : global_field_sum => mpp_global_sum
 
-! The `group_pass_type` fields are never accessed, so we keep it as an FMS type
-use mpp_domains_mod, only : group_pass_type => mpp_group_update_type
+use mpp_domains_mod, only : mpp_group_update_type
 
 implicit none ; private
 
-! These types are inherited from mpp, but are treated as opaque here.
+! Whether the backend supports offloaded blocking group exchanges.
+logical, parameter, public :: group_pass_offload_supported = .false.
+
+!> A group of halo exchanges with a common offload policy.
+type :: group_pass_type
+  private
+  type(mpp_group_update_type) :: group
+    !< Backend exchange group.
+  logical :: offload = .false.
+    !< Requested offloaded exchange; FMS1 retains host-only exchanges.
+  logical :: policy_set = .false.
+    !< The offload policy was fixed by the first registration.
+end type group_pass_type
+
+! Domain types are inherited from mpp; group metadata is owned by MOM.
 public :: domain2D, domain1D, group_pass_type
 ! These interfaces are actually implemented or have explicit interfaces in this file.
 public :: create_MOM_domain, clone_MOM_domain, get_domain_components, get_domain_extent
@@ -937,9 +950,29 @@ subroutine pass_vector_complete_3d(id_update, u_cmpt, v_cmpt, MOM_dom, direction
 
 end subroutine pass_vector_complete_3d
 
+
+!> Fix the offload request on first registration; later registrations must agree.
+!! FMS1 accepts the flag for interface compatibility but does not offload exchanges.
+subroutine set_group_pass_offload(group, offload)
+  type(group_pass_type), intent(inout) :: group
+    !< Group whose policy is being registered.
+  logical, optional, intent(in) :: offload
+    !< Request offloaded exchange; no device exchange in FMS1.
+
+  if (present(offload)) then
+    if (group%policy_set) then
+      if (offload .neqv. group%offload) call MOM_error(FATAL, &
+          "MOM_domain_infra: create_group_pass received conflicting offload policies.")
+    endif
+    group%offload = offload
+  endif
+  group%policy_set = .true.
+end subroutine set_group_pass_offload
+
+
 !> create_var_group_pass_2d sets up a group of two-dimensional array halo updates.
 subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
-                                    halo, clock)
+                                    halo, clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -959,6 +992,8 @@ subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; accepted but not
+                                                    !! offloaded in FMS1. Inherited when omitted.
   ! Local variables
   integer :: dirflag
 
@@ -967,14 +1002,16 @@ subroutine create_var_group_pass_2d(group, array, MOM_dom, sideflag, position, &
   dirflag = To_All ! 60
   if (present(sideflag)) then ; if (sideflag > 0) dirflag = sideflag ; endif
 
-  if (mpp_group_update_initialized(group)) then
-    call mpp_reset_group_update_field(group,array)
+  call set_group_pass_offload(group, offload)
+
+  if (mpp_group_update_initialized(group%group)) then
+    call mpp_reset_group_update_field(group%group,array)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
-    call mpp_create_group_update(group, array, MOM_dom%mpp_domain, flags=dirflag, &
+    call mpp_create_group_update(group%group, array, MOM_dom%mpp_domain, flags=dirflag, &
                                  position=position, whalo=halo, ehalo=halo, &
                                  shalo=halo, nhalo=halo)
   else
-    call mpp_create_group_update(group, array, MOM_dom%mpp_domain, flags=dirflag, &
+    call mpp_create_group_update(group%group, array, MOM_dom%mpp_domain, flags=dirflag, &
                                  position=position)
   endif
 
@@ -984,7 +1021,7 @@ end subroutine create_var_group_pass_2d
 
 !> create_var_group_pass_3d sets up a group of three-dimensional array halo updates.
 subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, halo, &
-                                    clock)
+                                    clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1004,6 +1041,8 @@ subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, h
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; FMS1 remains host-only.
+
   ! Local variables
   integer :: dirflag
 
@@ -1012,14 +1051,16 @@ subroutine create_var_group_pass_3d(group, array, MOM_dom, sideflag, position, h
   dirflag = To_All ! 60
   if (present(sideflag)) then ; if (sideflag > 0) dirflag = sideflag ; endif
 
-  if (mpp_group_update_initialized(group)) then
-    call mpp_reset_group_update_field(group,array)
+  call set_group_pass_offload(group, offload)
+
+  if (mpp_group_update_initialized(group%group)) then
+    call mpp_reset_group_update_field(group%group,array)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
-    call mpp_create_group_update(group, array, MOM_dom%mpp_domain, flags=dirflag, &
+    call mpp_create_group_update(group%group, array, MOM_dom%mpp_domain, flags=dirflag, &
                                  position=position, whalo=halo, ehalo=halo, &
                                  shalo=halo, nhalo=halo)
   else
-    call mpp_create_group_update(group, array, MOM_dom%mpp_domain, flags=dirflag, &
+    call mpp_create_group_update(group%group, array, MOM_dom%mpp_domain, flags=dirflag, &
                                  position=position)
   endif
 
@@ -1029,7 +1070,7 @@ end subroutine create_var_group_pass_3d
 
 !> create_vector_group_pass_2d sets up a group of two-dimensional vector halo updates.
 subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction, stagger, halo, &
-                                       clock)
+                                       clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1056,6 +1097,7 @@ subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; FMS1 remains host-only.
   ! Local variables
   integer :: stagger_local
   integer :: dirflag
@@ -1068,14 +1110,16 @@ subroutine create_vector_group_pass_2d(group, u_cmpt, v_cmpt, MOM_dom, direction
   dirflag = To_All ! 60
   if (present(direction)) then ; if (direction > 0) dirflag = direction ; endif
 
-  if (mpp_group_update_initialized(group)) then
-    call mpp_reset_group_update_field(group,u_cmpt, v_cmpt)
+  call set_group_pass_offload(group, offload)
+
+  if (mpp_group_update_initialized(group%group)) then
+    call mpp_reset_group_update_field(group%group,u_cmpt, v_cmpt)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
-    call mpp_create_group_update(group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
+    call mpp_create_group_update(group%group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
             flags=dirflag, gridtype=stagger_local, whalo=halo, ehalo=halo, &
             shalo=halo, nhalo=halo)
   else
-    call mpp_create_group_update(group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
+    call mpp_create_group_update(group%group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
             flags=dirflag, gridtype=stagger_local)
   endif
 
@@ -1085,7 +1129,7 @@ end subroutine create_vector_group_pass_2d
 
 !> create_vector_group_pass_3d sets up a group of three-dimensional vector halo updates.
 subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction, stagger, halo, &
-                                       clock)
+                                       clock, offload)
   type(group_pass_type),  intent(inout) :: group    !< The data type that store information for
                                                     !! group update. This data will be used in
                                                     !! do_group_pass.
@@ -1112,6 +1156,7 @@ subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction
                                                     !! halo by default.
   integer,      optional, intent(in)    :: clock    !< The handle for a cpu time clock that should be
                                                     !! started then stopped to time this routine.
+  logical,      optional, intent(in)    :: offload  !< Request offloaded exchange; FMS1 remains host-only.
 
   ! Local variables
   integer :: stagger_local
@@ -1125,14 +1170,16 @@ subroutine create_vector_group_pass_3d(group, u_cmpt, v_cmpt, MOM_dom, direction
   dirflag = To_All ! 60
   if (present(direction)) then ; if (direction > 0) dirflag = direction ; endif
 
-  if (mpp_group_update_initialized(group)) then
-    call mpp_reset_group_update_field(group,u_cmpt, v_cmpt)
+  call set_group_pass_offload(group, offload)
+
+  if (mpp_group_update_initialized(group%group)) then
+    call mpp_reset_group_update_field(group%group,u_cmpt, v_cmpt)
   elseif (present(halo) .and. MOM_dom%thin_halo_updates) then
-    call mpp_create_group_update(group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
+    call mpp_create_group_update(group%group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
             flags=dirflag, gridtype=stagger_local, whalo=halo, ehalo=halo, &
             shalo=halo, nhalo=halo)
   else
-    call mpp_create_group_update(group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
+    call mpp_create_group_update(group%group, u_cmpt, v_cmpt, MOM_dom%mpp_domain, &
             flags=dirflag, gridtype=stagger_local)
   endif
 
@@ -1154,7 +1201,8 @@ subroutine do_group_pass(group, MOM_dom, clock)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
-  call mpp_do_group_update(group, MOM_dom%mpp_domain, d_type)
+  ! Compatibility interface only: FMS1 exchanges host data regardless of the stored policy.
+  call mpp_do_group_update(group%group, MOM_dom%mpp_domain, d_type)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_end(clock) ; endif
 
@@ -1175,7 +1223,7 @@ subroutine start_group_pass(group, MOM_dom, clock)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
-  call mpp_start_group_update(group, MOM_dom%mpp_domain, d_type)
+  call mpp_start_group_update(group%group, MOM_dom%mpp_domain, d_type)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_end(clock) ; endif
 
@@ -1195,7 +1243,7 @@ subroutine complete_group_pass(group, MOM_dom, clock)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_begin(clock) ; endif
 
-  call mpp_complete_group_update(group, MOM_dom%mpp_domain, d_type)
+  call mpp_complete_group_update(group%group, MOM_dom%mpp_domain, d_type)
 
   if (present(clock)) then ; if (clock>0) call cpu_clock_end(clock) ; endif
 

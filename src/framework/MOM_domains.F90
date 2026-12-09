@@ -8,7 +8,7 @@ module MOM_domains
 use MOM_coms_infra,       only : MOM_infra_init, MOM_infra_end
 use MOM_coms_infra,       only : PE_here, root_PE, num_PEs, broadcast
 use MOM_coms_infra,       only : sum_across_PEs, min_across_PEs, max_across_PEs
-use MOM_domain_infra,     only : MOM_domain_type, domain2D, domain1D, group_pass_type
+use MOM_domain_infra,     only : MOM_domain_type, domain2D, domain1D, group_pass_type, group_pass_offload_supported
 use MOM_domain_infra,     only : create_MOM_domain, clone_MOM_domain, deallocate_MOM_domain
 use MOM_domain_infra,     only : get_domain_extent, get_domain_components, same_domain
 use MOM_domain_infra,     only : compute_block_extent, get_global_shape
@@ -48,6 +48,7 @@ public :: pass_var, pass_vector, fill_symmetric_edges, broadcast
 !  Non-blocking communication routines
 public :: pass_var_start, pass_var_complete, pass_vector_start, pass_vector_complete
 !  Multi-variable group communication routines and type
+public :: group_pass_offload_supported
 public :: create_group_pass, do_group_pass, group_pass_type, start_group_pass, complete_group_pass
 !  Global reduction routines
 public :: sum_across_PEs, min_across_PEs, max_across_PEs

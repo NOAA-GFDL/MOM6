@@ -76,10 +76,12 @@ use MOM_boundary_update, only : update_OBC_data, update_OBC_CS
 use MOM_barotropic, only : barotropic_CS
 use MOM_continuity, only : continuity, continuity_init, continuity_CS, continuity_stencil
 use MOM_CoriolisAdv, only : CorAdCalc, CoriolisAdv_init, CoriolisAdv_CS, CoriolisAdv_stencil
+use MOM_CoriolisAdv, only : CoriolisAdv_end
 use MOM_debugging, only : check_redundant
 use MOM_grid, only : ocean_grid_type
 use MOM_hor_index, only : hor_index_type
 use MOM_hor_visc, only : horizontal_viscosity, hor_visc_init, hor_visc_CS
+use MOM_hor_visc, only : hor_visc_end
 use MOM_interface_heights, only : thickness_to_dz
 use MOM_lateral_mixing_coeffs, only : VarMix_CS
 use MOM_MEKE_types, only : MEKE_type
@@ -87,6 +89,7 @@ use MOM_open_boundary, only : ocean_OBC_type
 use MOM_open_boundary, only : radiation_open_bdry_conds
 use MOM_open_boundary, only : open_boundary_zero_normal_flow
 use MOM_PressureForce, only : PressureForce, PressureForce_init, PressureForce_CS
+use MOM_PressureForce, only : PressureForce_end
 use MOM_set_visc, only : set_viscous_ML, set_visc_CS
 use MOM_self_attr_load, only : SAL_init, SAL_end, SAL_CS
 use MOM_stochastics,   only : stochastic_CS
@@ -155,9 +158,9 @@ type, public :: MOM_dyn_unsplit_RK2_CS ; private
   !> A pointer to the continuity control structure
   type(continuity_CS) :: continuity_CSp
   !> The CoriolisAdv control structure
-  type(CoriolisAdv_CS) :: CoriolisAdv
+  type(CoriolisAdv_CS), allocatable :: CoriolisAdv
   !> A pointer to the PressureForce control structure
-  type(PressureForce_CS) :: PressureForce_CSp
+  type(PressureForce_CS), allocatable :: PressureForce_CSp
   !> A pointer to the vertvisc control structure
   type(vertvisc_CS), pointer :: vertvisc_CSp => NULL()
   !> A pointer to the set_visc control structure
@@ -260,9 +263,16 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
   dt_pred = dt * CS%BE
   cor_stencil = CoriolisAdv_stencil(CS%CoriolisAdv)
 
-  h_av(:,:,:) = 0 ; hp(:,:,:) = 0
-  up(:,:,:) = 0
-  vp(:,:,:) = 0
+  !$omp target data map(alloc: h_av, hp, up, vp, dz)
+  do concurrent (k=1:nz, j=G%jsd:G%jed, i=G%isd:G%ied)
+    h_av(i,j,k) = 0 ; hp(i,j,k) = 0
+  enddo
+  do concurrent (k=1:nz, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
+    up(I,j,k) = 0
+  enddo
+  do concurrent (k=1:nz, J=G%JsdB:G%JedB, i=G%isd:G%ied)
+    vp(i,J,k) = 0
+  enddo
 
   dyn_p_surf = associated(p_surf_begin) .and. associated(p_surf_end)
   if (dyn_p_surf) then
@@ -275,6 +285,7 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
 ! all of the fields except h.  h is stepped separately.
 
   if (CS%debug) then
+    !$omp target update from(u_in, v_in, h_in, uh, vh)
     call MOM_state_chksum("Start Predictor ", u_in, v_in, h_in, uh, vh, G, GV, US)
   endif
 
@@ -285,7 +296,9 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
                             G, GV, US, CS%hor_visc, tv, dt, STOCH=STOCH)
   call cpu_clock_end(id_clock_horvisc)
   call disable_averaging(CS%diag)
+  !$omp target update from(CS%diffu, CS%diffv)
   call pass_vector(CS%diffu, CS%diffv, G%Domain, clock=id_clock_pass)
+  !$omp target update to(CS%diffu, CS%diffv)
 
 ! This continuity step is solely for the Coroilis terms, specifically in the
 ! denominator of PV and in the mass transport or PV.
@@ -296,17 +309,21 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
   ! and could/should be optimized out. -AJA
   call continuity(u_in, v_in, h_in, hp, uh, vh, dt_pred, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
   call cpu_clock_end(id_clock_continuity)
+  !$omp target update from(hp, uh, vh)
   call pass_var(hp, G%Domain, halo=cor_stencil, clock=id_clock_pass)
   call pass_vector(uh, vh, G%Domain, halo=cor_stencil, clock=id_clock_pass)
   if (cor_stencil > 2) then
+    !$omp target update from(u_in, v_in)
     call pass_vector(u_in, v_in, G%Domain, halo=cor_stencil, clock=id_clock_pass)
+    !$omp target update to(u_in, v_in)
   endif
+  !$omp target update to(hp, uh, vh)
 
 ! h_av = (h + hp)/2  (used in PV denominator)
   call cpu_clock_begin(id_clock_mom_update)
-  do k=1,nz ; do j=js-cor_stencil,je+cor_stencil ; do i=is-cor_stencil,ie+cor_stencil
+  do concurrent (k=1:nz, j=js-cor_stencil:je+cor_stencil, i=is-cor_stencil:ie+cor_stencil)
     h_av(i,j,k) = (h_in(i,j,k) + hp(i,j,k)) * 0.5
-  enddo ; enddo ; enddo
+  enddo
   call cpu_clock_end(id_clock_mom_update)
 
 ! CAu = -(f+zeta)/h_av vh + d/dx KE  (function of u[n-1] and uh[n-1])
@@ -322,6 +339,7 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
   enddo ; enddo ; endif
   call PressureForce(h_in, tv, CS%PFu, CS%PFv, G, GV, US, CS%PressureForce_CSp, CS%ALE_CSp, CS%ADp, p_surf)
   call cpu_clock_end(id_clock_pres)
+  !$omp target update from(CS%PFu, CS%PFv, CS%CAu, CS%CAv)
   call pass_vector(CS%PFu, CS%PFv, G%Domain, clock=id_clock_pass)
   call pass_vector(CS%CAu, CS%CAv, G%Domain, clock=id_clock_pass)
 
@@ -332,18 +350,20 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
     call open_boundary_zero_normal_flow(CS%OBC, G, GV, CS%PFu, CS%PFv)
     call open_boundary_zero_normal_flow(CS%OBC, G, GV, CS%CAu, CS%CAv)
     call open_boundary_zero_normal_flow(CS%OBC, G, GV, CS%diffu, CS%diffv)
+    !$omp target update to(CS%diffu, CS%diffv)
   endif
+  !$omp target update to(CS%PFu, CS%PFv, CS%CAu, CS%CAv)
 
 ! up+[n-1/2] = u[n-1] + dt_pred * (PFu + CAu)
   call cpu_clock_begin(id_clock_mom_update)
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
     up(I,j,k) = G%mask2dCu(I,j) * (u_in(I,j,k) + dt_pred * &
                    ((CS%PFu(I,j,k) + CS%CAu(I,j,k)) + CS%diffu(I,j,k)))
-  enddo ; enddo ; enddo
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
     vp(i,J,k) = G%mask2dCv(i,J) * (v_in(i,J,k) + dt_pred * &
                    ((CS%PFv(i,J,k) + CS%CAv(i,J,k)) + CS%diffv(i,J,k)))
-  enddo ; enddo ; enddo
+  enddo
   call cpu_clock_end(id_clock_mom_update)
 
   if (CS%debug) &
@@ -357,28 +377,34 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
   call set_viscous_ML(u_in, v_in, h_av, tv, forces, visc, dt_visc, G, GV, US, CS%set_visc_CSp)
   call disable_averaging(CS%diag)
 
-  call thickness_to_dz(h_av, tv, dz, G, GV, US, halo_size=1)
+  call thickness_to_dz(h_av, tv, dz, G, GV, US, halo_size=1, offload=.true.)
   call vertvisc_coef(up, vp, h_av, dz, forces, visc, tv, dt_pred, G, GV, US, CS%vertvisc_CSp, CS%OBC, VarMix)
   call vertvisc(up, vp, h_av, forces, visc, dt_pred, CS%OBC, CS%ADp, CS%CDp, &
                 G, GV, US, CS%vertvisc_CSp)
   call cpu_clock_end(id_clock_vertvisc)
+  !$omp target update from(up, vp)
   call pass_vector(up, vp, G%Domain, clock=id_clock_pass)
+  !$omp target update to(up, vp)
 
 ! uh = up[n-1/2] * h[n-1/2]
 ! h_av = h + dt div . uh
   call cpu_clock_begin(id_clock_continuity)
   call continuity(up, vp, h_in, hp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
   call cpu_clock_end(id_clock_continuity)
+  !$omp target update from(hp, uh, vh)
   call pass_var(hp, G%Domain, clock=id_clock_pass)
   call pass_vector(uh, vh, G%Domain, clock=id_clock_pass)
+  !$omp target update to(hp, uh, vh)
 
 ! h_av <- (h + hp)/2   (centered at n-1/2)
-  do k=1,nz ; do j=js-cor_stencil,je+cor_stencil ; do i=is-cor_stencil,ie+cor_stencil
+  do concurrent (k=1:nz, j=js-cor_stencil:je+cor_stencil, i=is-cor_stencil:ie+cor_stencil)
     h_av(i,j,k) = (h_in(i,j,k) + hp(i,j,k)) * 0.5
-  enddo ; enddo ; enddo
+  enddo
 
-  if (CS%debug) &
+  if (CS%debug) then
+    !$omp target update from(h_av)
     call MOM_state_chksum("Predictor 1", up, vp, h_av, uh, vh, G, GV, US)
+  endif
 
 ! CAu = -(f+zeta(up))/h_av vh + d/dx KE(up)  (function of up[n-1/2], h[n-1/2])
   call cpu_clock_begin(id_clock_Cor)
@@ -386,30 +412,32 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
                  G, GV, US, CS%CoriolisAdv, pbv)
   call cpu_clock_end(id_clock_Cor)
   if (associated(CS%OBC)) then
+    !$omp target update from(CS%CAu, CS%CAv)
     call open_boundary_zero_normal_flow(CS%OBC, G, GV, CS%CAu, CS%CAv)
+    !$omp target update to(CS%CAu, CS%CAv)
   endif
 
 ! call enable_averages(dt, Time_local, CS%diag)  ?????????????????????/
 
 ! up* = u[n] + (1+gamma) * dt * ( PFu + CAu )  Extrapolated for damping
 ! u*[n+1] = u[n] + dt * ( PFu + CAu )
-  do k=1,nz ; do j=js,je ; do I=Isq,Ieq
+  do concurrent (k=1:nz, j=js:je, I=Isq:Ieq)
     up(I,j,k) = G%mask2dCu(I,j) * (u_in(I,j,k) + dt * (1.+CS%begw) * &
             ((CS%PFu(I,j,k) + CS%CAu(I,j,k)) + CS%diffu(I,j,k)))
     u_in(I,j,k) = G%mask2dCu(I,j) * (u_in(I,j,k) +  dt * &
             ((CS%PFu(I,j,k) + CS%CAu(I,j,k)) + CS%diffu(I,j,k)))
-  enddo ; enddo ; enddo
-  do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
+  enddo
+  do concurrent (k=1:nz, J=Jsq:Jeq, i=is:ie)
     vp(i,J,k) = G%mask2dCv(i,J) * (v_in(i,J,k) + dt * (1.+CS%begw) * &
             ((CS%PFv(i,J,k) + CS%CAv(i,J,k)) + CS%diffv(i,J,k)))
     v_in(i,J,k) = G%mask2dCv(i,J) * (v_in(i,J,k) + dt * &
             ((CS%PFv(i,J,k) + CS%CAv(i,J,k)) + CS%diffv(i,J,k)))
-  enddo ; enddo ; enddo
+  enddo
 
 ! up[n] <- up* + dt d/dz visc d/dz up
 ! u[n] <- u*[n] + dt d/dz visc d/dz u[n]
   call cpu_clock_begin(id_clock_vertvisc)
-  call thickness_to_dz(h_av, tv, dz, G, GV, US, halo_size=1)
+  call thickness_to_dz(h_av, tv, dz, G, GV, US, halo_size=1, offload=.true.)
   call vertvisc_coef(up, vp, h_av, dz, forces, visc, tv, dt, G, GV, US, CS%vertvisc_CSp, CS%OBC, VarMix)
   call vertvisc(up, vp, h_av, forces, visc, dt, CS%OBC, CS%ADp, CS%CDp, &
                 G, GV, US, CS%vertvisc_CSp, CS%taux_bot, CS%tauy_bot)
@@ -417,41 +445,50 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
   call vertvisc(u_in, v_in, h_av, forces, visc, dt, CS%OBC, CS%ADp, CS%CDp,&
                 G, GV, US, CS%vertvisc_CSp, CS%taux_bot, CS%tauy_bot)
   call cpu_clock_end(id_clock_vertvisc)
+  !$omp target update from(up, vp, u_in, v_in)
   call pass_vector(up, vp, G%Domain, clock=id_clock_pass)
   call pass_vector(u_in, v_in, G%Domain, clock=id_clock_pass)
+  !$omp target update to(up, vp, u_in, v_in)
 
 ! uh = up[n] * h[n]  (up[n] might be extrapolated to damp GWs)
 ! h[n+1] = h[n] + dt div . uh
   call cpu_clock_begin(id_clock_continuity)
   call continuity(up, vp, h_in, h_in, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
   call cpu_clock_end(id_clock_continuity)
+  !$omp target update from(h_in, uh, vh)
   call pass_var(h_in, G%Domain, clock=id_clock_pass)
   call pass_vector(uh, vh, G%Domain, clock=id_clock_pass)
+  !$omp target update to(h_in, uh, vh)
 
 ! Accumulate mass flux for tracer transport
-  do k=1,nz
-    do j=js-2,je+2 ; do I=Isq-2,Ieq+2
+  do concurrent (k=1:nz, j=js-2:je+2, I=Isq-2:Ieq+2)
       uhtr(I,j,k) = uhtr(I,j,k) + dt*uh(I,j,k)
-    enddo ; enddo
-    do J=Jsq-2,Jeq+2 ; do i=is-2,ie+2
+  enddo
+  do concurrent (k=1:nz, J=Jsq-2:Jeq+2, i=is-2:ie+2)
       vhtr(i,J,k) = vhtr(i,J,k) + dt*vh(i,J,k)
-    enddo ; enddo
   enddo
 
   if (CS%debug) then
+    !$omp target update from(CS%PFu, CS%PFv, CS%CAu, CS%CAv, CS%diffu, CS%diffv)
     call MOM_state_chksum("Corrector", u_in, v_in, h_in, uh, vh, G, GV, US)
     call MOM_accel_chksum("Corrector accel", CS%CAu, CS%CAv, CS%PFu, CS%PFv, &
                           CS%diffu, CS%diffv, G, GV, US)
   endif
 
   if (GV%Boussinesq) then
-    do j=js,je ; do i=is,ie ; eta_av(i,j) = -GV%Z_to_H*G%bathyT(i,j) ; enddo ; enddo
+    do concurrent (j=js:je, i=is:ie)
+      eta_av(i,j) = -GV%Z_to_H*G%bathyT(i,j)
+    enddo
   else
-    do j=js,je ; do i=is,ie ; eta_av(i,j) = 0.0 ; enddo ; enddo
+    do concurrent (j=js:je, i=is:ie)
+      eta_av(i,j) = 0.0
+    enddo
   endif
-  do k=1,nz ; do j=js,je ; do i=is,ie
+  do concurrent (j=js:je, i=is:ie)
+    do k=1,nz
     eta_av(i,j) = eta_av(i,j) + h_av(i,j,k)
-  enddo ; enddo ; enddo
+    enddo
+  enddo
 
   if (dyn_p_surf) deallocate(p_surf)
 
@@ -483,7 +520,7 @@ subroutine step_MOM_dyn_unsplit_RK2(u_in, v_in, h_in, tv, visc, Time_local, dt, 
     call post_data(CS%id_veffA, veffA, CS%diag)
   endif
 
-
+  !$omp end target data
 end subroutine step_MOM_dyn_unsplit_RK2
 
 ! =============================================================================
@@ -517,6 +554,7 @@ subroutine register_restarts_dyn_unsplit_RK2(HI, GV, param_file, CS)
     return
   endif
   allocate(CS)
+  !$omp target enter data map(alloc: CS)
 
   ALLOC_(CS%diffu(IsdB:IedB,jsd:jed,nz)) ; CS%diffu(:,:,:) = 0.0
   ALLOC_(CS%diffv(isd:ied,JsdB:JedB,nz)) ; CS%diffv(:,:,:) = 0.0
@@ -524,6 +562,7 @@ subroutine register_restarts_dyn_unsplit_RK2(HI, GV, param_file, CS)
   ALLOC_(CS%CAv(isd:ied,JsdB:JedB,nz)) ; CS%CAv(:,:,:) = 0.0
   ALLOC_(CS%PFu(IsdB:IedB,jsd:jed,nz)) ; CS%PFu(:,:,:) = 0.0
   ALLOC_(CS%PFv(isd:ied,JsdB:JedB,nz)) ; CS%PFv(:,:,:) = 0.0
+  !$omp target enter data map(to: CS%CAu, CS%CAv, CS%PFu, CS%PFv, CS%diffu, CS%diffv)
 
   thickness_units = get_thickness_units(GV)
   flux_units = get_flux_units(GV)
@@ -641,6 +680,7 @@ subroutine initialize_dyn_unsplit_RK2(u, v, h, tv, Time, G, GV, US, param_file, 
 
   allocate(CS%taux_bot(IsdB:IedB,jsd:jed), source=0.0)
   allocate(CS%tauy_bot(isd:ied,JsdB:JedB), source=0.0)
+  !$omp target enter data map(to: CS%taux_bot, CS%tauy_bot)
 
   MIS%diffu => CS%diffu ; MIS%diffv => CS%diffv
   MIS%PFu => CS%PFu ; MIS%PFv => CS%PFv
@@ -653,12 +693,17 @@ subroutine initialize_dyn_unsplit_RK2(u, v, h, tv, Time, G, GV, US, param_file, 
 
   call continuity_init(Time, G, GV, US, param_file, diag, CS%continuity_CSp, CS%OBC)
   cont_stencil = continuity_stencil(CS%continuity_CSp)
+  allocate(CS%CoriolisAdv)
+  !$omp target enter data map(alloc: CS%CoriolisAdv)
   call CoriolisAdv_init(Time, G, GV, US, param_file, diag, CS%ADp, CS%CoriolisAdv)
   dyn_h_stencil = max(cont_stencil, CoriolisAdv_stencil(CS%CoriolisAdv))
   if (CS%calculate_SAL) call SAL_init(h, tv, G, GV, US, param_file, CS%SAL_CSp)
   if (CS%use_tides) call tidal_forcing_init(Time, G, US, param_file, CS%tides_CSp)
+  allocate(CS%PressureForce_CSp)
+  !$omp target enter data map(alloc: CS%PressureForce_CSp)
   call PressureForce_init(Time, G, GV, US, param_file, diag, CS%PressureForce_CSp, CS%ADp, &
                           CS%SAL_CSp, CS%tides_CSp)
+  !$omp target enter data map(alloc: CS%hor_visc)
   call hor_visc_init(Time, G, GV, US, param_file, diag, CS%hor_visc)
   call vertvisc_init(MIS, Time, G, GV, US, param_file, diag, CS%ADp, dirs, &
                      ntrunc, CS%vertvisc_CSp)
@@ -698,6 +743,7 @@ subroutine initialize_dyn_unsplit_RK2(u, v, h, tv, Time, G, GV, US, param_file, 
   id_clock_pass = cpu_clock_id('(Ocean message passing)', grain=CLOCK_MODULE)
   id_clock_pass_init = cpu_clock_id('(Ocean init message passing)', grain=CLOCK_ROUTINE)
 
+  !$omp target update to(CS%begw)
 end subroutine initialize_dyn_unsplit_RK2
 
 !> Clean up and deallocate memory associated with the dyn_unsplit_RK2 module.
@@ -705,6 +751,17 @@ subroutine end_dyn_unsplit_RK2(CS)
   type(MOM_dyn_unsplit_RK2_CS), pointer :: CS !< dyn_unsplit_RK2 control structure that
                                               !! will be deallocated in this subroutine.
 
+  call PressureForce_end(CS%PressureForce_CSp)
+  !$omp target exit data map(delete: CS%PressureForce_CSp)
+  deallocate(CS%PressureForce_CSp)
+  call CoriolisAdv_end(CS%CoriolisAdv)
+  !$omp target exit data map(delete: CS%CoriolisAdv)
+  deallocate(CS%CoriolisAdv)
+  call hor_visc_end(CS%hor_visc)
+  !$omp target exit data map(delete: CS%hor_visc)
+  !$omp target exit data map(release: CS%CAu, CS%CAv, CS%PFu, CS%PFv, CS%diffu, CS%diffv)
+  !$omp target exit data map(release: CS%taux_bot, CS%tauy_bot)
+  deallocate(CS%taux_bot, CS%tauy_bot)
   DEALLOC_(CS%diffu) ; DEALLOC_(CS%diffv)
   DEALLOC_(CS%CAu)   ; DEALLOC_(CS%CAv)
   DEALLOC_(CS%PFu)   ; DEALLOC_(CS%PFv)
@@ -712,6 +769,7 @@ subroutine end_dyn_unsplit_RK2(CS)
   if (CS%calculate_SAL) call SAL_end(CS%SAL_CSp)
   if (CS%use_tides) call tidal_forcing_end(CS%tides_CSp)
 
+  !$omp target exit data map(delete: CS)
   deallocate(CS)
 end subroutine end_dyn_unsplit_RK2
 

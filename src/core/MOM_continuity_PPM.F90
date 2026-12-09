@@ -5,6 +5,8 @@
 !> Solve the layer continuity equation using the PPM method for layer fluxes.
 module MOM_continuity_PPM
 
+#include "do_concurrent_compat.h"
+
 use MOM_cpu_clock, only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
 use MOM_diag_mediator, only : time_type, diag_ctrl
 use MOM_error_handler, only : MOM_error, FATAL, WARNING, is_root_pe
@@ -182,9 +184,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     njj = CS%njblock
     if (CS%njblock == 0) njj = LB%jeh - LB%jsh + 1
 
+    !$omp target data map(alloc: h_W, h_E)
     call zonal_edge_thickness(hin, h_W, h_E, G, GV, US, CS, OBC, LB)
     call zonal_mass_flux(u, hin, h_W, h_E, uh, dt, G, GV, US, CS, OBC, pbv%por_face_areaU, &
                          nIIB, njj, LB, uhbt, visc_rem_u, u_cor, BT_cont, du_cor)
+    !$omp end target data
     call continuity_zonal_convergence(h, uh, dt, G, GV, LB, hin)
 
     !  Now advect meridionally, using the updated thicknesses to determine the fluxes.
@@ -195,9 +199,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     nJJB = CS%njblock
     if (CS%njblock == 0) nJJB = LB%jeh - LB%jsh + 2
 
+    !$omp target data map(alloc: h_S, h_N)
     call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC, LB)
     call meridional_mass_flux(v, h, h_S, h_N, vh, dt, G, GV, US, CS, OBC, pbv%por_face_areaV, &
                               nii, nJJB, LB, vhbt, visc_rem_v, v_cor, BT_cont, dv_cor)
+    !$omp end target data
     call continuity_merdional_convergence(h, vh, dt, G, GV, LB, hmin=h_min)
 
   else  ! .not. x_first
@@ -210,9 +216,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     nJJB = CS%njblock
     if (CS%njblock == 0) nJJB = LB%jeh - LB%jsh + 2
 
+    !$omp target data map(alloc: h_S, h_N)
     call meridional_edge_thickness(hin, h_S, h_N, G, GV, US, CS, OBC, LB)
     call meridional_mass_flux(v, hin, h_S, h_N, vh, dt, G, GV, US, CS, OBC, pbv%por_face_areaV, &
                               nii, nJJB, LB, vhbt, visc_rem_v, v_cor, BT_cont, dv_cor)
+    !$omp end target data
     call continuity_merdional_convergence(h, vh, dt, G, GV, LB, hin)
 
     !  Now advect zonally, using the updated thicknesses to determine the fluxes.
@@ -223,9 +231,11 @@ subroutine continuity_PPM(u, v, hin, h, uh, vh, dt, G, GV, US, CS, OBC, pbv, uhb
     njj = CS%njblock
     if (CS%njblock == 0) njj = LB%jeh - LB%jsh + 1
 
+    !$omp target data map(alloc: h_W, h_E)
     call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC, LB)
     call zonal_mass_flux(u, h, h_W, h_E, uh, dt, G, GV, US, CS, OBC, pbv%por_face_areaU, &
                          nIIB, njj, LB, uhbt, visc_rem_u, u_cor, BT_cont, du_cor)
+    !$omp end target data
     call continuity_zonal_convergence(h, uh, dt, G, GV, LB, hmin=h_min)
   endif
 end subroutine continuity_PPM
@@ -265,6 +275,7 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
   integer :: njj, nJJB
     ! j block size for center and face aligned blocks
 
+  !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
 
   nIIB = CS%niblock
@@ -274,7 +285,9 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
 
   call zonal_mass_flux(u, h, h_W, h_E, uh, dt, G, GV, US, CS, OBC, &
       pbv%por_face_areaU, nIIB=nIIB, njj=njj)
+  !$omp end target data
 
+  !$omp target data map(alloc: h_S, h_N)
   call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC)
 
   nii = CS%niblock
@@ -285,6 +298,7 @@ subroutine continuity_3d_fluxes(u, v, h, uh, vh, dt, G, GV, US, CS, OBC, pbv)
   call meridional_mass_flux(v, h, h_S, h_N, vh, dt, G, GV, US, CS, OBC, &
       pbv%por_face_areaV, nii=nii, nJJB=nJJB)
 
+  !$omp end target data
 end subroutine continuity_3d_fluxes
 
 !> Find the vertical sum of the thickness fluxes from the continuity solver without actually
@@ -318,11 +332,15 @@ subroutine continuity_2d_fluxes(u, v, h, uhbt, vhbt, dt, G, GV, US, CS, OBC, pbv
   real :: h_S(SZI_(G),SZJ_(G),SZK_(GV)) ! South edge thicknesses in the meridional PPM reconstruction [H ~> m or kg m-2]
   real :: h_N(SZI_(G),SZJ_(G),SZK_(GV)) ! North edge thicknesses in the meridional PPM reconstruction [H ~> m or kg m-2]
 
+  !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
   call zonal_BT_mass_flux(u, h, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, pbv%por_face_areaU)
+  !$omp end target data
 
+  !$omp target data map(alloc: h_S, h_N)
   call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC)
   call meridional_BT_mass_flux(v, h, h_S, h_N, vhbt, dt, G, GV, US, CS, OBC, pbv%por_face_areaV)
+  !$omp end target data
 
 end subroutine continuity_2d_fluxes
 
@@ -386,12 +404,19 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
     ! i block size for center and face aligned blocks
   integer :: njj, nJJB
     ! j block size for center and face aligned blocks
+  integer :: i, j, k ! Grid indices for the private velocity snapshots.
 
   ! It might not be necessary to separate the input velocity array from the adjusted velocities,
   ! but it seems safer to do so, even if it might be less efficient.
-  u_in(:,:,:) = u(:,:,:)
-  v_in(:,:,:) = v(:,:,:)
+  !$omp target data map(alloc: u_in, v_in, uh, vh)
+  do concurrent (k=1:GV%ke, j=G%jsd:G%jed, I=G%IsdB:G%IedB)
+    u_in(I,j,k) = u(I,j,k)
+  enddo
 
+  do concurrent (k=1:GV%ke, J=G%JsdB:G%JedB, i=G%isd:G%ied)
+    v_in(i,J,k) = v(i,J,k)
+  enddo
+  !$omp target data map(alloc: h_W, h_E)
   call zonal_edge_thickness(h, h_W, h_E, G, GV, US, CS, OBC)
 
   nIIB = CS%niblock
@@ -402,7 +427,9 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
   call zonal_mass_flux(u_in, h, h_W, h_E, uh, dt, G, GV, US, CS, OBC, &
                        pbv%por_face_areaU, nIIB, njj, &
                        uhbt=uhbt, visc_rem_u=visc_rem_u, u_cor=u)
+  !$omp end target data
 
+  !$omp target data map(alloc: h_S, h_N)
   call meridional_edge_thickness(h, h_S, h_N, G, GV, US, CS, OBC)
 
   nii = CS%niblock
@@ -414,6 +441,8 @@ subroutine continuity_adjust_vel(u, v, h, dt, G, GV, US, CS, OBC, pbv, uhbt, vhb
                             pbv%por_face_areaV, nii, nJJB, &
                             vhbt=vhbt, visc_rem_v=visc_rem_v, v_cor=v)
 
+  !$omp end target data
+  !$omp end target data
 end subroutine continuity_adjust_vel
 
 
@@ -442,13 +471,13 @@ subroutine continuity_zonal_convergence(h, uh, dt, G, GV, LB, hin, hmin)
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
 
   if (present(hin)) then
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( hin(i,j,k) - dt * G%IareaT(i,j) * (uh(I,j,k) - uh(I-1,j,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
   else
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( h(i,j,k) - dt * G%IareaT(i,j) * (uh(I,j,k) - uh(I-1,j,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   call cpu_clock_end(id_clock_update)
@@ -480,13 +509,13 @@ subroutine continuity_merdional_convergence(h, vh, dt, G, GV, LB, hin, hmin)
   h_min = 0.0 ; if (present(hmin)) h_min = hmin
 
   if (present(hin)) then
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( hin(i,j,k) - dt * G%IareaT(i,j) * (vh(i,J,k) - vh(i,J-1,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
   else
-    do k=1,nz ; do j=jsh,jeh ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish:ieh)
       h(i,j,k) = max( h(i,j,k) - dt * G%IareaT(i,j) * (vh(i,J,k) - vh(i,J-1,k)), h_min )
-    enddo ; enddo ; enddo
+    enddo
   endif
 
   call cpu_clock_end(id_clock_update)
@@ -526,9 +555,9 @@ subroutine zonal_edge_thickness(h_in, h_W, h_E, G, GV, US, CS, OBC, LB_in)
   if (nkblock == 0) nkblock = nz
 
   if (CS%upwind_1st) then
-    do k=1,nz ; do j=jsh,jeh ; do i=ish-1,ieh+1
+    do concurrent (k=1:nz, j=jsh:jeh, i=ish-1:ieh+1)
       h_W(i,j,k) = h_in(i,j,k) ; h_E(i,j,k) = h_in(i,j,k)
-    enddo ; enddo ; enddo
+    enddo
   else
     call PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkblock, &
         2.0*GV%Angstrom_H, CS%monotonic, CS%simple_2nd, OBC)
@@ -571,9 +600,9 @@ subroutine meridional_edge_thickness(h_in, h_S, h_N, G, GV, US, CS, OBC, LB_in)
   if (nkblock == 0) nkblock = nz
 
   if (CS%upwind_1st) then
-    do k=1,nz ; do j=jsh-1,jeh+1 ; do i=ish,ieh
+    do concurrent (k=1:nz, j=jsh-1:jeh+1, i=ish:ieh)
       h_S(i,j,k) = h_in(i,j,k) ; h_N(i,j,k) = h_in(i,j,k)
-    enddo ; enddo ; enddo
+    enddo
   else
     call PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkblock, &
         2.0*GV%Angstrom_H, CS%monotonic, CS%simple_2nd, OBC)
@@ -656,6 +685,8 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
   real :: I_dt    ! 1.0 / dt [T-1 ~> s-1].
   real :: du_lim  ! The velocity change that give a relative CFL of 1 [L T-1 ~> m s-1].
   real :: dx_E, dx_W ! Effective x-grid spacings to the east and west [L ~> m].
+  real :: h_marg_min ! Negligible floor on marginal face thickness [H ~> m or kg m-2].
+  logical :: vol_CFL ! Use open face lengths and cell areas to estimate CFL numbers.
   type(cont_loop_bounds_type) :: LB
   integer :: i, j, k, ish, ieh, jsh, jeh, n, nz, II, jj
   integer :: l_seg ! The OBC segment number
@@ -680,10 +711,12 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     local_open_BC = OBC%open_u_BCs_exist_globally
   endif ; endif
 
+  !$omp target update from(u, h_in, h_W, h_E) if (local_open_BC .or. local_specified_BC)
+
   if (present(du_cor)) then
-    do j=G%jsd,G%jed ; do I=G%IsdB,G%IedB
+    do concurrent (j=G%jsd:G%jed, I=G%IsdB:G%IedB)
       du_cor(I,j) = 0.0
-    enddo ; enddo
+    enddo
   endif
 
   if (present(LB_in)) then
@@ -697,11 +730,8 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
   I_dt = 1.0 / dt
   if (CS%aggress_adjust) CFL_dt = I_dt
 
-  if (.not.use_visc_rem) then
-    do k=1,nz ; do jj=1,njj ; do II=1,nIIB
-      visc_rem(II,jj,k) = 1.0
-    enddo ; enddo ; enddo
-  endif
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
+  !$omp target data map(to: vol_CFL, h_marg_min, dt)
 
   do jsb=jsh,jeh,njj ; do IsbB=ish-1,ieh,nIIB
     IebB = min(IsbB + nIIB - 1, ieh)
@@ -709,36 +739,32 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     IIe = IebB - IsbB + 1
     jje = jeb - jsb + 1
 
-    do jj=1,jje ; do II=1,IIe
-      do_ij(II,jj) = .true.
-    enddo ; enddo
-
     ! Set uh and duhdu.
+    !$omp target data map(alloc: uh_b, duhdu, visc_rem)
+    do concurrent (k=1:nz, jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
+      I = IsbB + II - 1
+      j = jsb + jj - 1
+      visc_rem(II,jj,k) = 1.0
+      if (use_visc_rem) visc_rem(II,jj,k) = visc_rem_u(I,j,k)
+
+      call flux_elem(u(I,j,k), h_in(i,j,k), h_in(i+1,j,k), &
+          h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
+          uh_b(II,jj,k), duhdu(II,jj,k), visc_rem(II,jj,k), G%dy_Cu(I,j), &
+          G%IareaT(i,j), G%IareaT(i+1,j), G%IdxT(i,j), G%IdxT(i+1,j), dt, &
+          vol_CFL, por_face_areaU(I,j,k), h_marg_min)
+    enddo
+    !$omp target update from(uh_b, duhdu, visc_rem) if (local_open_BC .or. local_specified_BC)
     do k=1,nz
-      if (use_visc_rem) then
+      if (local_open_BC) then
         do jj=1,jje ; do II=1,IIe
           I = IsbB + II - 1
           j = jsb + jj - 1
-          visc_rem(II,jj,k) = visc_rem_u(I,j,k)
-        enddo ; enddo
-      endif
-
-      do jj=1,jje ; do II=1,IIe
-        I = IsbB + II - 1
-        j = jsb + jj - 1
-
-        call flux_elem(u(I,j,k), h_in(i,j,k), h_in(i+1,j,k), &
-            h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
-            uh_b(II,jj,k), duhdu(II,jj,k), visc_rem(II,jj,k), G%dy_Cu(I,j), &
-            G%IareaT(i,j), G%IareaT(i+1,j), G%IdxT(i,j), G%IdxT(i+1,j), dt, &
-            CS%vol_CFL, por_face_areaU(I,j,k), CS%h_marg_min)
-
-        if (local_open_BC) &
           call flux_elem_OBC(u(I,j,k), h_in(i,j,k), h_in(i+1,j,k), &
               uh_b(II,jj,k), duhdu(II,jj,k), visc_rem(II,jj,k), &
               por_face_areaU(I,j,k), G%dy_Cu(I,j), OBC, OBC%segnum_u(I,j), &
               CS%h_marg_min)
-      enddo ; enddo
+        enddo ; enddo
+      endif
 
       if (local_specified_BC) then
         do jj=1,jje ; do II=1,IIe
@@ -754,125 +780,138 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
       endif
     enddo
 
+    !$omp target update to(uh_b) if (local_open_BC .or. local_specified_BC)
     if (present(uhbt) .or. set_BT_cont) then
+      !$omp target update to(duhdu) if (local_open_BC .or. local_specified_BC)
+      !$omp target data map(alloc: visc_rem_max, du_max_CFL, du_min_CFL, uh_tot_0, duhdu_tot_0, do_ij)
       if (use_visc_rem .and. CS%use_visc_rem_max) then
-        do jj=1,jje ; do II=1,IIe
-          visc_rem_max(II,jj) = 0.0
-        enddo ; enddo
-
-        do k=1,nz ; do jj=1,jje ; do II=1,IIe
-          visc_rem_max(II,jj) = max(visc_rem_max(II,jj), visc_rem(II,jj,k))
-        enddo ; enddo ; enddo
+        do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+          do concurrent (II=1:IIe)
+            visc_rem_max(II,jj) = 0.0
+          enddo
+          do k=1,nz
+            do concurrent (II=1:IIe)
+              visc_rem_max(II,jj) = max(visc_rem_max(II,jj), visc_rem(II,jj,k))
+            enddo
+          enddo
+        enddo
       else
-        do jj=1,jje ; do II=1,IIe
+        do concurrent (jj=1:jje, II=1:IIe)
           visc_rem_max(II,jj) = 1.0
-        enddo ; enddo
+        enddo
       endif
       !   Set limits on du that will keep the CFL number between -1 and 1.
       ! This should be adequate to keep the root bracketed in all cases.
-      do jj=1,jje ; do II=1,IIe
+      do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j,I_vrm,dx_W,dx_E))
         I = IsbB + II - 1
         j = jsb + jj - 1
 
         I_vrm = 0.0
         if (visc_rem_max(II,jj) > 0.0) I_vrm = 1.0 / visc_rem_max(II,jj)
-        if (CS%vol_CFL) then
+        if (vol_CFL) then
           dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
           dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
         else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
         du_max_CFL(II,jj) = 2.0* (CFL_dt * dx_W) * I_vrm
         du_min_CFL(II,jj) = -2.0 * (CFL_dt * dx_E) * I_vrm
         uh_tot_0(II,jj) = 0.0 ; duhdu_tot_0(II,jj) = 0.0
-      enddo ; enddo
+      enddo
 
-      do k=1,nz
-        do jj=1,jje ; do II=1,IIe
-          I = IsbB + II - 1
-          j = jsb + jj - 1
-          duhdu_tot_0(II,jj) = duhdu_tot_0(II,jj) + duhdu(II,jj,k)
-          uh_tot_0(II,jj) = uh_tot_0(II,jj) + uh_b(II,jj,k)
-        enddo ; enddo
+      do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (II=1:IIe)
+            duhdu_tot_0(II,jj) = duhdu_tot_0(II,jj) + duhdu(II,jj,k)
+            uh_tot_0(II,jj) = uh_tot_0(II,jj) + uh_b(II,jj,k)
+          enddo
+        enddo
       enddo
 
       if (use_visc_rem) then
         if (CS%aggress_adjust) then
-          do k=1,nz
-            do jj=1,jje ; do II=1,IIe
-              I = IsbB + II - 1
-              j = jsb + jj - 1
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E,du_lim))
+                I = IsbB + II - 1
+                j = jsb + jj - 1
 
-              if (CS%vol_CFL) then
-                dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
-                dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
-              else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
+                if (vol_CFL) then
+                  dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
+                  dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
+                else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
 
-              du_lim = 0.499*((dx_W*I_dt - u(I,j,k)) + MIN(0.0,u(I-1,j,k)))
-              if (du_max_CFL(II,jj) * visc_rem(II,jj,k) > du_lim) &
-                du_max_CFL(II,jj) = du_lim / visc_rem(II,jj,k)
+                du_lim = 0.499*((dx_W*I_dt - u(I,j,k)) + MIN(0.0,u(I-1,j,k)))
+                if (du_max_CFL(II,jj) * visc_rem(II,jj,k) > du_lim) &
+                  du_max_CFL(II,jj) = du_lim / visc_rem(II,jj,k)
 
-              du_lim = 0.499*((-dx_E*I_dt - u(I,j,k)) + MAX(0.0,u(I+1,j,k)))
-              if (du_min_CFL(II,jj) * visc_rem(II,jj,k) < du_lim) &
-                du_min_CFL(II,jj) = du_lim / visc_rem(II,jj,k)
-            enddo ; enddo
+                du_lim = 0.499*((-dx_E*I_dt - u(I,j,k)) + MAX(0.0,u(I+1,j,k)))
+                if (du_min_CFL(II,jj) * visc_rem(II,jj,k) < du_lim) &
+                  du_min_CFL(II,jj) = du_lim / visc_rem(II,jj,k)
+              enddo
+            enddo
           enddo
         else
-          do k=1,nz
-            do jj=1,jje ; do II=1,IIe
-              I = IsbB + II - 1
-              j = jsb + jj - 1
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E))
+                I = IsbB + II - 1
+                j = jsb + jj - 1
 
-              if (CS%vol_CFL) then
-                dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
-                dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
-              else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
+                if (vol_CFL) then
+                  dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
+                  dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
+                else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
 
-              if (du_max_CFL(II,jj) * visc_rem(II,jj,k) > dx_W*CFL_dt - u(I,j,k)*G%mask2dCu(I,j)) &
-                du_max_CFL(II,jj) = (dx_W*CFL_dt - u(I,j,k)) / visc_rem(II,jj,k)
-              if (du_min_CFL(II,jj) * visc_rem(II,jj,k) < -dx_E*CFL_dt - u(I,j,k)*G%mask2dCu(I,j)) &
-                du_min_CFL(II,jj) = -(dx_E*CFL_dt + u(I,j,k)) / visc_rem(II,jj,k)
-            enddo ; enddo
+                if (du_max_CFL(II,jj) * visc_rem(II,jj,k) > dx_W*CFL_dt - u(I,j,k)*G%mask2dCu(I,j)) &
+                  du_max_CFL(II,jj) = (dx_W*CFL_dt - u(I,j,k)) / visc_rem(II,jj,k)
+                if (du_min_CFL(II,jj) * visc_rem(II,jj,k) < -dx_E*CFL_dt - u(I,j,k)*G%mask2dCu(I,j)) &
+                  du_min_CFL(II,jj) = -(dx_E*CFL_dt + u(I,j,k)) / visc_rem(II,jj,k)
+              enddo
+            enddo
           enddo
         endif
       else
         if (CS%aggress_adjust) then
-          do k=1,nz
-            do jj=1,jje ; do II=1,IIe
-              I = IsbB + II - 1
-              j = jsb + jj - 1
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E))
+                I = IsbB + II - 1
+                j = jsb + jj - 1
 
-              if (CS%vol_CFL) then
-                dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
-                dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
-              else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
+                if (vol_CFL) then
+                  dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
+                  dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
+                else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
 
-              du_max_CFL(II,jj) = MIN(du_max_CFL(II,jj), 0.499 * &
-                          ((dx_W*I_dt - u(I,j,k)) + MIN(0.0,u(I-1,j,k))) )
-              du_min_CFL(II,jj) = MAX(du_min_CFL(II,jj), 0.499 * &
-                          ((-dx_E*I_dt - u(I,j,k)) + MAX(0.0,u(I+1,j,k))) )
-            enddo ; enddo
+                du_max_CFL(II,jj) = MIN(du_max_CFL(II,jj), 0.499 * &
+                            ((dx_W*I_dt - u(I,j,k)) + MIN(0.0,u(I-1,j,k))) )
+                du_min_CFL(II,jj) = MAX(du_min_CFL(II,jj), 0.499 * &
+                            ((-dx_E*I_dt - u(I,j,k)) + MAX(0.0,u(I+1,j,k))) )
+              enddo
+            enddo
           enddo
         else
-          do k=1,nz
-            do jj=1,jje ; do II=1,IIe
-              I = IsbB + II - 1
-              j = jsb + jj - 1
+          do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (II=1:IIe) DO_LOCALITY(local(I,j,dx_W,dx_E))
+                I = IsbB + II - 1
+                j = jsb + jj - 1
 
-              if (CS%vol_CFL) then
-                dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
-                dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
-              else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
+                if (vol_CFL) then
+                  dx_W = ratio_max(G%areaT(i,j), G%dy_Cu(I,j), 1000.0*G%dxT(i,j))
+                  dx_E = ratio_max(G%areaT(i+1,j), G%dy_Cu(I,j), 1000.0*G%dxT(i+1,j))
+                else ; dx_W = G%dxT(i,j) ; dx_E = G%dxT(i+1,j) ; endif
 
-              du_max_CFL(II,jj) = MIN(du_max_CFL(II,jj), dx_W*CFL_dt - u(I,j,k))
-              du_min_CFL(II,jj) = MAX(du_min_CFL(II,jj), -(dx_E*CFL_dt + u(I,j,k)))
-            enddo ; enddo
+                du_max_CFL(II,jj) = MIN(du_max_CFL(II,jj), dx_W*CFL_dt - u(I,j,k))
+                du_min_CFL(II,jj) = MAX(du_min_CFL(II,jj), -(dx_E*CFL_dt + u(I,j,k)))
+              enddo
+            enddo
           enddo
         endif
       endif
-      do jj=1,jje ; do II=1,IIe
+      do concurrent (jj=1:jje, II=1:IIe)
         du_max_CFL(II,jj) = max(du_max_CFL(II,jj),0.0)
         du_min_CFL(II,jj) = min(du_min_CFL(II,jj),0.0)
-      enddo ; enddo
-
+      enddo
       any_simple_OBC = .false.
       if (present(uhbt) .or. set_BT_cont) then
         if (local_specified_BC .or. local_Flather_OBC) then
@@ -888,34 +927,36 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
             do_ij(II,jj) = .not.simple_OBC_pt(II,jj)
             any_simple_OBC = any_simple_OBC .or. simple_OBC_pt(II,jj)
           enddo ; enddo
+          !$omp target update to(do_ij)
         else
-          do jj=1,jje ; do II=1,IIe
+          do concurrent (jj=1:jje, II=1:IIe)
             do_ij(II,jj) = .true.
-          enddo ; enddo
+          enddo
         endif
       endif
 
       if (present(uhbt)) then
-        do jj=1,jje ; do II=1,IIe
+        !$omp target data map(alloc: uhbt_b, du)
+        do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
           I = IsbB + II - 1
           j = jsb + jj - 1
           uhbt_b(II,jj) = uhbt(I,j)
-        enddo ; enddo
+        enddo
 
         ! Find du and uh.
         call zonal_flux_adjust(u, h_in, h_W, h_E, uhbt_b, uh_tot_0, duhdu_tot_0, du, &
                               du_max_CFL, du_min_CFL, dt, G, GV, US, CS, visc_rem, &
                               IsbB, IebB, jsb, jeb, do_ij, por_face_areaU, nIIB, njj, &
                               uh_b, OBC=OBC)
-
         if (present(u_cor)) then
-          do k=1,nz ; do jj=1,jje ; do II=1,IIe
+          do concurrent (k=1:nz, jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
             I = IsbB + II - 1
             j = jsb + jj - 1
             u_cor(I,j,k) = u(I,j,k) + du(II,jj) * visc_rem(II,jj,k)
-          enddo ; enddo ; enddo
+          enddo
 
           if (any_simple_OBC) then
+            !$omp target update from(u_cor)
             do k=1,nz ; do jj=1,jje ; do II=1,IIe
               if (simple_OBC_pt(II,jj)) then
                 I = IsbB + II - 1
@@ -923,16 +964,18 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
                 u_cor(I,j,k) = OBC%segment(abs(OBC%segnum_u(I,j)))%normal_vel(I,j,k)
               endif
             enddo ; enddo ; enddo
+            !$omp target update to(u_cor)
           endif
         endif ! u-corrected
 
         if (present(du_cor)) then
-          do jj=1,jje ; do II=1,IIe
+          do concurrent (jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
             I = IsbB + II - 1
             j = jsb + jj - 1
             du_cor(I,j) = du(II,jj)
-          enddo ; enddo
+          enddo
         endif
+        !$omp end target data
 
       endif
 
@@ -940,8 +983,11 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
         call set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0,&
                               du_max_CFL, du_min_CFL, dt, G, GV, US, CS, visc_rem, &
                               visc_rem_max, IsbB, IebB, jsb, jeb, do_ij, &
-                              por_face_areaU, nIIB, njj)
+                               por_face_areaU, nIIB, njj)
         if (any_simple_OBC) then
+          !$omp target update from(BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+          !$omp   BT_cont%FA_u_E0, BT_cont%FA_u_EE, &
+          !$omp   BT_cont%uBT_WW, BT_cont%uBT_EE)
           do jj=1,jje ; do II=1,IIe
             if (simple_OBC_pt(II,jj)) then
               I = IsbB + II - 1
@@ -975,17 +1021,26 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
               BT_cont%uBT_WW(I,j) = 0.0 ; BT_cont%uBT_EE(I,j) = 0.0
             endif
           enddo ; enddo
+          !$omp target update to(BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+          !$omp   BT_cont%FA_u_E0, BT_cont%FA_u_EE, &
+          !$omp   BT_cont%uBT_WW, BT_cont%uBT_EE)
         endif
       endif ! set_BT_cont
+      !$omp end target data
     endif ! present(uhbt) or set_BT_cont
 
-    do k=1,nz ; do jj=1,jje ; do II=1,IIe
+    do concurrent (k=1:nz, jj=1:jje, II=1:IIe) DO_LOCALITY(local(I,j))
       I = IsbB + II - 1
       j = jsb + jj - 1
       uh(I,j,k) = uh_b(II,jj,k)
-    enddo ; enddo ; enddo
+    enddo
+    !$omp end target data
   enddo ; enddo ! ij block loop
-
+  if (local_open_BC .and. set_BT_cont) then
+    !$omp target update from(BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+    !$omp   BT_cont%FA_u_E0, BT_cont%FA_u_EE, &
+    !$omp   BT_cont%uBT_WW, BT_cont%uBT_EE)
+  endif
   if (local_open_BC .and. set_BT_cont) then
     do n = 1, OBC%number_of_segments
       if (OBC%segment(n)%open .and. OBC%segment(n)%is_E_or_W) then
@@ -1009,6 +1064,9 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
         endif
       endif
     enddo
+    !$omp target update to(BT_cont%FA_u_W0, BT_cont%FA_u_WW, &
+    !$omp   BT_cont%FA_u_E0, BT_cont%FA_u_EE, &
+    !$omp   BT_cont%uBT_WW, BT_cont%uBT_EE)
   endif
 
   if  (set_BT_cont) then ; if (allocated(BT_cont%h_u)) then
@@ -1020,6 +1078,7 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
                                 CS%vol_CFL, CS%marginal_faces, OBC, por_face_areaU, visc_rem_u)
     endif
   endif ; endif
+  !$omp end target data
 
   call cpu_clock_end(id_clock_correct)
 
@@ -1049,8 +1108,10 @@ subroutine zonal_BT_mass_flux(u, h_in, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, p
   type(cont_loop_bounds_type),      optional, intent(in)  :: LB_in !< Loop bounds structure.
 
   ! Local variables
-  real :: uh(SZIB_(G))      ! Volume flux through zonal faces = u*h*dy [H L2 T-1 ~> m3 s-1 or kg s-1]
-  real :: duhdu(SZIB_(G))   ! Partial derivative of uh with u [H L ~> m2 or kg m-1].
+  real :: uh(SZIB_(G),SZJ_(G),SZK_(GV))    ! Layer transport [H L2 T-1 ~> m3 s-1 or kg s-1]
+  real :: duhdu(SZIB_(G),SZJ_(G),SZK_(GV)) ! Partial derivative of uh with u [H L ~> m2 or kg m-1].
+  real :: h_marg_min ! Minimum marginal thickness [H ~> m or kg m-2].
+  logical :: vol_CFL ! Use the volume-based CFL formulation [nondim].
   integer :: i, j, k, ish, ieh, jsh, jeh, nz, l_seg
   logical :: local_specified_BC, local_open_BC, OBC_in_row
 
@@ -1068,42 +1129,64 @@ subroutine zonal_BT_mass_flux(u, h_in, h_W, h_E, uhbt, dt, G, GV, US, CS, OBC, p
     ish = G%isc ; ieh = G%iec ; jsh = G%jsc ; jeh = G%jec ; nz = GV%ke
   endif
 
-  uhbt(:,:) = 0.0
-  !$OMP parallel do default(shared) private(uh,duhdu,OBC_in_row)
-  do j=jsh,jeh
-    ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
-    OBC_in_row = .false.
-    if (local_specified_BC) then ; do I=ish-1,ieh ; if (OBC%segnum_u(I,j) /= 0) then
-      if (OBC%segment(abs(OBC%segnum_u(I,j)))%specified) OBC_in_row = .true.
-    endif ; enddo ; endif
-    do k=1,nz
-      ! This sets uh and duhdu.
-      do I=ish-1,ieh
-        call flux_elem(u(I,j,k), h_in(I,j,k), h_in(I+1,j,k), &
-            h_W(I,j,k), h_W(I+1,j,k), h_E(I,j,k), h_E(I+1,j,k), &
-            uh(I), duhdu(I), 1.0, G%dy_Cu(I,j), &
-            G%IareaT(I,j), G%IareaT(I+1,j), G%IdxT(I,j), G%IdxT(I+1,j), dt, &
-            CS%vol_CFL, por_face_areaU(I,j,k), CS%h_marg_min)
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
 
-        if (local_open_BC) &
-          call flux_elem_OBC(u(I,j,k), h_in(I,j,k), h_in(I+1,j,k), &
-              uh(I), duhdu(I), 1.0, por_face_areaU(I,j,k), G%dy_Cu(I,j), &
-              OBC, OBC%segnum_u(I,j), CS%h_marg_min)
-      enddo
-      if (OBC_in_row) then ; do I=ish-1,ieh ; if (OBC%segnum_u(I,j) /= 0) then
-        l_seg = abs(OBC%segnum_u(I,j))
-        if (OBC%segment(l_seg)%specified) uh(I) = OBC%segment(l_seg)%normal_trans(I,j,k)
+  !$omp target data map(to: vol_CFL, h_marg_min, dt) map(alloc: uh, duhdu)
+
+  do concurrent (j=G%jsd:G%jed, I=G%IsdB:G%IedB)
+    uhbt(I,j) = 0.0
+  enddo
+
+  if (.not.(local_open_BC .or. local_specified_BC)) then
+    do concurrent (k=1:nz, j=jsh:jeh, I=ish-1:ieh)
+      call flux_elem(u(I,j,k), h_in(I,j,k), h_in(I+1,j,k), &
+          h_W(I,j,k), h_W(I+1,j,k), h_E(I,j,k), h_E(I+1,j,k), &
+          uh(I,j,k), duhdu(I,j,k), 1.0, G%dy_Cu(I,j), &
+          G%IareaT(I,j), G%IareaT(I+1,j), G%IdxT(I,j), G%IdxT(I+1,j), dt, &
+          vol_CFL, por_face_areaU(I,j,k), h_marg_min)
+    enddo
+  else
+    !$omp target update from(h_W, h_E)
+    do j=jsh,jeh
+      ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
+      OBC_in_row = .false.
+
+      if (local_specified_BC) then ; do I=ish-1,ieh ; if (OBC%segnum_u(I,j) /= 0) then
+        if (OBC%segment(abs(OBC%segnum_u(I,j)))%specified) OBC_in_row = .true.
       endif ; enddo ; endif
 
-      ! Accumulate the barotropic transport.
-      do I=ish-1,ieh
-        uhbt(I,j) = uhbt(I,j) + uh(I)
+      do k=1,nz
+        ! This sets uh and duhdu.
+        do I=ish-1,ieh
+          call flux_elem(u(I,j,k), h_in(I,j,k), h_in(I+1,j,k), &
+              h_W(I,j,k), h_W(I+1,j,k), h_E(I,j,k), h_E(I+1,j,k), &
+              uh(I,j,k), duhdu(I,j,k), 1.0, G%dy_Cu(I,j), &
+              G%IareaT(I,j), G%IareaT(I+1,j), G%IdxT(I,j), G%IdxT(I+1,j), dt, &
+              CS%vol_CFL, por_face_areaU(I,j,k), CS%h_marg_min)
+
+          if (local_open_BC) &
+            call flux_elem_OBC(u(I,j,k), h_in(I,j,k), h_in(I+1,j,k), &
+                uh(I,j,k), duhdu(I,j,k), 1.0, por_face_areaU(I,j,k), G%dy_Cu(I,j), &
+                OBC, OBC%segnum_u(I,j), CS%h_marg_min)
+        enddo
+
+        if (OBC_in_row) then ; do I=ish-1,ieh ; if (OBC%segnum_u(I,j) /= 0) then
+          l_seg = abs(OBC%segnum_u(I,j))
+          if (OBC%segment(l_seg)%specified) uh(I,j,k) = OBC%segment(l_seg)%normal_trans(I,j,k)
+        endif ; enddo ; endif
       enddo
-    enddo ! k-loop
-  enddo ! j-loop
+    enddo
+    !$omp target update to(uh)
+  endif
+
+  do k=1,nz
+    do concurrent (j=jsh:jeh, I=ish-1:ieh)
+      uhbt(I,j) = uhbt(I,j) + uh(I,j,k)
+    enddo
+  enddo
+  !$omp end target data
 
   call cpu_clock_end(id_clock_correct)
-
 end subroutine zonal_BT_mass_flux
 
 
@@ -1289,10 +1372,11 @@ subroutine zonal_flux_thickness(u, h, h_W, h_E, h_u, dt, G, GV, US, LB, vol_CFL,
   real :: curv_3 ! A measure of the thickness curvature over a grid length [H ~> m or kg m-2]
   logical :: local_open_BC
   integer :: i, j, k, ish, ieh, jsh, jeh, nz, n
+  integer :: js_obc, je_obc ! Meridional bounds of the current host-selected OBC segment.
   real :: dh
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
 
-  do k=1,nz ; do j=jsh,jeh ; do I=ish-1,ieh
+  do concurrent (k=1:nz, j=jsh:jeh, I=ish-1:ieh) DO_LOCALITY(local(CFL,curv_3,dh))
     if (u(I,j,k) > 0.0) then
       if (vol_CFL) then ; CFL = (u(I,j,k) * dt) * (G%dy_Cu(I,j) * G%IareaT(i,j))
       else ; CFL = u(I,j,k) * dt * G%IdxT(i,j) ; endif
@@ -1329,7 +1413,7 @@ subroutine zonal_flux_thickness(u, h, h_W, h_E, h_u, dt, G, GV, US, LB, vol_CFL,
     else
       h_u(I,j,k) = h_u(I,j,k) * por_face_areaU(I,j,k)
     endif
-  enddo ; enddo ; enddo
+  enddo
 
   local_open_BC = .false.
   if (associated(OBC)) local_open_BC = OBC%open_u_BCs_exist_globally
@@ -1337,25 +1421,26 @@ subroutine zonal_flux_thickness(u, h, h_W, h_E, h_u, dt, G, GV, US, LB, vol_CFL,
     do n = 1, OBC%number_of_segments
       if (OBC%segment(n)%open .and. OBC%segment(n)%is_E_or_W) then
         I = OBC%segment(n)%HI%IsdB
+        js_obc = OBC%segment(n)%HI%jsd ; je_obc = OBC%segment(n)%HI%jed
         if (OBC%segment(n)%direction == OBC_DIRECTION_E) then
           if (present(visc_rem_u)) then
-            do k=1,nz ; do j=OBC%segment(n)%HI%jsd,OBC%segment(n)%HI%jed
+            do concurrent (k=1:nz, j=js_obc:je_obc)
               h_u(I,j,k) = h(i,j,k) * (visc_rem_u(I,j,k) * por_face_areaU(I,j,k))
-            enddo ; enddo
+            enddo
           else
-            do k=1,nz ; do j=OBC%segment(n)%HI%jsd,OBC%segment(n)%HI%jed
+            do concurrent (k=1:nz, j=js_obc:je_obc)
               h_u(I,j,k) = h(i,j,k) * por_face_areaU(I,j,k)
-            enddo ; enddo
+            enddo
           endif
         else
           if (present(visc_rem_u)) then
-            do k=1,nz ; do j=OBC%segment(n)%HI%jsd,OBC%segment(n)%HI%jed
+            do concurrent (k=1:nz, j=js_obc:je_obc)
               h_u(I,j,k) = h(i+1,j,k) * (visc_rem_u(I,j,k) * por_face_areaU(I,j,k))
-            enddo ; enddo
+            enddo
           else
-            do k=1,nz ; do j=OBC%segment(n)%HI%jsd,OBC%segment(n)%HI%jed
+            do concurrent (k=1:nz, j=js_obc:je_obc)
               h_u(I,j,k) = h(i+1,j,k) * por_face_areaU(I,j,k)
-            enddo ; enddo
+            enddo
           endif
         endif
       endif
@@ -1430,6 +1515,8 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
   real :: ddu     ! The change in du from the previous iteration [L T-1 ~> m s-1].
   real :: tol_eta ! The tolerance for the current iteration [H ~> m or kg m-2].
   real :: tol_vel ! The tolerance for velocity in the current iteration [L T-1 ~> m s-1].
+  real :: h_marg_min ! Negligible floor on marginal face thickness [H ~> m or kg m-2].
+  logical :: vol_CFL, better_iter ! Captured iteration controls from the embedded CS.
   integer :: i, j, k, nz, itt, II, jj, IIe, jje
   logical :: domore, do_ij(nIIB,njj)
   logical :: local_open_BC ! True if there are open OBC points on this PE [nondim].
@@ -1442,15 +1529,18 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
   if (present(OBC)) then ; if (associated(OBC)) local_open_BC = OBC%open_u_BCs_exist_globally ; endif
 
   tol_vel = CS%tol_vel
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min ; better_iter = CS%better_iter
+  !$omp target update from(visc_rem) if (local_open_BC)
 
-  do jj=1,jje ; do II=1,IIe
-    I = IsbB + II - 1
-    j = jsb + jj - 1
+  !$omp target data map(alloc: uh_err, uh_err_best, duhdu_tot, du_min, du_max, do_ij) &
+  !$omp map(to: vol_CFL, h_marg_min, dt)
+
+  do concurrent (jj=1:jje, II=1:IIe)
     du(II,jj) = 0.0 ; do_ij(II,jj) = do_ij_in(II,jj)
     du_max(II,jj) = du_max_CFL(II,jj) ; du_min(II,jj) = du_min_CFL(II,jj)
     uh_err(II,jj) = uh_tot_0(II,jj) - uhbt(II,jj) ; duhdu_tot(II,jj) = duhdu_tot_0(II,jj)
     uh_err_best(II,jj) = abs(uh_err(II,jj))
-  enddo ; enddo
+  enddo
 
   do itt=1,max_itts
     select case (itt)
@@ -1460,20 +1550,20 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
       case default ; tol_eta = CS%tol_eta
     end select
 
-    do jj=1,jje ; do II=1,IIe
+    do concurrent (jj=1:jje, II=1:IIe)
       if (uh_err(II,jj) > 0.0) then ; du_max(II,jj) = du(II,jj)
       elseif (uh_err(II,jj) < 0.0) then ; du_min(II,jj) = du(II,jj)
       else ; do_ij(II,jj) = .false. ; endif
-    enddo ; enddo
+    enddo
 
     domore = .false.
-    do jj=1,jje ; do II=1,IIe
+    do concurrent (jj=1:jje, II=1:IIe, do_ij(II,jj)) &
+        DO_LOCALITY(local(I,j,ddu,du_prev) reduce(.or.:domore))
       I = IsbB + II - 1
       j = jsb + jj - 1
 
-      if (do_ij(II,jj)) then
         if ((dt * min(G%IareaT(i,j),G%IareaT(i+1,j))*abs(uh_err(II,jj)) > tol_eta) .or. &
-            (CS%better_iter .and. ((abs(uh_err(II,jj)) > tol_vel * duhdu_tot(II,jj)) .or. &
+            (better_iter .and. ((abs(uh_err(II,jj)) > tol_vel * duhdu_tot(II,jj)) .or. &
                                    (abs(uh_err(II,jj)) > uh_err_best(II,jj))) )) then
         !   Use Newton's method, provided it stays bounded.  Otherwise bisect
         ! the value with the appropriate bound.
@@ -1497,51 +1587,78 @@ subroutine zonal_flux_adjust(u, h_in, h_W, h_E, uhbt, uh_tot_0, duhdu_tot_0, &
         else
           do_ij(II,jj) = .false.
         endif
-      endif
-    enddo ; enddo
+    enddo
 
     if (.not.domore) exit
 
-    do jj=1,jje ; do II=1,IIe
-      I = IsbB + II - 1
-      j = jsb + jj - 1
+    do concurrent (jj=1:jje, II=1:IIe)
       uh_err(II,jj) = -uhbt(II,jj) ; duhdu_tot(II,jj) = 0.0
-    enddo ; enddo
+    enddo
 
-    do k=1,nz
-      do jj=1,jje ; do II=1,IIe ; if (do_ij(II,jj)) then
-        I = IsbB + II - 1
-        j = jsb + jj - 1
+    if (local_open_BC) then
+      !$omp target update from(du, do_ij, uh_err, duhdu_tot)
+      if (present(uh_3d)) then
+        !$omp target update from(uh_3d)
+      endif
+      do k=1,nz
+        do jj=1,jje ; do II=1,IIe ; if (do_ij(II,jj)) then
+          I = IsbB + II - 1
+          j = jsb + jj - 1
 
-        u_new = u(I,j,k) + du(II,jj) * visc_rem(II,jj,k)
+          u_new = u(I,j,k) + du(II,jj) * visc_rem(II,jj,k)
 
-        call flux_elem(u_new, h_in(i,j,k), h_in(i+1,j,k), &
-            h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
-            uh, duhdu, visc_rem(II,jj,k), G%dy_Cu(I,j), &
-            G%IareaT(i,j), G%IareaT(i+1,j), G%IdxT(i,j), G%IdxT(i+1,j), &
-            dt, CS%vol_CFL, por_face_areaU(I,j,k), CS%h_marg_min)
+          call flux_elem(u_new, h_in(i,j,k), h_in(i+1,j,k), &
+              h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
+              uh, duhdu, visc_rem(II,jj,k), G%dy_Cu(I,j), &
+              G%IareaT(i,j), G%IareaT(i+1,j), G%IdxT(i,j), G%IdxT(i+1,j), &
+              dt, CS%vol_CFL, por_face_areaU(I,j,k), CS%h_marg_min)
 
-        if (local_open_BC) &
           call flux_elem_OBC(u_new, h_in(i,j,k), h_in(i+1,j,k), &
               uh, duhdu, visc_rem(II,jj,k), &
               por_face_areaU(I,j,k), G%dy_Cu(I,j), OBC, OBC%segnum_u(I,j), &
               CS%h_marg_min)
 
-        if (present(uh_3d)) uh_3d(II,jj,k) = uh
-        uh_err(II,jj) = uh_err(II,jj) + uh
-        duhdu_tot(II,jj) = duhdu_tot(II,jj) + duhdu
-      endif ; enddo ; enddo
-    enddo
+          if (present(uh_3d)) uh_3d(II,jj,k) = uh
+          uh_err(II,jj) = uh_err(II,jj) + uh
+          duhdu_tot(II,jj) = duhdu_tot(II,jj) + duhdu
+        endif ; enddo ; enddo
+      enddo
+      !$omp target update to(uh_err, duhdu_tot)
+      if (present(uh_3d)) then
+        !$omp target update to(uh_3d)
+      endif
+    else
+      do concurrent (jj=1:jje) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (II=1:IIe, do_ij(II,jj)) DO_LOCALITY(local(I,j,u_new,uh,duhdu))
+            I = IsbB + II - 1
+            j = jsb + jj - 1
 
-    do jj=1,jje ; do II=1,IIe
-      I = IsbB + II - 1
-      j = jsb + jj - 1
+            u_new = u(I,j,k) + du(II,jj) * visc_rem(II,jj,k)
+
+            call flux_elem(u_new, h_in(i,j,k), h_in(i+1,j,k), &
+                h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
+                uh, duhdu, visc_rem(II,jj,k), G%dy_Cu(I,j), &
+                G%IareaT(i,j), G%IareaT(i+1,j), G%IdxT(i,j), G%IdxT(i+1,j), &
+                dt, vol_CFL, por_face_areaU(I,j,k), h_marg_min)
+
+            if (present(uh_3d)) uh_3d(II,jj,k) = uh
+
+            uh_err(II,jj) = uh_err(II,jj) + uh
+            duhdu_tot(II,jj) = duhdu_tot(II,jj) + (duhdu + 0.)
+          enddo
+        enddo
+      enddo
+    endif
+
+    do concurrent (jj=1:jje, II=1:IIe)
       uh_err_best(II,jj) = min(uh_err_best(II,jj), abs(uh_err(II,jj)))
-    enddo ; enddo
+    enddo
   enddo ! itt-loop
   ! If there are any faces which have not converged to within the tolerance,
   ! so-be-it, or else use a final upwind correction?
   ! This never seems to happen with 20 iterations as max_itt.
+  !$omp end target data
 
 end subroutine zonal_flux_adjust
 
@@ -1628,15 +1745,20 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
                   ! flow is truly upwind [nondim]
   real :: Idt     ! The inverse of the time step [T-1 ~> s-1].
   integer :: i, j, k, nz, II, jj, IIe, jje !< Tile loop indices.
+  logical :: vol_CFL ! Captured CFL formulation from the embedded CS.
+  real :: h_marg_min ! Negligible floor on marginal face thickness [H ~> m or kg m-2].
 
   nz = GV%ke ; Idt = 1.0 / dt
   IIe = IebB - IsbB + 1 ; jje = jeb - jsb + 1
   min_visc_rem = 0.1 ; CFL_min = 1e-6
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
 
+  !$omp target data map(alloc: du0, zeros, duL, duR, du_CFL, FAmt_L, FAmt_R, FAmt_0, uhtot_L, uhtot_R) &
+  !$omp map(to: vol_CFL, h_marg_min, dt)
  ! Diagnose the zero-transport correction, du0.
-  do jj=1,jje ; do II=1,IIe
+  do concurrent (jj=1:jje, II=1:IIe)
     zeros(II,jj) = 0.0
-  enddo ; enddo
+  enddo
   call zonal_flux_adjust(u, h_in, h_W, h_E, zeros, uh_tot_0, duhdu_tot_0, du0, &
                          du_max_CFL, du_min_CFL, dt, G, GV, US, CS, visc_rem, &
                          IsbB, IebB, jsb, jeb, do_ij, por_face_areaU, &
@@ -1645,6 +1767,8 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
   ! Determine the westerly- and easterly- fluxes.  Choose a sufficiently
   ! negative velocity correction for the easterly-flux, and a sufficiently
   ! positive correction for the westerly-flux.
+  !$omp target
+  !$omp loop collapse(2) private(I,j)
   do jj=1,jje ; do II=1,IIe
     I = IsbB + II - 1
     j = jsb + jj - 1
@@ -1656,6 +1780,7 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
   enddo ; enddo
 
   do k=1,nz
+    !$omp loop collapse(2) private(I,j,visc_rem_lim)
     do jj=1,jje ; do II=1,IIe
       I = IsbB + II - 1
       j = jsb + jj - 1
@@ -1671,8 +1796,11 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
       endif
     enddo ; enddo
   enddo
+  !$omp end target
 
+  !$omp target
   do k=1,nz
+    !$omp loop collapse(2) private(I,j,u_L,u_R,u_0,duhdu_0,duhdu_L,duhdu_R,uh_0,uh_L,uh_R)
     do jj=1,jje ; do II=1,IIe
       I = IsbB + II - 1
       j = jsb + jj - 1
@@ -1686,21 +1814,21 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
             h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
             uh_0, duhdu_0, visc_rem(II,jj,k), G%dy_Cu(I,j), &
             G%IareaT(i,j), G%IareaT(i+1,j), &
-            G%IdxT(i,j), G%IdxT(i+1,j), dt, CS%vol_CFL, &
-            por_face_areaU(I,j,k), CS%h_marg_min)
+            G%IdxT(i,j), G%IdxT(i+1,j), dt, vol_CFL, &
+            por_face_areaU(I,j,k), h_marg_min)
 
         call flux_elem(u_L, h_in(i,j,k), h_in(i+1,j,k), &
             h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
             uh_L, duhdu_L, visc_rem(II,jj,k), G%dy_Cu(I,j), &
             G%IareaT(i,j), G%IareaT(i+1,j), &
-            G%IdxT(i,j), G%IdxT(i+1,j), dt, CS%vol_CFL, &
-            por_face_areaU(I,j,k), CS%h_marg_min)
+            G%IdxT(i,j), G%IdxT(i+1,j), dt, vol_CFL, &
+            por_face_areaU(I,j,k), h_marg_min)
 
         call flux_elem(u_R, h_in(i,j,k), h_in(i+1,j,k), &
             h_W(i,j,k), h_W(i+1,j,k), h_E(i,j,k), h_E(i+1,j,k), &
             uh_R, duhdu_R, visc_rem(II,jj,k), G%dy_Cu(I,j), &
             G%IareaT(i,j), G%IareaT(i+1,j), G%IdxT(i,j), G%IdxT(i+1,j), dt, &
-            CS%vol_CFL, por_face_areaU(I,j,k), CS%h_marg_min)
+            vol_CFL, por_face_areaU(I,j,k), h_marg_min)
 
         ! XXX: Add zero to force rounding and prevent FMA optimization.
         FAmt_0(II,jj) = FAmt_0(II,jj) + (duhdu_0 + 0.)
@@ -1712,6 +1840,7 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
     enddo ; enddo
   enddo
 
+  !$omp loop collapse(2) private(I,j,FA_0,FA_avg)
   do jj=1,jje ; do II=1,IIe
     I = IsbB + II - 1
     j = jsb + jj - 1
@@ -1768,6 +1897,8 @@ subroutine set_zonal_BT_cont(u, h_in, h_W, h_E, BT_cont, uh_tot_0, duhdu_tot_0, 
       BT_cont%uBT_EE(I,j) = 0.
     endif
   enddo ; enddo
+  !$omp end target
+  !$omp end target data
 end subroutine set_zonal_BT_cont
 
 
@@ -1844,6 +1975,8 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
   real :: I_dt    ! 1.0 / dt [T-1 ~> s-1].
   real :: dv_lim  ! The velocity change that give a relative CFL of 1 [L T-1 ~> m s-1].
   real :: dy_N, dy_S ! Effective y-grid spacings to the north and south [L ~> m].
+  real :: h_marg_min ! Negligible floor on marginal face thickness [H ~> m or kg m-2].
+  logical :: vol_CFL ! Use open face lengths and cell areas to estimate CFL numbers.
   type(cont_loop_bounds_type) :: LB
   integer :: i, j, k, ish, ieh, jsh, jeh, n, nz
   integer :: l_seg ! The OBC segment number
@@ -1868,10 +2001,12 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     local_open_BC = OBC%open_v_BCs_exist_globally
   endif ; endif
 
+  !$omp target update from(v, h_in, h_S, h_N) if (local_open_BC .or. local_specified_BC)
+
   if (present(dv_cor)) then
-    do J=G%jsdB,G%jedB ; do i=G%isd,G%ied
+    do concurrent (J=G%JsdB:G%JedB, i=G%isd:G%ied)
       dv_cor(i,J) = 0.0
-    enddo ; enddo
+    enddo
   endif
 
   if (present(LB_in)) then
@@ -1885,11 +2020,8 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
   I_dt = 1.0 / dt
   if (CS%aggress_adjust) CFL_dt = I_dt
 
-  if (.not.use_visc_rem) then
-    do k=1,nz ; do JJ=1,nJJB ; do ii=1,nii
-      visc_rem(ii,JJ,k) = 1.0
-    enddo ; enddo ; enddo
-  endif
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
+  !$omp target data map(to: vol_CFL, h_marg_min, dt)
 
   do JsbB = jsh-1,jeh,nJJB ; do isb = ish,ieh,nii
     JebB = min(JsbB + nJJB - 1, jeh)
@@ -1897,36 +2029,32 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     JJe = JebB - JsbB + 1
     iie = ieb - isb + 1
 
-    do JJ=1,JJe ; do ii=1,iie
-      do_ij(ii,JJ) = .true.
-    enddo ; enddo
-
     ! This sets vh and dvhdv.
+    !$omp target data map(alloc: vh_b, dvhdv, visc_rem)
+    do concurrent (k=1:nz, JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
+      i = isb + ii - 1
+      J = JsbB + JJ - 1
+      visc_rem(ii,JJ,k) = 1.0
+      if (use_visc_rem) visc_rem(ii,JJ,k) = visc_rem_v(i,J,k)
+
+      call flux_elem(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), &
+          h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
+          vh_b(ii,JJ,k), dvhdv(ii,JJ,k), visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
+          G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
+          vol_CFL, por_face_areaV(i,J,k), h_marg_min)
+    enddo
+    !$omp target update from(vh_b, dvhdv, visc_rem) if (local_open_BC .or. local_specified_BC)
     do k=1,nz
-      if (use_visc_rem) then
+      if (local_open_BC) then
         do JJ=1,JJe ; do ii=1,iie
           i = isb + ii - 1
           J = JsbB + JJ - 1
-          visc_rem(ii,JJ,k) = visc_rem_v(i,J,k)
-        enddo ; enddo
-      endif
-
-      do JJ=1,JJe ; do ii=1,iie
-        i = isb + ii - 1
-        J = JsbB + JJ - 1
-
-        call flux_elem(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), &
-            h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
-            vh_b(ii,JJ,k), dvhdv(ii,JJ,k), visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
-            G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
-            CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
-
-        if (local_open_BC) &
           call flux_elem_OBC(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), &
               vh_b(ii,JJ,k), dvhdv(ii,JJ,k), visc_rem(ii,JJ,k), &
               por_face_areaV(i,J,k), G%dx_Cv(i,J), OBC, OBC%segnum_v(i,J), &
               CS%h_marg_min)
-      enddo ; enddo
+        enddo ; enddo
+      endif
 
       if (local_specified_BC) then
         do JJ=1,JJe ; do ii=1,iie
@@ -1942,124 +2070,137 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
       endif
     enddo ! k-loop
 
+    !$omp target update to(vh_b) if (local_open_BC .or. local_specified_BC)
     if (present(vhbt) .or. set_BT_cont) then
+      !$omp target update to(dvhdv) if (local_open_BC .or. local_specified_BC)
+      !$omp target data map(alloc: visc_rem_max, dv_max_CFL, dv_min_CFL, vh_tot_0, dvhdv_tot_0, do_ij)
       if (use_visc_rem .and. CS%use_visc_rem_max) then
-        do JJ=1,JJe ; do ii=1,iie
-          visc_rem_max(ii,JJ) = 0.0
-        enddo ; enddo
-
-        do k=1,nz ; do JJ=1,JJe ; do ii=1,iie
-          visc_rem_max(ii,JJ) = max(visc_rem_max(ii,JJ), visc_rem(ii,JJ,k))
-        enddo ; enddo ; enddo
+        do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+          do concurrent (ii=1:iie)
+            visc_rem_max(ii,JJ) = 0.0
+          enddo
+          do k=1,nz
+            do concurrent (ii=1:iie)
+              visc_rem_max(ii,JJ) = max(visc_rem_max(ii,JJ), visc_rem(ii,JJ,k))
+            enddo
+          enddo
+        enddo
       else
-        do JJ=1,JJe ; do ii=1,iie
+        do concurrent (JJ=1:JJe, ii=1:iie)
           visc_rem_max(ii,JJ) = 1.0
-        enddo ; enddo
+        enddo
       endif
 
       !   Set limits on dv that will keep the CFL number between -1 and 1.
       ! This should be adequate to keep the root bracketed in all cases.
-      do JJ=1,JJe ; do ii=1,iie
+      do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J,I_vrm,dy_S,dy_N))
         i = isb + ii - 1
         J = JsbB + JJ - 1
 
         I_vrm = 0.0
         if (visc_rem_max(ii,JJ) > 0.0) I_vrm = 1.0 / visc_rem_max(ii,JJ)
-        if (CS%vol_CFL) then
+        if (vol_CFL) then
           dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
           dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
         else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
         dv_max_CFL(ii,JJ) = 2.0 * (CFL_dt * dy_S) * I_vrm
         dv_min_CFL(ii,JJ) = -2.0 * (CFL_dt * dy_N) * I_vrm
         vh_tot_0(ii,JJ) = 0.0 ; dvhdv_tot_0(ii,JJ) = 0.0
-      enddo ; enddo
+      enddo
 
-      do k=1,nz
-        do JJ=1,JJe ; do ii=1,iie
-          i = isb + ii - 1
-          J = JsbB + JJ - 1
-          dvhdv_tot_0(ii,JJ) = dvhdv_tot_0(ii,JJ) + dvhdv(ii,JJ,k)
-          vh_tot_0(ii,JJ) = vh_tot_0(ii,JJ) + vh_b(ii,JJ,k)
+      do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (ii=1:iie)
+            dvhdv_tot_0(ii,JJ) = dvhdv_tot_0(ii,JJ) + dvhdv(ii,JJ,k)
+            vh_tot_0(ii,JJ) = vh_tot_0(ii,JJ) + vh_b(ii,JJ,k)
+          enddo
         enddo
-      enddo ; enddo
+      enddo
 
       if (use_visc_rem) then
         if (CS%aggress_adjust) then
-          do k=1,nz
-            do JJ=1,JJe ; do ii=1,iie
-              i = isb + ii - 1
-              J = JsbB + JJ - 1
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N,dv_lim))
+                i = isb + ii - 1
+                J = JsbB + JJ - 1
 
-              if (CS%vol_CFL) then
-                dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
-                dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
-              else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
-              dv_lim = 0.499*((dy_S*I_dt - v(i,J,k)) + MIN(0.0,v(i,J-1,k)))
-              if (dv_max_CFL(ii,JJ) * visc_rem(ii,JJ,k) > dv_lim) &
-                dv_max_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
+                if (vol_CFL) then
+                  dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
+                  dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
+                else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
+                dv_lim = 0.499*((dy_S*I_dt - v(i,J,k)) + MIN(0.0,v(i,J-1,k)))
+                if (dv_max_CFL(ii,JJ) * visc_rem(ii,JJ,k) > dv_lim) &
+                  dv_max_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
 
-              dv_lim = 0.499*((-dy_N*CFL_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k)))
-              if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < dv_lim) &
-                dv_min_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
+                dv_lim = 0.499*((-dy_N*CFL_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k)))
+                if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < dv_lim) &
+                  dv_min_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
+              enddo
             enddo
-          enddo ; enddo
+          enddo
         else
-          do k=1,nz
-            do JJ=1,JJe ; do ii=1,iie
-              i = isb + ii - 1
-              J = JsbB + JJ - 1
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N))
+                i = isb + ii - 1
+                J = JsbB + JJ - 1
 
-              if (CS%vol_CFL) then
-                dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
-                dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
-              else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
-              if (dv_max_CFL(ii,JJ) * visc_rem(ii,JJ,k) > &
-                  dy_S*CFL_dt - v(i,J,k)*G%mask2dCv(i,J)) &
-                dv_max_CFL(ii,JJ) = (dy_S*CFL_dt - v(i,J,k)) / visc_rem(ii,JJ,k)
-              if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < &
-                  -dy_N*CFL_dt - v(i,J,k)*G%mask2dCv(i,J)) &
-                dv_min_CFL(ii,JJ) = -(dy_N*CFL_dt + v(i,J,k)) / visc_rem(ii,JJ,k)
-            enddo ; enddo
+                if (vol_CFL) then
+                  dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
+                  dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
+                else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
+                if (dv_max_CFL(ii,JJ) * visc_rem(ii,JJ,k) > &
+                    dy_S*CFL_dt - v(i,J,k)*G%mask2dCv(i,J)) &
+                  dv_max_CFL(ii,JJ) = (dy_S*CFL_dt - v(i,J,k)) / visc_rem(ii,JJ,k)
+                if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < &
+                    -dy_N*CFL_dt - v(i,J,k)*G%mask2dCv(i,J)) &
+                  dv_min_CFL(ii,JJ) = -(dy_N*CFL_dt + v(i,J,k)) / visc_rem(ii,JJ,k)
+              enddo
+            enddo
           enddo
         endif
       else
         if (CS%aggress_adjust) then
-          do k=1,nz
-            do JJ=1,JJe ; do ii=1,iie
-              i = isb + ii - 1
-              J = JsbB + JJ - 1
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N))
+                i = isb + ii - 1
+                J = JsbB + JJ - 1
 
-              if (CS%vol_CFL) then
-                dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
-                dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
-              else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
-              dv_max_CFL(ii,JJ) = min(dv_max_CFL(ii,JJ), 0.499 * &
-                          ((dy_S*I_dt - v(i,J,k)) + MIN(0.0,v(i,J-1,k))) )
-              dv_min_CFL(ii,JJ) = max(dv_min_CFL(ii,JJ), 0.499 * &
-                          ((-dy_N*I_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k))) )
-            enddo ; enddo
+                if (vol_CFL) then
+                  dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
+                  dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
+                else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
+                dv_max_CFL(ii,JJ) = min(dv_max_CFL(ii,JJ), 0.499 * &
+                            ((dy_S*I_dt - v(i,J,k)) + MIN(0.0,v(i,J-1,k))) )
+                dv_min_CFL(ii,JJ) = max(dv_min_CFL(ii,JJ), 0.499 * &
+                            ((-dy_N*I_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k))) )
+              enddo
+            enddo
           enddo
         else
-          do k=1,nz
-            do JJ=1,JJe ; do ii=1,iie
-              i = isb + ii - 1
-              J = JsbB + JJ - 1
+          do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+            do k=1,nz
+              do concurrent (ii=1:iie) DO_LOCALITY(local(i,J,dy_S,dy_N))
+                i = isb + ii - 1
+                J = JsbB + JJ - 1
 
-              if (CS%vol_CFL) then
-                dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
-                dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
-              else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
-              dv_max_CFL(ii,JJ) = min(dv_max_CFL(ii,JJ), dy_S*CFL_dt - v(i,J,k))
-              dv_min_CFL(ii,JJ) = max(dv_min_CFL(ii,JJ), -(dy_N*CFL_dt + v(i,J,k)))
-            enddo ; enddo
+                if (vol_CFL) then
+                  dy_S = ratio_max(G%areaT(i,j), G%dx_Cv(i,J), 1000.0*G%dyT(i,j))
+                  dy_N = ratio_max(G%areaT(i,j+1), G%dx_Cv(i,J), 1000.0*G%dyT(i,j+1))
+                else ; dy_S = G%dyT(i,j) ; dy_N = G%dyT(i,j+1) ; endif
+                dv_max_CFL(ii,JJ) = min(dv_max_CFL(ii,JJ), dy_S*CFL_dt - v(i,J,k))
+                dv_min_CFL(ii,JJ) = max(dv_min_CFL(ii,JJ), -(dy_N*CFL_dt + v(i,J,k)))
+              enddo
+            enddo
           enddo
         endif
       endif
-      do JJ=1,JJe ; do ii=1,iie
+      do concurrent (JJ=1:JJe, ii=1:iie)
         dv_max_CFL(ii,JJ) = max(dv_max_CFL(ii,JJ),0.0)
         dv_min_CFL(ii,JJ) = min(dv_min_CFL(ii,JJ),0.0)
-      enddo ; enddo
-
+      enddo
       any_simple_OBC = .false.
       if (present(vhbt) .or. set_BT_cont) then
         if (local_specified_BC .or. local_Flather_OBC) then
@@ -2075,33 +2216,35 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
             do_ij(ii,JJ) = .not.simple_OBC_pt(ii,JJ)
             any_simple_OBC = any_simple_OBC .or. simple_OBC_pt(ii,JJ)
           enddo ; enddo
+          !$omp target update to(do_ij)
         else
-          do JJ=1,JJe ; do ii=1,iie
+          do concurrent (JJ=1:JJe, ii=1:iie)
             do_ij(ii,JJ) = .true.
-          enddo ; enddo
+          enddo
         endif
       endif
 
       if (present(vhbt)) then
-        do JJ=1,JJe ; do ii=1,iie
+        !$omp target data map(alloc: vhbt_b, dv)
+        do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
           i = isb + ii - 1
           J = JsbB + JJ - 1
           vhbt_b(ii,JJ) = vhbt(i,J)
-        enddo ; enddo
+        enddo
         ! Find dv and vh.
         call meridional_flux_adjust(v, h_in, h_S, h_N, vhbt_b, vh_tot_0, dvhdv_tot_0, dv, &
                                     dv_max_CFL, dv_min_CFL, dt, G, GV, US, CS, visc_rem, &
                                     isb, ieb, JsbB, JebB, do_ij, por_face_areaV, &
                                     nii, nJJB, vh_b, OBC)
-
         if (present(v_cor)) then
-          do k=1,nz ; do JJ=1,JJe ; do ii=1,iie
+          do concurrent (k=1:nz, JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
             i = isb + ii - 1
             J = JsbB + JJ - 1
             v_cor(i,J,k) = v(i,J,k) + dv(ii,JJ) * visc_rem(ii,JJ,k)
-          enddo ; enddo ; enddo
+          enddo
 
           if (any_simple_OBC) then
+            !$omp target update from(v_cor)
             do k=1,nz ; do JJ=1,JJe ; do ii=1,iie
               if (simple_OBC_pt(ii,JJ)) then
                 i = isb + ii - 1
@@ -2109,16 +2252,18 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
                 v_cor(i,J,k) = OBC%segment(abs(OBC%segnum_v(i,J)))%normal_vel(i,J,k)
               endif
             enddo ; enddo ; enddo
+            !$omp target update to(v_cor)
           endif
         endif
 
         if (present(dv_cor)) then
-          do JJ=1,JJe ; do ii=1,iie
+          do concurrent (JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
             i = isb + ii - 1
             J = JsbB + JJ - 1
             dv_cor(i,J) = dv(ii,JJ)
-          enddo ; enddo
+          enddo
         endif
+        !$omp end target data
       endif
 
       if (set_BT_cont) then
@@ -2127,6 +2272,9 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
                                visc_rem_max, isb, ieb, JsbB, JebB, do_ij, &
                                por_face_areaV, nii, nJJB)
         if (any_simple_OBC) then
+          !$omp target update from(BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
+          !$omp   BT_cont%FA_v_N0, BT_cont%FA_v_NN, &
+          !$omp   BT_cont%vBT_SS, BT_cont%vBT_NN)
           do JJ=1,JJe ; do ii=1,iie
             if (simple_OBC_pt(ii,JJ)) then
               i = isb + ii - 1
@@ -2160,19 +2308,28 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
               BT_cont%vBT_SS(i,J) = 0.0 ; BT_cont%vBT_NN(i,J) = 0.0
             endif
           enddo ; enddo
+          !$omp target update to(BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
+          !$omp   BT_cont%FA_v_N0, BT_cont%FA_v_NN, &
+          !$omp   BT_cont%vBT_SS, BT_cont%vBT_NN)
         endif
       endif ! set_BT_cont
+      !$omp end target data
 
     endif ! present(vhbt) or set_BT_cont
 
-    do k=1,nz ; do JJ=1,JJe ; do ii=1,iie
+    do concurrent (k=1:nz, JJ=1:JJe, ii=1:iie) DO_LOCALITY(local(i,J))
       i = isb + ii - 1
       J = JsbB + JJ - 1
       vh(i,J,k) = vh_b(ii,JJ,k)
-    enddo ; enddo ; enddo
+    enddo
+    !$omp end target data
 
   enddo ; enddo ! ij block loops
-
+  if (local_open_BC .and. set_BT_cont) then
+    !$omp target update from(BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
+    !$omp   BT_cont%FA_v_N0, BT_cont%FA_v_NN, &
+    !$omp   BT_cont%vBT_SS, BT_cont%vBT_NN)
+  endif
   if (local_open_BC .and. set_BT_cont) then
     do n = 1, OBC%number_of_segments
       if (OBC%segment(n)%open .and. OBC%segment(n)%is_N_or_S) then
@@ -2196,6 +2353,9 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
         endif
       endif
     enddo
+    !$omp target update to(BT_cont%FA_v_S0, BT_cont%FA_v_SS, &
+    !$omp   BT_cont%FA_v_N0, BT_cont%FA_v_NN, &
+    !$omp   BT_cont%vBT_SS, BT_cont%vBT_NN)
   endif
 
   if (set_BT_cont) then ; if (allocated(BT_cont%h_v)) then
@@ -2207,6 +2367,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
                                     CS%vol_CFL, CS%marginal_faces, OBC, por_face_areaV, visc_rem_v)
     endif
   endif ; endif
+  !$omp end target data
 
   call cpu_clock_end(id_clock_correct)
 
@@ -2236,8 +2397,10 @@ subroutine meridional_BT_mass_flux(v, h_in, h_S, h_N, vhbt, dt, G, GV, US, CS, O
   type(cont_loop_bounds_type),      optional, intent(in)  :: LB_in !< Loop bounds structure.
 
   ! Local variables
-  real :: vh(SZI_(G))      ! Volume flux through meridional faces = v*h*dx [H L2 T-1 ~> m3 s-1 or kg s-1]
-  real ::  dvhdv(SZI_(G))  ! Partial derivative of vh with v [H L ~> m2 or kg m-1].
+  real :: vh(SZI_(G),SZJB_(G),SZK_(GV))    ! Layer transport [H L2 T-1 ~> m3 s-1 or kg s-1]
+  real :: dvhdv(SZI_(G),SZJB_(G),SZK_(GV)) ! Partial derivative of vh with v [H L ~> m2 or kg m-1].
+  real :: h_marg_min ! Minimum marginal thickness [H ~> m or kg m-2].
+  logical :: vol_CFL ! Use the volume-based CFL formulation [nondim].
   integer :: i, j, k, ish, ieh, jsh, jeh, nz, l_seg
   logical :: local_specified_BC, local_open_BC, OBC_in_row
 
@@ -2255,39 +2418,58 @@ subroutine meridional_BT_mass_flux(v, h_in, h_S, h_N, vhbt, dt, G, GV, US, CS, O
     ish = G%isc ; ieh = G%iec ; jsh = G%jsc ; jeh = G%jec ; nz = GV%ke
   endif
 
-  vhbt(:,:) = 0.0
-  !$OMP parallel do default(shared) private(vh,dvhdv,OBC_in_row)
-  do J=jsh-1,jeh
-    ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
-    OBC_in_row = .false.
-    if (local_specified_BC) then ; do i=ish,ieh ; if (OBC%segnum_v(i,J) /= 0) then
-      if (OBC%segment(abs(OBC%segnum_v(i,J)))%specified) OBC_in_row = .true.
-    endif ; enddo ; endif
-    do k=1,nz
-      ! This sets vh and dvhdv.
-      do i=ish,ieh
-        call flux_elem(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), &
-            h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
-            vh(i), dvhdv(i), 1.0, G%dx_Cv(i,J), &
-            G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
-            CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
+  !$omp target data map(to: vol_CFL, h_marg_min, dt) map(alloc: vh, dvhdv)
+  do concurrent (J=G%JsdB:G%JedB, i=G%isd:G%ied)
+    vhbt(i,J) = 0.0
+  enddo
 
-        if (local_open_BC) &
-          call flux_elem_OBC(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), vh(i), &
-              dvhdv(i), 1.0, por_face_areaV(i,J,k), G%dx_Cv(i,J), OBC, &
-              OBC%segnum_v(i,J), CS%h_marg_min)
-      enddo
-      if (OBC_in_row) then ; do i=ish,ieh ; if (OBC%segnum_v(i,J) /= 0) then
-        l_seg = abs(OBC%segnum_v(i,J))
-        if (OBC%segment(l_seg)%specified) vh(i) = OBC%segment(l_seg)%normal_trans(i,J,k)
+  if (.not.(local_open_BC .or. local_specified_BC)) then
+    do concurrent (k=1:nz, J=jsh-1:jeh, i=ish:ieh)
+      call flux_elem(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), &
+          h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
+          vh(i,J,k), dvhdv(i,J,k), 1.0, G%dx_Cv(i,J), &
+          G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
+          vol_CFL, por_face_areaV(i,J,k), h_marg_min)
+    enddo
+  else
+  !$omp target update from(h_S, h_N)
+    do J=jsh-1,jeh
+      ! Determining whether there are any OBC points outside of the k-loop should be more efficient.
+      OBC_in_row = .false.
+      if (local_specified_BC) then ; do i=ish,ieh ; if (OBC%segnum_v(i,J) /= 0) then
+        if (OBC%segment(abs(OBC%segnum_v(i,J)))%specified) OBC_in_row = .true.
       endif ; enddo ; endif
+      do k=1,nz
+        ! This sets vh and dvhdv.
+        do i=ish,ieh
+          call flux_elem(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), &
+              h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
+              vh(i,J,k), dvhdv(i,J,k), 1.0, G%dx_Cv(i,J), &
+              G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
+              CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
 
-      ! Accumulate the barotropic transport.
-      do i=ish,ieh
-        vhbt(i,J) = vhbt(i,J) + vh(i)
-      enddo
-    enddo ! k-loop
-  enddo ! j-loop
+          if (local_open_BC) &
+            call flux_elem_OBC(v(i,J,k), h_in(i,J,k), h_in(i,J+1,k), vh(i,J,k), &
+                dvhdv(i,J,k), 1.0, por_face_areaV(i,J,k), G%dx_Cv(i,J), OBC, &
+                OBC%segnum_v(i,J), CS%h_marg_min)
+        enddo
+        if (OBC_in_row) then ; do i=ish,ieh ; if (OBC%segnum_v(i,J) /= 0) then
+          l_seg = abs(OBC%segnum_v(i,J))
+          if (OBC%segment(l_seg)%specified) vh(i,J,k) = OBC%segment(l_seg)%normal_trans(i,J,k)
+        endif ; enddo ; endif
+
+      enddo ! k-loop
+    enddo ! j-loop
+    !$omp target update to(vh)
+  endif
+
+  do k=1,nz
+    do concurrent (J=jsh-1:jeh, i=ish:ieh)
+      vhbt(i,J) = vhbt(i,J) + vh(i,J,k)
+    enddo
+  enddo
+  !$omp end target data
 
   call cpu_clock_end(id_clock_correct)
 
@@ -2335,10 +2517,11 @@ subroutine meridional_flux_thickness(v, h, h_S, h_N, h_v, dt, G, GV, US, LB, vol
   real :: h_marg ! The marginal thickness of a flux [H ~> m or kg m-2].
   logical :: local_open_BC
   integer :: i, j, k, ish, ieh, jsh, jeh, n, nz
+  integer :: is_obc, ie_obc ! Zonal bounds of the current host-selected OBC segment.
   real :: dh
   ish = LB%ish ; ieh = LB%ieh ; jsh = LB%jsh ; jeh = LB%jeh ; nz = GV%ke
 
-  do k=1,nz ; do J=jsh-1,jeh ; do i=ish,ieh
+  do concurrent (k=1:nz, J=jsh-1:jeh, i=ish:ieh) DO_LOCALITY(local(CFL,curv_3,dh))
     if (v(i,J,k) > 0.0) then
       if (vol_CFL) then ; CFL = (v(i,J,k) * dt) * (G%dx_Cv(i,J) * G%IareaT(i,j))
       else ; CFL = v(i,J,k) * dt * G%IdyT(i,j) ; endif
@@ -2375,7 +2558,7 @@ subroutine meridional_flux_thickness(v, h, h_S, h_N, h_v, dt, G, GV, US, LB, vol
     else
       h_v(i,J,k) = h_v(i,J,k) * por_face_areaV(i,J,k)
     endif
-  enddo ; enddo ; enddo
+  enddo
 
   local_open_BC = .false.
   if (associated(OBC)) local_open_BC = OBC%open_v_BCs_exist_globally
@@ -2384,25 +2567,26 @@ subroutine meridional_flux_thickness(v, h, h_S, h_N, h_v, dt, G, GV, US, LB, vol
     do n = 1, OBC%number_of_segments
       if (OBC%segment(n)%open .and. OBC%segment(n)%is_N_or_S) then
         J = OBC%segment(n)%HI%JsdB
+        is_obc = OBC%segment(n)%HI%isd ; ie_obc = OBC%segment(n)%HI%ied
         if (OBC%segment(n)%direction == OBC_DIRECTION_N) then
           if (present(visc_rem_v)) then
-            do k=1,nz ; do i=OBC%segment(n)%HI%isd,OBC%segment(n)%HI%ied
+            do concurrent (k=1:nz, i=is_obc:ie_obc)
               h_v(i,J,k) = h(i,J,k) * (visc_rem_v(i,J,k) * por_face_areaV(i,J,k))
-            enddo ; enddo
+            enddo
           else
-            do k=1,nz ; do i=OBC%segment(n)%HI%isd,OBC%segment(n)%HI%ied
+            do concurrent (k=1:nz, i=is_obc:ie_obc)
               h_v(i,J,k) = h(i,J,k) * por_face_areaV(i,J,k)
-            enddo ; enddo
+            enddo
           endif
         else
           if (present(visc_rem_v)) then
-            do k=1,nz ; do i=OBC%segment(n)%HI%isd,OBC%segment(n)%HI%ied
+            do concurrent (k=1:nz, i=is_obc:ie_obc)
               h_v(i,J,k) = h(i,J+1,k) * (visc_rem_v(i,J,k) * por_face_areaV(i,J,k))
-            enddo ; enddo
+            enddo
           else
-            do k=1,nz ; do i=OBC%segment(n)%HI%isd,OBC%segment(n)%HI%ied
+            do concurrent (k=1:nz, i=is_obc:ie_obc)
               h_v(i,J,k) = h(i,J+1,k) * por_face_areaV(i,J,k)
-            enddo ; enddo
+            enddo
           endif
         endif
       endif
@@ -2484,6 +2668,8 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
   real :: ddv     ! The change in dv from the previous iteration [L T-1 ~> m s-1].
   real :: tol_eta ! The tolerance for the current iteration [H ~> m or kg m-2].
   real :: tol_vel ! The tolerance for velocity in the current iteration [L T-1 ~> m s-1].
+  real :: h_marg_min ! Negligible floor on marginal face thickness [H ~> m or kg m-2].
+  logical :: vol_CFL, better_iter ! Captured iteration controls from the embedded CS.
   integer :: i, j, k, nz, itt, ii, JJ, iie, JJe
   logical :: domore, do_ij(nii,nJJB), local_open_BC
   integer, parameter :: max_itts = 20
@@ -2497,15 +2683,17 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
   iie = ieb - isb + 1
   JJe = JebB - JsbB + 1
   tol_vel = CS%tol_vel
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min ; better_iter = CS%better_iter
+  !$omp target update from(visc_rem) if (local_open_BC)
 
-  do JJ=1,JJe ; do ii=1,iie
-    i = isb + ii - 1
-    J = JsbB + JJ - 1
+  !$omp target data map(alloc: vh_err, vh_err_best, dvhdv_tot, dv_min, dv_max, do_ij) &
+  !$omp map(to: vol_CFL, h_marg_min, dt)
+  do concurrent (JJ=1:JJe, ii=1:iie)
     dv(ii,JJ) = 0.0 ; do_ij(ii,JJ) = do_ij_in(ii,JJ)
     dv_max(ii,JJ) = dv_max_CFL(ii,JJ) ; dv_min(ii,JJ) = dv_min_CFL(ii,JJ)
     vh_err(ii,JJ) = vh_tot_0(ii,JJ) - vhbt(ii,JJ) ; dvhdv_tot(ii,JJ) = dvhdv_tot_0(ii,JJ)
     vh_err_best(ii,JJ) = abs(vh_err(ii,JJ))
-  enddo ; enddo
+  enddo
 
   do itt=1,max_itts
     select case (itt)
@@ -2515,20 +2703,20 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
       case default ; tol_eta = CS%tol_eta
     end select
 
-    do JJ=1,JJe ; do ii=1,iie
+    do concurrent (JJ=1:JJe, ii=1:iie)
       if (vh_err(ii,JJ) > 0.0) then ; dv_max(ii,JJ) = dv(ii,JJ)
       elseif (vh_err(ii,JJ) < 0.0) then ; dv_min(ii,JJ) = dv(ii,JJ)
       else ; do_ij(ii,JJ) = .false. ; endif
-    enddo ; enddo
+    enddo
 
     domore = .false.
-    do JJ=1,JJe ; do ii=1,iie
+    do concurrent (JJ=1:JJe, ii=1:iie, do_ij(ii,JJ)) &
+        DO_LOCALITY(local(i,J,ddv,dv_prev) reduce(.or.:domore))
       i = isb + ii - 1
       J = JsbB + JJ - 1
 
-      if (do_ij(ii,JJ)) then
         if ((dt * min(G%IareaT(i,j),G%IareaT(i,j+1))*abs(vh_err(ii,JJ)) > tol_eta) .or. &
-            (CS%better_iter .and. ((abs(vh_err(ii,JJ)) > tol_vel * dvhdv_tot(ii,JJ)) .or. &
+            (better_iter .and. ((abs(vh_err(ii,JJ)) > tol_vel * dvhdv_tot(ii,JJ)) .or. &
                                    (abs(vh_err(ii,JJ)) > vh_err_best(ii,JJ))) )) then
           !   Use Newton's method, provided it stays bounded.  Otherwise bisect
           ! the value with the appropriate bound.
@@ -2552,49 +2740,70 @@ subroutine meridional_flux_adjust(v, h_in, h_S, h_N, vhbt, vh_tot_0, dvhdv_tot_0
         else
           do_ij(ii,JJ) = .false.
         endif
-      endif
-    enddo ; enddo
+    enddo
 
     if (.not.domore) exit
 
-    do JJ=1,JJe ; do ii=1,iie
-      i = isb + ii - 1
-      J = JsbB + JJ - 1
+    do concurrent (JJ=1:JJe, ii=1:iie)
       vh_err(ii,JJ) = -vhbt(ii,JJ) ; dvhdv_tot(ii,JJ) = 0.0
-    enddo ; enddo
-    do k=1,nz
-      do JJ=1,JJe ; do ii=1,iie ; if (do_ij(ii,JJ)) then
-        i = isb + ii - 1
-        J = JsbB + JJ - 1
+    enddo
+    if (local_open_BC) then
+      !$omp target update from(dv, do_ij, vh_err, dvhdv_tot)
+      !$omp target update from(vh_3d) if (present(vh_3d))
+      do k=1,nz
+        do JJ=1,JJe ; do ii=1,iie ; if (do_ij(ii,JJ)) then
+          i = isb + ii - 1
+          J = JsbB + JJ - 1
 
-        v_new = v(i,J,k) + dv(ii,JJ) * visc_rem(ii,JJ,k)
-        call flux_elem(v_new, h_in(i,J,k), h_in(i,J+1,k), &
-            h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
-            vh, dvhdv, visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
-            G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
-            CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
+          v_new = v(i,J,k) + dv(ii,JJ) * visc_rem(ii,JJ,k)
+          call flux_elem(v_new, h_in(i,J,k), h_in(i,J+1,k), &
+              h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
+              vh, dvhdv, visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
+              G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
+              CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
 
-        if (local_open_BC) &
           call flux_elem_OBC(v_new, h_in(i,J,k), h_in(i,J+1,k), &
               vh, dvhdv, visc_rem(ii,JJ,k), &
               por_face_areaV(i,J,k), G%dx_Cv(i,J), OBC, OBC%segnum_v(i,J), &
               CS%h_marg_min)
 
-        if (present(vh_3d)) vh_3d(ii,JJ,k) = vh
-        vh_err(ii,JJ) = vh_err(ii,JJ) + vh
-        dvhdv_tot(ii,JJ) = dvhdv_tot(ii,JJ) + dvhdv
-      endif ; enddo ; enddo
-    enddo
+          if (present(vh_3d)) vh_3d(ii,JJ,k) = vh
+          vh_err(ii,JJ) = vh_err(ii,JJ) + vh
+          dvhdv_tot(ii,JJ) = dvhdv_tot(ii,JJ) + dvhdv
+        endif ; enddo ; enddo
+      enddo
+      !$omp target update to(vh_err, dvhdv_tot)
+      if (present(vh_3d)) then
+        !$omp target update to(vh_3d)
+      endif
+    else
+      do concurrent (JJ=1:JJe) DO_LOCALITY(local(k))
+        do k=1,nz
+          do concurrent (ii=1:iie, do_ij(ii,JJ)) DO_LOCALITY(local(i,J,v_new,vh,dvhdv))
+            i = isb + ii - 1
+            J = JsbB + JJ - 1
+            v_new = v(i,J,k) + dv(ii,JJ) * visc_rem(ii,JJ,k)
+            call flux_elem(v_new, h_in(i,J,k), h_in(i,J+1,k), &
+                h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
+                vh, dvhdv, visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
+                G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
+                vol_CFL, por_face_areaV(i,J,k), h_marg_min)
+            if (present(vh_3d)) vh_3d(ii,JJ,k) = vh
+            vh_err(ii,JJ) = vh_err(ii,JJ) + vh
+            dvhdv_tot(ii,JJ) = dvhdv_tot(ii,JJ) + (dvhdv + 0.)
+          enddo
+        enddo
+      enddo
+    endif
 
-    do JJ=1,JJe ; do ii=1,iie
-      i = isb + ii - 1
-      J = JsbB + JJ - 1
+    do concurrent (JJ=1:JJe, ii=1:iie)
       vh_err_best(ii,JJ) = min(vh_err_best(ii,JJ), abs(vh_err(ii,JJ)))
-    enddo ; enddo
+    enddo
   enddo ! itt-loop
   ! If there are any faces which have not converged to within the tolerance,
   ! so-be-it, or else use a final upwind correction?
   ! This never seems to happen with 20 iterations as max_itt.
+  !$omp end target data
 
 end subroutine meridional_flux_adjust
 
@@ -2683,15 +2892,20 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
                   ! flow is truly upwind [nondim]
   real :: Idt     ! The inverse of the time step [T-1 ~> s-1].
   integer :: i, j, k, nz, ii, JJ, iie, JJe
+  logical :: vol_CFL ! Captured CFL formulation from the embedded CS.
+  real :: h_marg_min ! Negligible floor on marginal face thickness [H ~> m or kg m-2].
 
   nz = GV%ke ; Idt = 1.0 / dt
   iie = ieb - isb + 1 ; JJe = JebB - JsbB + 1
   min_visc_rem = 0.1 ; CFL_min = 1e-6
+  vol_CFL = CS%vol_CFL ; h_marg_min = CS%h_marg_min
 
- ! Diagnose the zero-transport correction, dv0.
-  do JJ=1,JJe ; do ii=1,iie
+  !$omp target data map(alloc: dv0, zeros, dvL, dvR, dv_CFL, FAmt_L, FAmt_R, FAmt_0, vhtot_L, vhtot_R) &
+  !$omp map(to: vol_CFL, h_marg_min, dt)
+  ! Diagnose the zero-transport correction, dv0.
+  do concurrent (JJ=1:JJe, ii=1:iie)
     zeros(ii,JJ) = 0.0
-  enddo ; enddo
+  enddo
 
   call meridional_flux_adjust(v, h_in, h_S, h_N, zeros, vh_tot_0, dvhdv_tot_0, dv0, &
                               dv_max_CFL, dv_min_CFL, dt, G, GV, US, CS, visc_rem, &
@@ -2701,6 +2915,8 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
   !   Determine the southerly- and northerly- fluxes.  Choose a sufficiently
   ! negative velocity correction for the northerly-flux, and a sufficiently
   ! positive correction for the southerly-flux.
+  !$omp target
+  !$omp loop collapse(2) private(i,J)
   do JJ=1,JJe ; do ii=1,iie
     i = isb + ii - 1
     J = JsbB + JJ - 1
@@ -2712,6 +2928,7 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
   enddo ; enddo
 
   do k=1,nz
+    !$omp loop collapse(2) private(i,J,visc_rem_lim)
     do JJ=1,JJe ; do ii=1,iie ; if (do_ij(ii,JJ)) then
       i = isb + ii - 1
       J = JsbB + JJ - 1
@@ -2725,8 +2942,11 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
       endif
     endif ; enddo ; enddo
   enddo
+  !$omp end target
 
+  !$omp target
   do k=1,nz
+    !$omp loop collapse(2) private(i,J,v_L,v_R,v_0,dvhdv_0,dvhdv_L,dvhdv_R,vh_0,vh_L,vh_R)
     do JJ=1,JJe ; do ii=1,iie
       i = isb + ii - 1
       J = JsbB + JJ - 1
@@ -2740,19 +2960,19 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
             h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
             vh_0, dvhdv_0, visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
             G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
-            CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
+            vol_CFL, por_face_areaV(i,J,k), h_marg_min)
 
         call flux_elem(v_L, h_in(i,J,k), h_in(i,J+1,k), &
             h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
             vh_L, dvhdv_L, visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
             G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
-            CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
+            vol_CFL, por_face_areaV(i,J,k), h_marg_min)
 
         call flux_elem(v_R, h_in(i,J,k), h_in(i,J+1,k), &
             h_S(i,J,k), h_S(i,J+1,k), h_N(i,J,k), h_N(i,J+1,k), &
             vh_R, dvhdv_R, visc_rem(ii,JJ,k), G%dx_Cv(i,J), &
             G%IareaT(i,J), G%IareaT(i,J+1), G%IdyT(i,J), G%IdyT(i,J+1), dt, &
-            CS%vol_CFL, por_face_areaV(i,J,k), CS%h_marg_min)
+            vol_CFL, por_face_areaV(i,J,k), h_marg_min)
 
         ! XXX: Add zero to force rounding and prevent FMA optimization.
         FAmt_0(ii,JJ) = FAmt_0(ii,JJ) + (dvhdv_0 + 0.)
@@ -2764,6 +2984,7 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
     enddo ; enddo
   enddo
 
+  !$omp loop collapse(2) private(i,J,FA_0,FA_avg)
   do JJ=1,JJe ; do ii=1,iie
     i = isb + ii - 1
     J = JsbB + JJ - 1
@@ -2820,6 +3041,8 @@ subroutine set_merid_BT_cont(v, h_in, h_S, h_N, BT_cont, vh_tot_0, dvhdv_tot_0, 
       BT_cont%vBT_NN(i,J) = 0.
     endif
   enddo ; enddo
+  !$omp end target
+  !$omp end target data
 end subroutine set_merid_BT_cont
 
 
@@ -2850,6 +3073,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
     slp ! The slopes per grid point in a k block [H ~> m or kg m-2]
   real, parameter :: oneSixth = 1./6.  ! [nondim]
   real :: h_ip1, h_im1 ! Neighboring thicknesses or sensibly extrapolated values [H ~> m or kg m-2]
+  integer :: js_obc, je_obc ! Meridional bounds of the current host-selected OBC segment.
   real :: dMx, dMn     ! The difference between the local thickness and the maximum (dMx) or
                        ! minimum (dMn) of the surrounding values [H ~> m or kg m-2]
   character(len=256) :: mesg
@@ -2882,21 +3106,22 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
     call MOM_error(FATAL,mesg)
   endif
 
+  !$omp target enter data map(alloc: slp)
   do ksb=1,nz,nkk
     keb = min(ksb + nkk - 1, nz)
     kke = keb - ksb + 1
 
     if (simple_2nd) then
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_im1,h_ip1))
         k = ksb + kk - 1
 
         h_im1 = G%mask2dT(i-1,j) * h_in(i-1,j,k) + (1.0-G%mask2dT(i-1,j)) * h_in(i,j,k)
         h_ip1 = G%mask2dT(i+1,j) * h_in(i+1,j,k) + (1.0-G%mask2dT(i+1,j)) * h_in(i,j,k)
         h_W(i,j,k) = 0.5*( h_im1 + h_in(i,j,k) )
         h_E(i,j,k) = 0.5*( h_ip1 + h_in(i,j,k) )
-      enddo ; enddo ; enddo
+      enddo
     else
-      do kk=1,kke ; do j=jsl,jel ; do i=isl-1,iel+1
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl-1:iel+1) DO_LOCALITY(local(k,dMx,dMn))
         k = ksb + kk - 1
 
         if ((G%mask2dT(i-1,j) * G%mask2dT(i,j) * G%mask2dT(i+1,j)) == 0.0) then
@@ -2910,7 +3135,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
           slp(i,j,kk) = sign(1.,slp(i,j,kk)) * min(abs(slp(i,j,kk)), 2. * min(dMx, dMn))
                   ! * (G%mask2dT(i-1,j) * G%mask2dT(i,j) * G%mask2dT(i+1,j))
         endif
-      enddo ; enddo ; enddo
+      enddo
 
       if (local_open_BC) then
         do n=1, OBC%number_of_segments
@@ -2918,15 +3143,16 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
           if (.not. segment%on_pe) cycle
           if (segment%is_E_or_W) then
             I=segment%HI%IsdB
-            do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
+            js_obc = segment%HI%jsd ; je_obc = segment%HI%jed
+            do concurrent (kk=1:kke, j=js_obc:je_obc)
               slp(i+1,j,kk) = 0.0
               slp(i,j,kk) = 0.0
-            enddo ; enddo
+            enddo
           endif
         enddo
       endif
 
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_im1,h_ip1))
         k = ksb + kk - 1
 
         ! Neighboring values should take into account any boundaries.  The 3
@@ -2940,7 +3166,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
                      oneSixth*( slp(i-1,j,kk) - slp(i,j,kk) )
         h_E(i,j,k) = 0.5*( h_ip1 + h_in(i,j,k) ) + &
                      oneSixth*( slp(i,j,kk) - slp(i+1,j,kk) )
-      enddo ; enddo ; enddo
+      enddo
     endif
 
     if (local_open_BC) then
@@ -2949,7 +3175,9 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
         if (.not. segment%on_pe) cycle
         if (segment%direction == OBC_DIRECTION_E) then
           I=segment%HI%IsdB
+          js_obc = segment%HI%jsd ; je_obc = segment%HI%jed
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
             do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
               k = ksb + kk - 1
 
@@ -2958,19 +3186,22 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
               h_W(i,j,k) = segment%h_Reg%h_res(i,j,k)
               h_E(i,j,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
           else
-            do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
+            do concurrent (kk=1:kke, j=js_obc:je_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_W(i+1,j,k) = h_in(i,j,k)
               h_E(i+1,j,k) = h_in(i,j,k)
               h_W(i,j,k) = h_in(i,j,k)
               h_E(i,j,k) = h_in(i,j,k)
-            enddo ; enddo
+            enddo
           endif
         elseif (segment%direction == OBC_DIRECTION_W) then
           I=segment%HI%IsdB
+          js_obc = segment%HI%jsd ; je_obc = segment%HI%jed
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
             do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
               k = ksb + kk - 1
 
@@ -2979,15 +3210,16 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
               h_W(i+1,j,k) = segment%h_Reg%h_res(i,j,k)
               h_E(i+1,j,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_W(:,:,ksb:keb), h_E(:,:,ksb:keb))
           else
-            do kk=1,kke ; do j=segment%HI%jsd,segment%HI%jed
+            do concurrent (kk=1:kke, j=js_obc:je_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_W(i,j,k) = h_in(i+1,j,k)
               h_E(i,j,k) = h_in(i+1,j,k)
               h_W(i+1,j,k) = h_in(i+1,j,k)
               h_E(i+1,j,k) = h_in(i+1,j,k)
-            enddo ; enddo
+            enddo
           endif
         endif
       enddo
@@ -2999,6 +3231,7 @@ subroutine PPM_reconstruction_x(h_in, h_W, h_E, G, GV, LB, nkk, h_min, monotonic
       call PPM_limit_pos(h_in, h_W, h_E, h_min, G, GV, isl, iel, jsl, jel, ksb, keb)
     endif
   enddo
+  !$omp target exit data map(release: slp)
 end subroutine PPM_reconstruction_x
 
 !> Calculates left/right edge values for PPM reconstruction.
@@ -3028,6 +3261,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
     slp ! The slopes per grid point in a k block [H ~> m or kg m-2]
   real, parameter :: oneSixth = 1./6.      ! [nondim]
   real :: h_jp1, h_jm1 ! Neighboring thicknesses or sensibly extrapolated values [H ~> m or kg m-2]
+  integer :: is_obc, ie_obc ! Zonal bounds of the current host-selected OBC segment.
   real :: dMx, dMn     ! The difference between the local thickness and the maximum (dMx) or
                        ! minimum (dMn) of the surrounding values [H ~> m or kg m-2]
   character(len=256) :: mesg
@@ -3060,21 +3294,22 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
     call MOM_error(FATAL,mesg)
   endif
 
+  !$omp target enter data map(alloc: slp)
   do ksb=1,nz,nkk
     keb = min(ksb + nkk - 1, nz)
     kke = keb - ksb + 1
 
     if (simple_2nd) then
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_jm1,h_jp1))
         k = ksb + kk - 1
 
         h_jm1 = G%mask2dT(i,j-1) * h_in(i,j-1,k) + (1.0-G%mask2dT(i,j-1)) * h_in(i,j,k)
         h_jp1 = G%mask2dT(i,j+1) * h_in(i,j+1,k) + (1.0-G%mask2dT(i,j+1)) * h_in(i,j,k)
         h_S(i,j,k) = 0.5*( h_jm1 + h_in(i,j,k) )
         h_N(i,j,k) = 0.5*( h_jp1 + h_in(i,j,k) )
-      enddo ; enddo ; enddo
+      enddo
     else
-      do kk=1,kke ; do j=jsl-1,jel+1 ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl-1:jel+1, i=isl:iel) DO_LOCALITY(local(k,dMx,dMn))
         k = ksb + kk - 1
 
         if ((G%mask2dT(i,j-1) * G%mask2dT(i,j) * G%mask2dT(i,j+1)) == 0.0) then
@@ -3088,7 +3323,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
           slp(i,j,kk) = sign(1.,slp(i,j,kk)) * min(abs(slp(i,j,kk)), 2. * min(dMx, dMn))
                   ! * (G%mask2dT(i,j-1) * G%mask2dT(i,j) * G%mask2dT(i,j+1))
         endif
-      enddo ; enddo ; enddo
+      enddo
 
       if (local_open_BC) then
         do n=1, OBC%number_of_segments
@@ -3096,15 +3331,16 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
           if (.not. segment%on_pe) cycle
           if (segment%is_N_or_S) then
             J=segment%HI%JsdB
-            do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
+            is_obc = segment%HI%isd ; ie_obc = segment%HI%ied
+            do concurrent (kk=1:kke, i=is_obc:ie_obc)
               slp(i,j+1,kk) = 0.0
               slp(i,j,kk) = 0.0
-            enddo ; enddo
+            enddo
           endif
         enddo
       endif
 
-      do kk=1,kke ; do j=jsl,jel ; do i=isl,iel
+      do concurrent (kk=1:kke, j=jsl:jel, i=isl:iel) DO_LOCALITY(local(k,h_jm1,h_jp1))
         k = ksb + kk - 1
 
         ! Neighboring values should take into account any boundaries.  The 3
@@ -3116,7 +3352,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
                      oneSixth*( slp(i,j-1,kk) - slp(i,j,kk) )
         h_N(i,j,k) = 0.5*( h_jp1 + h_in(i,j,k) ) + &
                      oneSixth*( slp(i,j,kk) - slp(i,j+1,kk) )
-      enddo ; enddo ; enddo
+      enddo
     endif
 
     if (local_open_BC) then
@@ -3125,7 +3361,9 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
         if (.not. segment%on_pe) cycle
         if (segment%direction == OBC_DIRECTION_N) then
           J=segment%HI%JsdB
+          is_obc = segment%HI%isd ; ie_obc = segment%HI%ied
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
             do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
               k = ksb + kk - 1
 
@@ -3134,19 +3372,22 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
               h_S(i,j,k) = segment%h_Reg%h_res(i,j,k)
               h_N(i,j,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
           else
-            do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
+            do concurrent (kk=1:kke, i=is_obc:ie_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_S(i,j+1,k) = h_in(i,j,k)
               h_N(i,j+1,k) = h_in(i,j,k)
               h_S(i,j,k) = h_in(i,j,k)
               h_N(i,j,k) = h_in(i,j,k)
-            enddo ; enddo
+            enddo
           endif
         elseif (segment%direction == OBC_DIRECTION_S) then
           J=segment%HI%JsdB
+          is_obc = segment%HI%isd ; ie_obc = segment%HI%ied
           if (associated(segment%h_Reg)) then
+            !$omp target update from(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
             do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
               k = ksb + kk - 1
 
@@ -3155,15 +3396,16 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
               h_S(i,j+1,k) = segment%h_Reg%h_res(i,j,k)
               h_N(i,j+1,k) = segment%h_Reg%h_res(i,j,k)
             enddo ; enddo
+            !$omp target update to(h_S(:,:,ksb:keb), h_N(:,:,ksb:keb))
           else
-            do kk=1,kke ; do i=segment%HI%isd,segment%HI%ied
+            do concurrent (kk=1:kke, i=is_obc:ie_obc) DO_LOCALITY(local(k))
               k = ksb + kk - 1
 
               h_S(i,j,k) = h_in(i,j+1,k)
               h_N(i,j,k) = h_in(i,j+1,k)
               h_S(i,j+1,k) = h_in(i,j+1,k)
               h_N(i,j+1,k) = h_in(i,j+1,k)
-            enddo ; enddo
+            enddo
           endif
         endif
       enddo
@@ -3175,6 +3417,7 @@ subroutine PPM_reconstruction_y(h_in, h_S, h_N, G, GV, LB, nkk, h_min, monotonic
       call PPM_limit_pos(h_in, h_S, h_N, h_min, G, GV, isl, iel, jsl, jel, ksb, keb)
     endif
   enddo
+  !$omp target exit data map(release: slp)
 end subroutine PPM_reconstruction_y
 
 !> This subroutine limits the left/right edge values of the PPM reconstruction
@@ -3201,10 +3444,10 @@ subroutine PPM_limit_pos(h_in, h_L, h_R, h_min, G, GV, iis, iie, jis, jie, ks, k
 
   real    :: curv  ! The grid-normalized curvature of the three thicknesses  [H ~> m or kg m-2]
   real    :: dh    ! The difference between the edge thicknesses             [H ~> m or kg m-2]
-  real    :: scale ! A scaling factor to reduce the curvature of the fit               [nondim]
+  real    :: curv_scale ! A scaling factor to reduce the curvature of the fit          [nondim]
   integer :: i, j, k
 
-  do k=ks,ke ; do j=jis,jie ; do i=iis,iie
+  do concurrent (k=ks:ke, j=jis:jie, i=iis:iie) DO_LOCALITY(local(curv,dh,curv_scale))
     ! This limiter prevents undershooting minima within the domain with
     ! values less than h_min.
     curv = 3.0*((h_L(i,j,k) + h_R(i,j,k)) - 2.0*h_in(i,j,k))
@@ -3216,13 +3459,13 @@ subroutine PPM_limit_pos(h_in, h_L, h_R, h_min, G, GV, iis, iie, jis, jie, ks, k
         elseif (12.0*curv*(h_in(i,j,k) - h_min) < (curv**2 + 3.0*dh**2)) then
           ! The minimum value is h_in - (curv^2 + 3*dh^2)/(12*curv), and must
           ! be limited in this case.  0 < scale < 1.
-          scale = 12.0*curv*(h_in(i,j,k) - h_min) / (curv**2 + 3.0*dh**2)
-          h_L(i,j,k) = h_in(i,j,k) + scale*(h_L(i,j,k) - h_in(i,j,k))
-          h_R(i,j,k) = h_in(i,j,k) + scale*(h_R(i,j,k) - h_in(i,j,k))
+          curv_scale = 12.0*curv*(h_in(i,j,k) - h_min) / (curv**2 + 3.0*dh**2)
+          h_L(i,j,k) = h_in(i,j,k) + curv_scale*(h_L(i,j,k) - h_in(i,j,k))
+          h_R(i,j,k) = h_in(i,j,k) + curv_scale*(h_R(i,j,k) - h_in(i,j,k))
         endif
       endif
     endif
-  enddo ; enddo ; enddo
+  enddo
 end subroutine PPM_limit_pos
 
 !> This subroutine limits the left/right edge values of the PPM reconstruction
@@ -3250,7 +3493,7 @@ subroutine PPM_limit_CW84(h_in, h_L, h_R, G, GV, iis, iie, jis, jie, ks, ke)
   real    :: FunFac   ! A curious product of the thickness slope and curvature [H2 ~> m2 or kg2 m-4]
   integer :: i, j, k
 
-  do k=ks,ke ; do j=jis,jie ; do i=iis,iie
+  do concurrent (k=ks:ke, j=jis:jie, i=iis:iie) DO_LOCALITY(local(h_i,RLdiff,RLdiff2,RLmean,FunFac))
     ! This limiter monotonizes the parabola following
     ! Colella and Woodward, 1984, Eq. 1.10
     h_i = h_in(i,j,k)
@@ -3264,7 +3507,7 @@ subroutine PPM_limit_CW84(h_in, h_L, h_R, G, GV, iis, iie, jis, jie, ks, ke)
       if ( FunFac >  RLdiff2 ) h_L(i,j,k) = 3. * h_i - 2. * h_R(i,j,k)
       if ( FunFac < -RLdiff2 ) h_R(i,j,k) = 3. * h_i - 2. * h_L(i,j,k)
     endif
-  enddo ; enddo ; enddo
+  enddo
 end subroutine PPM_limit_CW84
 
 !> Return the maximum ratio of a/b or maxrat.
@@ -3296,6 +3539,9 @@ subroutine continuity_PPM_init(Time, G, GV, US, param_file, diag, CS, OBC)
   logical :: local_open_BC, use_h_marg_min
   type(OBC_segment_type), pointer :: segment => NULL()
   integer :: n
+  integer :: default_niblock  ! The default i-direction block size, set by DEFAULT_NIBLOCK.
+  integer :: default_njblock  ! The default j-direction block size, set by DEFAULT_NJBLOCK.
+  integer :: default_nkblock  ! The default k-direction block size, set by DEFAULT_NKBLOCK.
 
   !> This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -3370,21 +3616,27 @@ subroutine continuity_PPM_init(Time, G, GV, US, param_file, diag, CS, OBC)
                  "If true, the marginal thickness used and returned from continuity "//&
                  "is bounded from below by a sub-roundoff value.  Otherwise the "//&
                  "minimum is a large negative value to recreate previous answers.", default=.false.)
+  call get_param(param_file, mdl, "DEFAULT_NIBLOCK", default_niblock, &
+                 default=0, do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "DEFAULT_NJBLOCK", default_njblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "DEFAULT_NKBLOCK", default_nkblock, &
+                 default=1, do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "CONTINUITY_NIBLOCK", CS%niblock, &
                  "The i-direction block size used in the mass and volume "//&
                  "flux calculations. A value of 0 uses the full "//&
                  "computational i-domain extent.", &
-                 default=0, layoutParam=.true.)
+                 default=default_niblock, layoutParam=.true.)
   call get_param(param_file, mdl, "CONTINUITY_NJBLOCK", CS%njblock, &
                  "The j-direction block size used in the mass and volume "//&
                  "flux calculations. A value of 0 uses the full "//&
                  "computational j-domain extent.", &
-                 default=1, layoutParam=.true.)
+                 default=default_njblock, layoutParam=.true.)
   call get_param(param_file, mdl, "CONTINUITY_NKBLOCK", CS%nkblock, &
                  "The k-direction block size used in PPM reconstruction "//&
                  "edge value calculations. A value of 0 uses the full "//&
                  "vertical column.", &
-                 default=1, layoutParam=.true.)
+                 default=default_nkblock, layoutParam=.true.)
 
   if (CS%niblock < 0) &
     call MOM_error(FATAL, "CONTINUITY_NIBLOCK must be nonnegative.")
