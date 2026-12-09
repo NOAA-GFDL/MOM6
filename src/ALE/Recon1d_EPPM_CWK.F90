@@ -32,6 +32,7 @@ public EPPM_CWK
 !! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_ppm_cwk.destroy()
+!! - set_PCM_cells()       -> recon1d_ppm_cwk.set_PCM_cells()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_ppm_cwk.init()
 !! - reconstruct_parent()   -> recon1d_ppm_cwk.reconstruct()

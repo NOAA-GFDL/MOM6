@@ -24,9 +24,9 @@ contains
 !> Runs the generic property tests that apply to all reconstructions and returns True for
 !! any fails, False otherwise
 !!
-!! The claimed properties (reflection, h scaling and u scaling) are tested, followed by the
-!! reconstruction's own consistency checks, check_reconstruction(), which apply to all
-!! reconstructions.
+!! The claimed properties (reflection, h scaling and u scaling) are tested, followed by
+!! set_PCM_cells() and the reconstruction's own consistency checks, check_reconstruction(),
+!! which apply to all reconstructions.
 !!
 !! Each property is only tested if the reconstruction claims it. Since the claims are set by
 !! init(), the reconstruction must have been initialized. The state of the reconstruction is
@@ -107,6 +107,13 @@ logical function check_properties(recon, verbose, stdout, stderr, label)
       enddo
     enddo
   endif
+
+  call random_seed( put=seed ) ! So that the columns do not depend on the tests above
+  fails = .false.
+  do n = recon%min_cells(), 12
+    if (test_PCM_cells(recon, n, 20, stdout)) fails = .true.
+  enddo
+  call test%test( fails, 'PCM in indicated cells' )
 
   call random_seed( put=seed ) ! So that the columns do not depend on the tests above
   do n = recon%min_cells(), 12
@@ -229,6 +236,81 @@ logical function test_reflection(this, n, niter, stdout)
   call that%destroy()
 
 end function test_reflection
+
+!> Returns true if set_PCM_cells() does not replace the reconstruction with PCM in the
+!! indicated cells, or changes it in the other cells
+!!
+!! In the indicated cells, f() and average() must return the cell mean exactly and dfdx() must
+!! return zero, which is what the OM4-era build_reconstructions_1d() does with PCM_cell.
+logical function test_PCM_cells(this, n, niter, stdout)
+  class(Recon1d), intent(inout) :: this    !< This reconstruction
+  integer,        intent(in)    :: n       !< Number of cells in the column
+  integer,        intent(in)    :: niter   !< Number of random columns to try
+  integer,        intent(in)    :: stdout  !< I/O channel for stdout
+  ! Local variables
+  class(Recon1d), allocatable :: that ! The reconstruction with PCM in some cells
+  real, parameter :: h_neglect = 1.e-30 ! A negligible thickness [H]
+  real :: h(n) ! Thicknesses of the column [H]
+  real :: u(n) ! Cell means of the column [A]
+  logical :: PCM_cell(n) ! True in the cells that are to use PCM
+  real :: r ! A random number [nondim]
+  real :: xa, xb ! Positions within a cell [nondim]
+  real :: val(3), val_p(3) ! f(xa), dfdx(xa) and the average from xa to xb, without and with
+                           ! PCM in the indicated cells [A], [A], [A]
+  integer :: iter, k, i, j
+
+  allocate( that, mold=this )
+  call this%init(n, h_neglect=h_neglect)
+  call that%init(n, h_neglect=h_neglect)
+
+  test_PCM_cells = .false.
+  columns: do iter = 1, niter
+    do k = 1, n
+      call random_number( r )
+      if (r < 0.05) then
+        h(k) = 0.
+      else
+        call random_number( h(k) )
+      endif
+      call random_number( r )
+      PCM_cell(k) = (r < 0.3)
+    enddo
+    call random_number( u )
+
+    call this%reconstruct(h, u)
+    call that%reconstruct(h, u)
+    call that%set_PCM_cells(PCM_cell)
+
+    do k = 1, n
+      do i = 0, 8
+        xa = 0.125 * real(i)
+        do j = i, 8
+          xb = 0.125 * real(j)
+          if (PCM_cell(k)) then
+            val(:) = (/ u(k), 0., u(k) /)
+          else
+            val(:) = (/ this%f(k, xa), this%dfdx(k, xa), this%average(k, xa, xb) /)
+          endif
+          val_p(:) = (/ that%f(k, xa), that%dfdx(k, xa), that%average(k, xa, xb) /)
+          if (any( val(:) /= val_p(:) )) then ! Write the details of the first fail only
+            test_PCM_cells = .true.
+            write(stdout,'(a,i0,a,i0,a,l1,a,f5.3,a,f5.3)') 'test_PCM_cells: iter=', iter, &
+                  ' k=', k, ' PCM_cell=', PCM_cell(k), ' x=', xa, ' to ', xb
+            write(stdout,*) ' h=', h
+            write(stdout,*) ' u=', u
+            write(stdout,*) ' PCM_cell=', PCM_cell
+            write(stdout,*) ' expected f, dfdx, average=', val
+            write(stdout,*) ' with set_PCM_cells()=', val_p
+            exit columns
+          endif
+        enddo
+      enddo
+    enddo
+  enddo columns
+
+  call that%destroy()
+
+end function test_PCM_cells
 
 !> Returns true if the reconstruction of a column is not, bitwise, the same as that of the column
 !! with thicknesses, and h_neglect, scaled by h_scale

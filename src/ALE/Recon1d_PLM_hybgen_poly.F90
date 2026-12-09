@@ -29,6 +29,7 @@ public PLM_hybgen_poly
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()           -> recon1d_plm_hybgen.unit_tests()
 !! - destroy()              -> recon1d_plm_hybgen.destroy()
+!! - set_PCM_cells()       -> recon1d_plm_hybgen.set_PCM_cells()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_plm_hybgen.init()
 !! - reconstruct_parent()   -> recon1d_plm_hybgen.reconstruct()
