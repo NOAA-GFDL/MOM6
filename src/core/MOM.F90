@@ -3406,11 +3406,29 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (associated(CS%OBC)) then
-    ! With OBC_RESERVOIR_INIT_BUG, the T/S reservoirs of a new run take interior values even
-    ! where external T/S data exist, unless DIABATIC_FIRST is true.
+    ! Set h outside the OBCs to a silly value before any segment field is set from h.
+    if (obc_debug_test) call open_boundary_test_extern_h(G, GV, CS%OBC, CS%h)
+
+    ! Read and calculate segment dynamic fields. Needed for
+    ! (a) continuity calls in initialize_dyn_*
+    ! (b) segment%dz used for subsequent read_OBC_tracer_data call
+    ! (c) One-time dynamic update when OBC_VALUE_UPDATE_BUG=True
+    !   Calculate tv%SpV_avg for dz used in read_OBC_*_data
+    call calc_derived_thermo(CS%tv, CS%h, G, GV, US)
+    !   OBC file -> segment%field()%buffer_dst
+    call read_OBC_dynamics_data(G, GV, US, CS%OBC, CS%tv, CS%h, Time)
+    !   segment%field()%buffer_dst -> segment%normal_trans etc
+    call update_OBC_dynamics_data(G, GV, US, CS%OBC, CS%h, Time)
+    !   h -> %h and %h_res
+    if (CS%OBC%use_h_res) &
+      call fill_thickness_segments(G, GV, US, CS%OBC, CS%h)
+
+    ! T/S reservoirs (and in some cases, external data) are initialized by interior data.
+    ! OBC_RESERVOIR_INIT_BUG means T/S reservoirs of a new run take interior values.
+    ! Not applied when DIABATIC_FIRST=true.
     OBC_tres_init_bug = CS%OBC%reservoir_init_bug .and. (.not. CS%diabatic_first) .and. new_sim
-    ! Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or a global user config,
-    ! in which case they take interior values instead.  This is likely a bug or at least should be discouraged.
+    !   Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or a global user config,
+    !   in which case they take interior values instead.  This is likely a bug or at least should be discouraged.
     OBC_t_init_from_interior = CS%OBC%ts_needed_bug .or. CS%OBC%user_BCs_set_globally
     if (use_temperature) then
       if (OBC_t_init_from_interior) &
@@ -3421,33 +3439,22 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
         call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.true.)
     endif
 
-    call initialize_user_OBCs(CS%tv, CS%OBC, G, GV, US, param_file, CS%tracer_Reg)
-
-    if (CS%debug) then
-      call hchksum(G%mask2dT, 'After initialize_user_OBCs: mask2dT ', G%HI)
-      call uvchksum('After initialize_user_OBCs: mask2dC[uv]', G%mask2dCu, G%mask2dCv, G%HI)
-      call qchksum(G%mask2dBu, 'After initialize_user_OBCs: mask2dBu ', G%HI)
-    endif
-    if (obc_debug_test) call open_boundary_test_extern_h(G, GV, CS%OBC, CS%h)
-
-    if (CS%OBC%use_h_res) &
-      call fill_thickness_segments(G, GV, US, CS%OBC, CS%h)
-
-    if (use_temperature) then
-      call pass_var(CS%tv%T, G%Domain, complete=.false.)
-      call pass_var(CS%tv%S, G%Domain, complete=.true.)
-    endif
-    call calc_derived_thermo(CS%tv, CS%h, G, GV, US)
-
-    ! Call this during initialization to fill boundary arrays from fixed values
-    call read_OBC_dynamics_data(G, GV, US, CS%OBC, CS%tv, CS%h, Time)
-    call update_OBC_dynamics_data(G, GV, US, CS%OBC, CS%h, Time)
-    ! BGC data is not read/updated at initialization since OBC%update_OBC_seg_data is false.
-    call read_OBC_tracer_data(G, GV, US, CS%OBC, Time, include_bgc=.false.)
-    call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
-    if (.not. OBC_tres_init_bug) &
+    ! T/S reservoirs are initialized by external data.
+    ! OBC file -> segment%field()%buffer_dst -> segment%tr_Reg%Tr()%tres
+    ! Note BGC data is deliberately not read/updated at initialization since OBC%update_OBC_seg_data is false.
+    if (.not. OBC_tres_init_bug) then
+      ! OBC file -> segment%field()%buffer_dst
+      call read_OBC_tracer_data(G, GV, US, CS%OBC, Time, include_bgc=.false.)
       ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%tres
       call initialize_OBC_tracer_reservoirs(CS%OBC)
+    endif
+
+    ! Set OBC tracer external data for the time invariant VALUE mode
+    if (.not. CS%OBC%any_needs_IO_for_data) &
+      ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%t
+      call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
+
+    call initialize_user_OBCs(CS%tv, CS%OBC, G, GV, US, param_file, CS%tracer_Reg)
   endif
 
   if (use_ice_shelf .and. CS%debug) then
