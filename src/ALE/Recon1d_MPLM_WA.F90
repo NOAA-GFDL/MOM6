@@ -59,9 +59,9 @@ subroutine init(this, n, h_neglect, check)
 
   call this%PLM_CW%init( n, h_neglect=h_neglect, check=check )
 
-  ! Not checked because MOM_remapping:test_recon_consistency fails abysmally, e.g.
-  ! using intel/2023.2.0 on gaea at iter=6 with um~0.581492556923472, ul~0.402083491713151
-  ! and ur~0.749082615698503
+  ! Not checked because the random-column consistency test (formerly in MOM_remapping) fails
+  ! abysmally, e.g. using intel/2023.2.0 on gaea at iter=6 with um~0.581492556923472,
+  ! ul~0.402083491713151 and ur~0.749082615698503
   this%check_mean_of_edges = .false.
 
   ! The monotonized slopes order the edge values across edges
