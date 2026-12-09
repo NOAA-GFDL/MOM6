@@ -95,6 +95,7 @@ subroutine reconstruct(this, h, u)
   real :: slp ! The PLM slopes (difference across cell) [A]
   real :: sigma_l, sigma_c, sigma_r ! Left, central and right slope estimates as
                                     ! differences across the cell [A]
+  real :: wsig_l, wsig_r ! Weighted left and right differences used in sigma_c [A]
   real :: u_min, u_max ! Minimum and maximum value across cell [A]
   real :: u_l, u_r, u_c ! Left, right, and center values [A]
   real :: h_l, h_c, h_r ! Thickness of left, center and right cells [H]
@@ -132,9 +133,12 @@ subroutine reconstruct(this, h, u)
     ! Piecewise Parabolic Method, Colella and Woodward (1984),
     ! http://dx.doi.org/10.1016/0021-991(84)90143-8.
     ! For uniform resolution it simplifies to ( u_r - u_l )/2 .
-    sigma_c = ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( &
-                  ( 2.*h_l + h_c ) / ( h_r + h_c0 ) * sigma_r &
-                + ( 2.*h_r + h_c ) / ( h_l + h_c0 ) * sigma_l )
+    ! The two weighted differences are evaluated in separate statements so that neither product
+    ! can be fused with the sum (FMA), which would make the slope of a reflected column differ
+    ! from the negated slope. Some compilers fuse products with sums despite parentheses.
+    wsig_r = ( ( 2.*h_l + h_c ) / ( h_r + h_c0 ) ) * sigma_r
+    wsig_l = ( ( 2.*h_r + h_c ) / ( h_l + h_c0 ) ) * sigma_l
+    sigma_c = ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( wsig_r + wsig_l )
 
     ! Limit slope so that reconstructions are bounded by neighbors
     u_min = min( u_l, u_c, u_r )
