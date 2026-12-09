@@ -12,12 +12,12 @@
 !! The first and last cells are always limited to PCM.
 module Recon1d_PPM_H4_2019
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PPM, only : PPM
 
 implicit none ; private
 
-public PPM_H4_2019, testing
+public PPM_H4_2019
 
 !> PPM reconstruction following White and Adcroft, 2008
 !!

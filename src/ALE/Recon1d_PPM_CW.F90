@@ -13,13 +13,13 @@
 !! set to PCM. The reconstructions are grid-spacing dependent, and so quasi-forth order in h.
 module Recon1d_PPM_CW
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PPM, only : PPM
 use Recon1d_PLM_CW, only : PLM_CW
 
 implicit none ; private
 
-public PPM_CW, testing
+public PPM_CW
 
 !> PPM reconstruction following Colella and Woordward, 1984.
 !!

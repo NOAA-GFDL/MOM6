@@ -11,12 +11,12 @@
 !! This does not yield monotonic profiles for the general remapping problem.
 module Recon1d_PLM_CW
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PLM, only : PLM
 
 implicit none ; private
 
-public PLM_CW, testing
+public PLM_CW
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!

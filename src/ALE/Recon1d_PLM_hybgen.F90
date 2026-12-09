@@ -15,12 +15,12 @@
 !! equiavalent to the recon1d_plm_hybgen module (this implementation).
 module Recon1d_PLM_hybgen
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PLM, only : PLM
 
 implicit none ; private
 
-public PLM_hybgen, testing
+public PLM_hybgen
 
 !> PLM reconstruction following "hybgen".
 !!

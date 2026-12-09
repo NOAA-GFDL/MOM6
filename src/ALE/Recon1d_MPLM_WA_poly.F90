@@ -13,11 +13,12 @@
 !! not preferred but was the form used in OM4.
 module Recon1d_MPLM_WA_poly
 
-use Recon1d_MPLM_WA, only : MPLM_WA, testing
+use numerical_testing_type, only : testing
+use Recon1d_MPLM_WA, only : MPLM_WA
 
 implicit none ; private
 
-public MPLM_WA_poly, testing
+public MPLM_WA_poly
 
 !> Limited Monotonic PLM reconstruction following White and Adcroft, 2008
 !!

@@ -14,12 +14,11 @@
 !! resulting calculations are properly bounded.
 module Recon1d_PLM_CWK
 
-use Recon1d_type, only : testing
 use Recon1d_PLM_CW, only : PLM_CW
 
 implicit none ; private
 
-public PLM_CWK, testing
+public PLM_CWK
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!

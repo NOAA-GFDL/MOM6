@@ -3,12 +3,12 @@ module Recon1d_PLM_WLS
 
 ! This file is part of MOM6. See LICENSE.md for the license.
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PLM, only : PLM, PLM_check_reconstruction => check_reconstruction
 
 implicit none ; private
 
-public PLM_WLS, testing
+public PLM_WLS
 
 !> PLM reconstruction using Weighted Least Squares constrained to conserve for central cell
 !!

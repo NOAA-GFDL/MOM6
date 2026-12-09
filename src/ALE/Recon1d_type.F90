@@ -5,12 +5,9 @@
 !> A generic type for vertical 1D reconstructions
 module Recon1d_type
 
-use numerical_testing_type, only : testing
-
 implicit none ; private
 
 public Recon1d
-public testing
 
 !> The base class for implementations of 1D reconstructions
 type, abstract :: Recon1d
