@@ -7,9 +7,9 @@
 !!
 !! This extends recon1d_plm_hybgen and differs only in average(), which uses the same expressions
 !! as the OM4-era function mom_remapping::average_value_ppoly() so that the answers are bitwise
-!! identical to REMAPPING_SCHEME="PLM_HYBGEN". In particular, for a vanishing interval (xa=xb)
-!! the point value is evaluated from the nearer edge, which introduces an asymmetry that is not
-!! present in recon1d_plm_hybgen.
+!! identical to REMAPPING_SCHEME="PLM_HYBGEN". These expressions, the polynomial form for an
+!! interval and the nearer edge for a vanishing interval (xa=xb), are not reflection symmetric,
+!! unlike those of recon1d_plm_hybgen.
 module Recon1d_PLM_hybgen_poly
 
 use Recon1d_PLM_hybgen, only : PLM_hybgen
@@ -21,7 +21,7 @@ public PLM_hybgen_poly
 !> PLM reconstruction following "hybgen", reproducing the OM4-era evaluation.
 !!
 !! The source for the methods ultimately used by this class are:
-!! - init()                 -> recon1d_plm_hybgen.init()
+!! - init()                    *locally defined
 !! - reconstruct()          -> recon1d_plm_hybgen.reconstruct()
 !! - average()                 *locally defined
 !! - f()                    -> recon1d_plm_hybgen.f()
@@ -35,6 +35,8 @@ public PLM_hybgen_poly
 type, extends (PLM_hybgen) :: PLM_hybgen_poly
 
 contains
+  !> Implementation of the PLM_hybgen_poly initialization
+  procedure :: init => init
   !> Implementation of the PLM_hybgen_poly average over an interval [A]
   procedure :: average => average
 
@@ -42,18 +44,35 @@ end type PLM_hybgen_poly
 
 contains
 
+!> Initialize a 1D PLM_hybgen_poly reconstruction for n cells
+subroutine init(this, n, h_neglect, check)
+  class(PLM_hybgen_poly), intent(out) :: this      !< This reconstruction
+  integer,                intent(in)  :: n         !< Number of cells in this column
+  real, optional,         intent(in)  :: h_neglect !< A negligibly small width used in cell
+                                                   !! reconstructions [H]
+  logical, optional,      intent(in)  :: check     !< If true, enable some consistency checking
+
+  call this%PLM_hybgen%init( n, h_neglect=h_neglect, check=check )
+
+  ! Not reflection symmetric because average() uses the OM4-era expressions of PLM_HYBGEN
+  this%claims_reflection = .false.
+
+end subroutine init
+
 !> Average between xa and xb for cell k of a 1D PLM reconstruction [A]
 !!
-!! For xb>xa this is the same as recon1d_plm_hybgen.average(). For xa=xb the point value is
-!! evaluated from the nearer edge, as in mom_remapping::average_value_ppoly().
+!! For xb>xa this integrates the polynomial form of the reconstruction. For xa=xb the point value
+!! is evaluated from the nearer edge. Both are as in mom_remapping::average_value_ppoly().
 real function average(this, k, xa, xb)
   class(PLM_hybgen_poly), intent(in) :: this !< This reconstruction
   integer,       intent(in) :: k    !< Cell number
   real,          intent(in) :: xa   !< Start of averaging interval on element (0 to 1) [nondim]
   real,          intent(in) :: xb   !< End of averaging interval on element (0 to 1) [nondim]
+  real :: xmab ! Mid-point between xa and xb (0 to 1) [nondim]
 
   if (xb > xa) then
-    average = this%PLM_hybgen%average(k, xa, xb)
+    xmab = 0.5 * ( xa + xb )
+    average = this%ul(k) + xmab * this%slp(k)
   else ! Point value, using the same expressions as the OM4-era average_value_ppoly()
     if (xa < 0.5) then
       average = this%ul(k) + xa * ( this%ur(k) - this%ul(k) )
@@ -68,8 +87,7 @@ end function average
 !!
 !! \section section_recon1d_plm_hybgen_poly PLM (hybgen) reproducing OM4-era answers
 !!
-!! This is recon1d_plm_hybgen with the evaluation of averages over vanishing intervals changed to
-!! reproduce the OM4-era scheme REMAPPING_SCHEME="PLM_HYBGEN" bitwise. Use recon1d_plm_hybgen
-!! for new work.
+!! This is recon1d_plm_hybgen with the evaluation of averages changed to reproduce the OM4-era
+!! scheme REMAPPING_SCHEME="PLM_HYBGEN" bitwise. Use recon1d_plm_hybgen for new work.
 
 end module Recon1d_PLM_hybgen_poly
