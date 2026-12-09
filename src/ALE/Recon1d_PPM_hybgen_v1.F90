@@ -121,9 +121,8 @@ end subroutine reconstruct
 !!
 !! Calls polynomial_functions::average_value_ppoly(), the OM4-era function used by the PPM_HYBGEN
 !! scheme, rather than a copy of its expressions, because copies can compile differently (for
-!! example by fusing different multiplies and adds), and then clamps the result to
-!! [min(ul,ur), max(ul,ur)]. This replicates the evaluation and the force_bounds_in_subcell
-!! behavior of the equivalent old-style PPM_HYBGEN scheme.
+!! example by fusing different multiplies and adds). The sub-cell averages are bounded, as by the
+!! PPM_HYBGEN scheme with REMAP_BOUND_INTERMEDIATE_VALUES=True, by remap_to_sub_grid().
 real function average(this, k, xa, xb)
   class(PPM_hybgen_v1), intent(in) :: this !< This reconstruction
   integer,              intent(in) :: k    !< Cell number
@@ -133,16 +132,12 @@ real function average(this, k, xa, xb)
   real :: u_c(1)       ! The mean value of cell k [A]
   real :: u_e(1,2)     ! The left and right edge values of cell k [A]
   real :: coefs(1,1)   ! Polynomial coefficients, which are not used for PPM [A]
-  real :: u_lo, u_hi   ! Bounds on the sub-cell average given by the edge values [A]
 
   u_c(1) = this%u_mean(k)
   u_e(1,1) = this%ul(k)
   u_e(1,2) = this%ur(k)
   coefs(1,1) = 0.
   average = average_value_ppoly(1, u_c, u_e, coefs, INTEGRATION_PPM, 1, xa, xb)
-  u_lo = min(this%ul(k), this%ur(k))
-  u_hi = max(this%ul(k), this%ur(k))
-  average = max(u_lo, min(u_hi, average))
 
 end function average
 
