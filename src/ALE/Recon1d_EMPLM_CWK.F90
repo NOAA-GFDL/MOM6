@@ -11,12 +11,12 @@
 !! cell (i.e. extrapolates from the interior).
 module Recon1d_EMPLM_CWK
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_MPLM_CWK, only : MPLM_CWK
 
 implicit none ; private
 
-public EMPLM_CWK, testing
+public EMPLM_CWK
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!

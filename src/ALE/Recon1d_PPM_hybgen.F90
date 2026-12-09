@@ -16,12 +16,12 @@
 !! because "PPM_HYBGEN" uses PCM for vanished layers whereas "PPM_CW" does not.
 module Recon1d_PPM_hybgen
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PPM_CW, only : PPM_CW
 
 implicit none ; private
 
-public PPM_hybgen, testing
+public PPM_hybgen
 
 !> PPM reconstruction following White and Adcroft, 2008
 !!

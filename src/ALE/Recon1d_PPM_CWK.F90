@@ -14,13 +14,13 @@
 !! when the grid spacing is variable.
 module Recon1d_PPM_CWK
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PPM, only : PPM
 use Recon1d_PLM_CWK, only : PLM_CWK
 
 implicit none ; private
 
-public PPM_CWK, testing
+public PPM_CWK
 
 !> PPM reconstruction in index space (no grid dependence).
 !!

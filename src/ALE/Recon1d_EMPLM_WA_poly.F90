@@ -11,7 +11,8 @@
 !! but was the form used in OM4.
 module Recon1d_EMPLM_WA_poly
 
-use Recon1d_MPLM_WA_poly, only : MPLM_WA_poly, testing
+use numerical_testing_type, only : testing
+use Recon1d_MPLM_WA_poly, only : MPLM_WA_poly
 
 implicit none ; private
 

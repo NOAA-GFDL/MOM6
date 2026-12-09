@@ -12,13 +12,14 @@
 !! The first and last cells are always limited to PCM.
 module Recon1d_PPM_H4_2018
 
-use Recon1d_PPM_H4_2019, only : PPM_H4_2019, testing
+use numerical_testing_type, only : testing
+use Recon1d_PPM_H4_2019, only : PPM_H4_2019
 use regrid_edge_values, only : bound_edge_values, check_discontinuous_edge_values
 use regrid_solvers, only :  solve_linear_system
 
 implicit none ; private
 
-public PPM_H4_2018, testing
+public PPM_H4_2018
 
 !> PPM reconstruction following White and Adcroft, 2008
 !!

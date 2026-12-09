@@ -10,12 +10,12 @@
 !! The first and last cells are always limited to PCM.
 module Recon1d_MPLM_CWK
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_PLM_CWK, only : PLM_CWK
 
 implicit none ; private
 
-public MPLM_CWK, testing
+public MPLM_CWK
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!
