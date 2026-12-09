@@ -2612,14 +2612,6 @@ subroutine setup_OBC_tracer_reservoirs(G, GV, OBC, restart_CS)
         if (segment%is_E_or_W .and. set_tres_x) then
           I = segment%HI%IsdB
           do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
-            ! Reviewer note, to be removed: the old OBC%tres_[xy] = %t route, taken for reservoirs that are
-            ! not is_initialized, is replaced by %tres, which now holds the same values in every case:
-            !  * OBC_RESERVOIR_INIT_BUG on a new run: this routine used to be called right after the interior
-            !    fill of %t, before initialize_OBC_tracer_reservoirs.  Now %tres gets that same interior
-            !    fill and initialize_OBC_tracer_reservoirs is skipped, so this later call gives the same values.
-            !  * T/S without external data: %t and %tres are filled from the same interior values.
-            !  * BGC tracers: fill_obgc_segments sets %tres = %t, and neither changes before this call.
-            !  * T/S with external data and OBC_scalar tracers are is_initialized and already used %tres.
             OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,j,k)
           enddo ; enddo
         elseif (segment%is_N_or_S .and. set_tres_y) then
@@ -5462,15 +5454,7 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
       enddo ; enddo
     endif
 
-    ! BGC reservoirs are never is_initialized here: register_obgc_segments passes no OBC_scalar,
-    ! and initialize_OBC_tracer_reservoirs skips BGC tracers at startup.
     segment%tr_Reg%Tr(nt)%tres(:,:,:) = segment%tr_Reg%Tr(nt)%t(:,:,:)
-
-    ! Reviewer note, to be removed: the OBC_RESERVOIR_INIT_BUG branch that wrote OBC%tres_[xy] here is
-    ! deleted.  It was needed only because the early setup_OBC_tracer_reservoirs call in initialize_MOM
-    ! wrote tres_[xy] before this fill and marked them initialized, so the later setup call skipped them.
-    ! Without the early call, the later setup_OBC_tracer_reservoirs sets tres_[xy] from this %tres with
-    ! the same I_scale, giving the same values.
   enddo ! End of loop over segments.
 end subroutine fill_obgc_segments
 
