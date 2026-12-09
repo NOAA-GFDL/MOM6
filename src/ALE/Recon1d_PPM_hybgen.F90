@@ -33,7 +33,7 @@ public PPM_hybgen, testing
 !! - average()                 *locally defined but calls recon1d_ppm_cw.average()
 !! - f()                    -> recon1d_ppm_cw.f()
 !! - dfdx()                 -> recon1d_ppm_cw.dfdx()
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - unit_tests()           -> recon1d_ppm_cw.unit_tests()
 !! - destroy()              -> recon1d_ppm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
@@ -46,8 +46,6 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of the PPM_hybgen average over an interval [A]
   procedure :: average => average
-  !> Implementation of check reconstruction for the PPM_hybgen reconstruction
-  procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the PPM_hybgen reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -138,53 +136,6 @@ real function average(this, k, xa, xb)
   average = max(u_lo, min(u_hi, average))
 
 end function average
-
-!> Checks the PPM_hybgen reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(PPM_hybgen), intent(in) :: this !< This reconstruction
-  real,              intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,              intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  ! Simply checks the internal copy of "u" is exactly equal to "u"
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! If (u - ul) has the opposite sign from (ur - u), then this cell has an interior extremum
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! The following consistency checks would fail for this implementation of PPM CW,
-  ! due to round off in the final limiter violating the monotonicity of edge values,
-  ! but actually passes due to the second pass of the limiters with explicit bounding.
-  ! i.e. This implementation cheats!
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
 
 !> Runs PPM_hybgen reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)

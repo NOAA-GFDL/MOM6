@@ -27,7 +27,7 @@ public MPLM_WA_poly, testing
 !! - average()                 *locally defined
 !! - f()                    -> recon1d_mplm_wa   -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_wa   -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_wa   -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()       *locally defined
@@ -46,8 +46,6 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of the MPLM_WA_poly average over an interval [A]
   procedure :: average => average
-  !> Implementation of check reconstruction for the MPLM_WA_poly reconstruction
-  procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the MPLM_WA_poly reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -93,6 +91,9 @@ subroutine init(this, n, h_neglect, check)
   this%claims_reflection = .false.
 
   this%is_initialized = .true.
+
+  ! The polynomial representation passes this check, unlike MPLM_WA
+  this%check_mean_of_edges = .true.
 
 end subroutine init
 
@@ -403,51 +404,6 @@ subroutine remap_to_sub_grid(this, h0, u0, n1, h_sub, &
 
 end subroutine remap_to_sub_grid
 #endif
-
-!> Checks the MPLM_WA_poly reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(MPLM_WA_poly), intent(in) :: this !< This reconstruction
-  real,                intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,                intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  ! Check order of u, ur, ul
-  ! Note that in OM4 implementation, we were not consistent for top and bottom layers due
-  ! extrapolation using cell means rather than edge values
-  do K = 2, this%n-2
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)

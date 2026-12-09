@@ -22,7 +22,7 @@ public EMPLM_WA
 !! - average()              -> recon1d_mplm_wa           -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_mplm_wa           -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_wa           -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction() -> recon1d_mplm_wa.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_wa           -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_mplm_wa           -> recon1d_plm_cw        -> recon1d_type.remap_to_sub_grid()

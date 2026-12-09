@@ -22,12 +22,12 @@ public MPLM_WA, testing
 !> Limited Monotonic PLM reconstruction following White and Adcroft, 2008
 !!
 !! The source for the methods ultimately used by this class are:
-!! - init()                 -> recon1d_plm_cw.init()
+!! - init()                    *locally defined
 !! - reconstruct()             *locally defined
 !! - average()              -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_plm_cw           -> recon1d_type.remap_to_sub_grid()
@@ -36,10 +36,10 @@ public MPLM_WA, testing
 type, extends (PLM_CW) :: MPLM_WA
 
 contains
+  !> Implementation of the MPLM_WA initialization
+  procedure :: init => init
   !> Implementation of the MPLM_WA reconstruction
   procedure :: reconstruct => reconstruct
-  !> Implementation of check reconstruction for the MPLM_WA reconstruction
-  procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the MPLM_WA reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -49,6 +49,25 @@ contains
 end type MPLM_WA
 
 contains
+
+!> Initialize a 1D MPLM_WA reconstruction for n cells
+subroutine init(this, n, h_neglect, check)
+  class(MPLM_WA),    intent(out) :: this      !< This reconstruction
+  integer,           intent(in)  :: n         !< Number of cells in this column
+  real, optional,    intent(in)  :: h_neglect !< A negligibly small width used in cell reconstructions [H]
+  logical, optional, intent(in)  :: check     !< If true, enable some consistency checking
+
+  call this%PLM_CW%init( n, h_neglect=h_neglect, check=check )
+
+  ! Not checked because MOM_remapping:test_recon_consistency fails abysmally, e.g.
+  ! using intel/2023.2.0 on gaea at iter=6 with um~0.581492556923472, ul~0.402083491713151
+  ! and ur~0.749082615698503
+  this%check_mean_of_edges = .false.
+
+  ! The monotonized slopes order the edge values across edges
+  this%check_edges_ordered = .true.
+
+end subroutine init
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
 subroutine reconstruct(this, h, u)
@@ -180,56 +199,6 @@ real elemental pure function PLM_monotonized_slope(u_l, u_c, u_r, s_l, s_c, s_r)
   PLM_monotonized_slope = sign( slp, s_c )
 
 end function PLM_monotonized_slope
-
-!> Checks the MPLM_WA reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(MPLM_WA), intent(in) :: this !< This reconstruction
-  real,           intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,           intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! This next test fails abysmally!
-  ! Using intel/2023.2.0 on gaea, MOM_remapping:test_recon_consistency iter=6
-  !    um~0.581492556923472  ul~0.402083491713151 ur~0.749082615698503
-  ! Check the cell is a straight line (to within machine precision)
-! do k = 1, this%n
-!   if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-!        max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-! enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check order of u, ur, ul
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)
