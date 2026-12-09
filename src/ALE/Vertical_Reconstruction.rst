@@ -102,7 +102,7 @@ The following table summarizes the newly refactored methods based on the class r
      - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
      - :api:`recon1d_ppm_cw`
    * - C_PPM_HYBGEN
-     - PPM (equivalent to PPM_HYBGEN)
+     - PPM following hybgen, with reflection symmetric evaluation
      - :api:`recon1d_ppm_hybgen`
    * - C_PPM_HYBGEN_V1
      - PPM (equivalent to PPM_HYBGEN)
