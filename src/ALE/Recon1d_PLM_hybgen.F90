@@ -91,8 +91,8 @@ subroutine init(this, n, h_neglect, check)
 
   this%is_initialized = .true.
 
-  ! Not checked because MOM_remapping:test_recon_consistency failed with Intel/2023.2.0
-  ! on gaea at iter=84 and iter=161
+  ! Not checked because the random-column consistency test (formerly in MOM_remapping) failed
+  ! with Intel/2023.2.0 on gaea at iter=84 and iter=161
   this%check_edges_bounded = .false.
 
   ! PLM is not globally monotonic, so the edge values are not ordered across edges

@@ -6,8 +6,10 @@
 !!
 !! The tests are written once, against the public interface of class(Recon1d), and apply to all
 !! reconstructions. Which properties are tested is declared by each reconstruction through its
-!! claims_* flags, which are set by its init(). The reconstructions declare their properties,
-!! and the generic tests of them, with their reporting through numerical_testing_type, are here.
+!! claims_* flags, and the consistency checks that apply through its check_* flags and
+!! check_reconstruction(). The flags are set by its init(). The reconstructions declare their
+!! properties, and the generic tests of them, with their reporting through
+!! numerical_testing_type, are here.
 module Recon1d_properties
 
 use numerical_testing_type, only : testing
@@ -22,7 +24,9 @@ contains
 !> Runs the generic property tests that apply to all reconstructions and returns True for
 !! any fails, False otherwise
 !!
-!! The claimed properties are tested, which is so far only reflection.
+!! The claimed properties (reflection, h scaling and u scaling) are tested, followed by the
+!! reconstruction's own consistency checks, check_reconstruction(), which apply to all
+!! reconstructions.
 !!
 !! Each property is only tested if the reconstruction claims it. Since the claims are set by
 !! init(), the reconstruction must have been initialized. The state of the reconstruction is
@@ -40,6 +44,14 @@ logical function check_properties(recon, verbose, stdout, stderr, label)
   integer, allocatable :: seed(:), saved_seed(:) ! Random number seeds
   integer :: n ! Number of cells in a test column
   character(len=8) :: n_str ! n as a string
+  integer, parameter :: h_scale_exp(6) = (/ -60, -30, -10, 10, 30, 60 /) ! Exponents of 2 by
+                        ! which to scale the thicknesses
+  integer, parameter :: u_scale_exp(5) = (/ -60, -10, 0, 10, 60 /) ! Exponents of 2 by which
+                        ! to scale the cell means, with both signs
+  real :: u_scale ! Factor by which to scale the cell means [nondim]
+  logical :: fails ! True if any column fails
+  integer :: m ! Index into h_scale_exp or u_scale_exp
+  integer :: sgn ! Sign of u_scale
 
   call test%set( verbose=verbose, stdout=stdout, stderr=stderr )
 
@@ -64,11 +76,85 @@ logical function check_properties(recon, verbose, stdout, stderr, label)
     enddo
   endif
 
+  call random_seed( put=seed ) ! So that the columns do not depend on the tests above
+  if (recon%claims_h_scaling) then
+    do m = 1, size(h_scale_exp)
+      write(n_str,'(i0)') h_scale_exp(m)
+      fails = .false.
+      do n = recon%min_cells(), 12
+        if (test_h_scaling(recon, n, 20, 2.**h_scale_exp(m), stdout)) fails = .true.
+      enddo
+      call test%test( fails, 'h scaling by 2**'//trim(n_str) )
+    enddo
+  endif
+
+  call random_seed( put=seed ) ! So that the columns do not depend on the tests above
+  if (recon%claims_u_scaling) then
+    do sgn = -1, 1, 2
+      do m = 1, size(u_scale_exp)
+        if (sgn == 1 .and. u_scale_exp(m) == 0) cycle ! Scaling by 1 is not a test
+        u_scale = real(sgn) * 2.**u_scale_exp(m)
+        write(n_str,'(i0)') u_scale_exp(m)
+        fails = .false.
+        do n = recon%min_cells(), 12
+          if (test_u_scaling(recon, n, 20, u_scale, stdout)) fails = .true.
+        enddo
+        if (sgn == 1) then
+          call test%test( fails, 'u scaling by 2**'//trim(n_str) )
+        else
+          call test%test( fails, 'u scaling by -2**'//trim(n_str) )
+        endif
+      enddo
+    enddo
+  endif
+
+  call random_seed( put=seed ) ! So that the columns do not depend on the tests above
+  do n = recon%min_cells(), 12
+    write(n_str,'(i0)') n
+    call test%test( test_consistency(recon, n, 300, stdout), 'consistency, n='//trim(n_str) )
+  enddo
+
   call random_seed( put=saved_seed )
 
   check_properties = test%summarize( trim(label)//':check_properties' )
 
 end function check_properties
+
+!> Returns true if check_reconstruction() finds an inconsistency in the reconstruction of any of
+!! niter random columns
+!!
+!! The columns have random cell means, and random thicknesses of which about 5% are zero.
+logical function test_consistency(recon, n, niter, stdout)
+  class(Recon1d), intent(inout) :: recon  !< The reconstruction to test
+  integer,        intent(in)    :: n      !< Number of cells in the column
+  integer,        intent(in)    :: niter  !< Number of random columns to try
+  integer,        intent(in)    :: stdout !< I/O channel for stdout
+  ! Local variables
+  real :: h(n) ! Thicknesses of the column [H]
+  real :: u(n) ! Cell means of the column [A]
+  integer :: iter, k
+
+  call recon%init(n, h_neglect=1.e-30)
+
+  test_consistency = .false.
+  do iter = 1, niter
+    call random_number( h ) ! In range 0-1
+    h(:) = max(0., h(:) - 0.05) ! Make 5% of values equal to zero
+    call random_number( u ) ! In range 0-1
+
+    call recon%reconstruct(h, u)
+    if (recon%check_reconstruction(h, u)) then ! Write the details of the first fail only
+      test_consistency = .true.
+      write(stdout,'(a,i0)') 'test_consistency: iter=', iter
+      write(stdout,*) ' h=', h
+      write(stdout,*) ' u=', u
+      write(stdout,*) ' f at left edges=', (recon%f(k, 0.), k=1,n)
+      write(stdout,*) ' f at right edges=', (recon%f(k, 1.), k=1,n)
+      exit
+    endif
+  enddo
+
+end function test_consistency
 
 !> Returns true if the reconstruction of a reflected column is not, bitwise, the reflection of
 !! the reconstruction of the original column
@@ -143,5 +229,147 @@ logical function test_reflection(this, n, niter, stdout)
   call that%destroy()
 
 end function test_reflection
+
+!> Returns true if the reconstruction of a column is not, bitwise, the same as that of the column
+!! with thicknesses, and h_neglect, scaled by h_scale
+!!
+!! This is the property needed for the dimensional rescaling of thickness (as in test.dim.h) to
+!! leave answers unchanged. The column has random cell means, and random thicknesses of which
+!! 5% are zero. Scaling by a power of two is exact so that any difference is a dependence of the
+!! reconstruction, or its evaluation, on the units of thickness. Since f(), dfdx() and average()
+!! are functions of the non-dimensional position within a cell, they are compared unscaled.
+!! h_neglect is scaled with the thicknesses because it is a thickness: with h_neglect fixed, the
+!! property holds only where h_neglect is negligible compared with the thicknesses.
+logical function test_h_scaling(this, n, niter, h_scale, stdout)
+  class(Recon1d), intent(inout) :: this    !< This reconstruction
+  integer,        intent(in)    :: n       !< Number of cells in the column
+  integer,        intent(in)    :: niter   !< Number of random columns to try
+  real,           intent(in)    :: h_scale !< Factor by which to scale thicknesses, a power of 2 [nondim]
+  integer,        intent(in)    :: stdout  !< I/O channel for stdout
+  ! Local variables
+  class(Recon1d), allocatable :: that ! The reconstruction of the scaled column
+  real, parameter :: h_neglect = 1.e-30 ! A negligible thickness [H]
+  real :: h(n) ! Thicknesses of the column [H]
+  real :: u(n) ! Cell means of the column [A]
+  real :: r ! A random number [nondim]
+  real :: xa, xb ! Positions within a cell [nondim]
+  real :: val(3), val_s(3) ! f(xa), dfdx(xa) and the average from xa to xb, for the original and
+                           ! scaled columns [A]
+  integer :: iter, k, i, j
+
+  allocate( that, mold=this )
+  call this%init(n, h_neglect=h_neglect)
+  call that%init(n, h_neglect=h_neglect*h_scale)
+
+  test_h_scaling = .false.
+  columns: do iter = 1, niter
+    do k = 1, n
+      call random_number( r )
+      if (r < 0.05) then
+        h(k) = 0.
+      else
+        call random_number( h(k) )
+      endif
+    enddo
+    call random_number( u )
+
+    call this%reconstruct(h, u)
+    call that%reconstruct(h_scale * h, u)
+
+    do k = 1, n
+      do i = 0, 8
+        xa = 0.125 * real(i)
+        do j = i, 8
+          xb = 0.125 * real(j)
+          val(:) = (/ this%f(k, xa), this%dfdx(k, xa), this%average(k, xa, xb) /)
+          val_s(:) = (/ that%f(k, xa), that%dfdx(k, xa), that%average(k, xa, xb) /)
+          if (any( val(:) /= val_s(:) )) then ! Write the details of the first fail only
+            test_h_scaling = .true.
+            write(stdout,'(a,es8.1,a,i0,a,i0,a,f5.3,a,f5.3)') 'test_h_scaling: h_scale=', h_scale, &
+                  ' iter=', iter, ' k=', k, ' x=', xa, ' to ', xb
+            write(stdout,*) ' h=', h
+            write(stdout,*) ' u=', u
+            write(stdout,*) ' f, dfdx, average=', val
+            write(stdout,*) ' for scaled column=', val_s
+            exit columns
+          endif
+        enddo
+      enddo
+    enddo
+  enddo columns
+
+  call that%destroy()
+
+end function test_h_scaling
+
+!> Returns true if the reconstruction of a column with cell means scaled by u_scale is not,
+!! bitwise, the reconstruction of the original column scaled by u_scale
+!!
+!! u_scale is a positive or negative power of two, so that scaling, and changing sign, are exact
+!! and any difference is a dependence of the reconstruction on the units or sign of the cell
+!! means, for example through a limiter that treats maxima and minima differently. The column has
+!! random cell means, of both signs, and random thicknesses of which 5% are zero.
+logical function test_u_scaling(this, n, niter, u_scale, stdout)
+  class(Recon1d), intent(inout) :: this    !< This reconstruction
+  integer,        intent(in)    :: n       !< Number of cells in the column
+  integer,        intent(in)    :: niter   !< Number of random columns to try
+  real,           intent(in)    :: u_scale !< Factor by which to scale cell means, a positive or
+                                           !! negative power of 2 [nondim]
+  integer,        intent(in)    :: stdout  !< I/O channel for stdout
+  ! Local variables
+  class(Recon1d), allocatable :: that ! The reconstruction of the scaled column
+  real :: h(n) ! Thicknesses of the column [H]
+  real :: u(n) ! Cell means of the column [A]
+  real :: r ! A random number [nondim]
+  real :: xa, xb ! Positions within a cell [nondim]
+  real :: val(3), val_s(3) ! f(xa), dfdx(xa) and the average from xa to xb for the original column
+                           ! scaled by u_scale, and for the scaled column [A]
+  integer :: iter, k, i, j
+
+  allocate( that, mold=this )
+  call this%init(n, h_neglect=1.e-30)
+  call that%init(n, h_neglect=1.e-30)
+
+  test_u_scaling = .false.
+  columns: do iter = 1, niter
+    do k = 1, n
+      call random_number( r )
+      if (r < 0.05) then
+        h(k) = 0.
+      else
+        call random_number( h(k) )
+      endif
+    enddo
+    call random_number( u )
+    u(:) = 2. * u(:) - 1.
+
+    call this%reconstruct(h, u)
+    call that%reconstruct(h, u_scale * u)
+
+    do k = 1, n
+      do i = 0, 8
+        xa = 0.125 * real(i)
+        do j = i, 8
+          xb = 0.125 * real(j)
+          val(:) = u_scale * (/ this%f(k, xa), this%dfdx(k, xa), this%average(k, xa, xb) /)
+          val_s(:) = (/ that%f(k, xa), that%dfdx(k, xa), that%average(k, xa, xb) /)
+          if (any( val(:) /= val_s(:) )) then ! Write the details of the first fail only
+            test_u_scaling = .true.
+            write(stdout,'(a,es9.1,a,i0,a,i0,a,f5.3,a,f5.3)') 'test_u_scaling: u_scale=', u_scale, &
+                  ' iter=', iter, ' k=', k, ' x=', xa, ' to ', xb
+            write(stdout,*) ' h=', h
+            write(stdout,*) ' u=', u
+            write(stdout,*) ' scaled f, dfdx, average=', val
+            write(stdout,*) ' for scaled column=', val_s
+            exit columns
+          endif
+        enddo
+      enddo
+    enddo
+  enddo columns
+
+  call that%destroy()
+
+end function test_u_scaling
 
 end module Recon1d_properties

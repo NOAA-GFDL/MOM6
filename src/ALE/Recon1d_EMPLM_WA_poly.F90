@@ -56,8 +56,8 @@ subroutine init(this, n, h_neglect, check)
 
   call this%MPLM_WA_poly%init( n, h_neglect=h_neglect, check=check )
 
-  ! Not checked because MOM_remapping:test_recon_consistency fails in the presence of
-  ! vanished layers, e.g. intel/2023.2.0 on gaea at iter=26
+  ! Not checked because the random-column consistency test (formerly in MOM_remapping) fails in
+  ! the presence of vanished layers, e.g. intel/2023.2.0 on gaea at iter=26
   this%check_edges_bounded = .false.
 
   ! The OM4-era extrapolation into the first and last cells uses the cell means rather than

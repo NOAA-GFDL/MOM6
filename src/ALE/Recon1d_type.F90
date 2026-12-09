@@ -31,6 +31,10 @@ type, abstract :: Recon1d
   ! reconstruction that does not have a property sets the claim to false in its init().
   logical :: claims_reflection = .true. !< True if the reconstruction of a reflected column is
                                         !! the reflection of the reconstruction
+  logical :: claims_h_scaling = .true. !< True if the reconstruction is unchanged when the
+                                       !! thicknesses, and h_neglect, are scaled
+  logical :: claims_u_scaling = .true. !< True if the reconstruction scales with the cell means,
+                                       !! including a change of sign
 contains
 
   ! The following functions/subroutines are deferred and must be provided specifically by each scheme
