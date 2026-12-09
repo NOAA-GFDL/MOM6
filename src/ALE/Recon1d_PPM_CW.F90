@@ -108,6 +108,9 @@ subroutine reconstruct(this, h, u)
   real :: dul, dur ! Left and right cell PLM slopes [A]
   real :: u0, u1, u2 ! Far left, left, and right cell values [A]
   real :: edge ! Edge value between cell k-1 and k [A]
+  real :: hu1, hu2 ! Thickness-weighted left and right cell values [H A]
+  real :: hdul, hdur ! Thickness-weighted left and right cell PLM slopes [H A]
+  real :: edge_mean, edge_corr ! Weighted mean of u1 and u2, and the correction to it [A]
   real :: u_min, u_max ! Minimum and maximum value across edge [A]
   real :: a6 ! Colella and Woodward curvature [A]
   real :: du ! Difference between edges across cell [A]
@@ -143,9 +146,17 @@ subroutine reconstruct(this, h, u)
     dur = slp(k)
     u2 = u(k)
     u1 = u(k-1)
-    edge = I_h12 * ( h2 * u1 + h1 * u2 ) &                              ! 1/2 u1 + 1/2 u2
-         + I_h0123 * ( 2.0 * h1 * h2 * I_h12 * ddh * ( u2 - u1 ) &      ! 0
-                     + ( h2 * h23_h122 * dul - h1 * h01_h112 * dur ) )  ! 1/6 dul - 1/6 dur
+    ! Each product is evaluated in a separate statement so that none can be fused with a sum
+    ! (FMA), which would make the edge value of a reflected column differ. Some compilers fuse
+    ! products with sums despite parentheses.
+    hu1 = h2 * u1
+    hu2 = h1 * u2
+    hdul = h2 * h23_h122 * dul
+    hdur = h1 * h01_h112 * dur
+    edge_mean = I_h12 * ( hu1 + hu2 )                                  ! 1/2 u1 + 1/2 u2
+    edge_corr = I_h0123 * ( 2.0 * h1 * h2 * I_h12 * ddh * ( u2 - u1 ) & ! 0
+                          + ( hdul - hdur ) )                           ! 1/6 dul - 1/6 dur
+    edge = edge_mean + edge_corr
     u_min = min( u1, u2 )
     u_max = max( u1, u2 )
     edge = max( min( edge, u_max), u_min ) ! Unclear if we need this bounding in the interior
