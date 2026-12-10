@@ -76,7 +76,7 @@ The following table summarizes the newly refactored methods based on the class r
      - :api:`recon1d_plm_hybgen`
    * - C_PLM_HYBGEN_POLY
      - PLM ported from Hycom (equivalent to PLM_HYBGEN)
-     - :api:`recon1d_plm_hybgen_poly` (extends :api:`recon1d_plm_hybgen`)
+     - :api:`recon1d_plm_hybgen_poly`
    * - C_MPLM_WA
      - Monotonized Piecewise Linear Method (faithful to White and Adcroft :cite:`white2008`)
      - :api:`recon1d_mplm_wa`
@@ -106,22 +106,86 @@ The following table summarizes the newly refactored methods based on the class r
      - :api:`recon1d_ppm_hybgen`
    * - C_PPM_HYBGEN_V1
      - PPM (equivalent to PPM_HYBGEN)
-     - :api:`recon1d_ppm_hybgen_v1` (extends :api:`recon1d_ppm_cw`)
+     - :api:`recon1d_ppm_hybgen_v1`
    * - C_PPM_H4_2018
      - (equivalent to PPM_H4 with answers circa 2018)
      - :api:`recon1d_ppm_h4_2018`
    * - C_PPM_H4_2019
      - (equivalent to PPM_H4 with answers post 2019)
      - :api:`recon1d_ppm_h4_2019`
+   * - C_EPPM_H4_2018
+     - (equivalent to PPM_H4 with boundary extrapolation and answers circa 2018)
+     - :api:`recon1d_eppm_h4_2018`
+   * - C_EPPM_H4_2019
+     - (equivalent to PPM_H4 with boundary extrapolation and answers post 2019)
+     - :api:`recon1d_eppm_h4_2019`
    * - C_PPM_CWK
      - Piecewise Parabolic Method in index space (grid independent)
      - :api:`recon1d_ppm_cwk`
    * - C_EPPM_CWK
      - Boundary extrapolation of Piecewise Parabolic Method in index space (grid independent)
-     - :api:`recon1d_eppm_cwk` (extends :api:`recon1d_ppm_cwk`)
+     - :api:`recon1d_eppm_cwk`
    * - C_PLM_WLS
      - Piecewise Linear Method using weighted conservative least squares
      - :api:`recon1d_plm_wls`
+
+
+Some of these schemes reproduce an OM4-era scheme bitwise, so that a configuration can change ``REMAPPING_SCHEME`` from the OM4-era name to the class-based name without changing answers:
+
+.. list-table::
+   :header-rows: 1
+
+   * - OM4-era REMAPPING_SCHEME
+     - Class-based REMAPPING_SCHEME
+   * - PCM
+     - C_PCM
+   * - PLM
+     - C_MPLM_WA_POLY
+   * - PLM_HYBGEN
+     - C_PLM_HYBGEN_POLY
+   * - PPM_H4
+     - C_PPM_H4_2019 (or C_PPM_H4_2018 for ``REMAPPING_ANSWER_DATE`` < 20190101)
+   * - PPM_HYBGEN
+     - C_PPM_HYBGEN_V1
+
+These schemes, and C_EMPLM_WA_POLY, C_EPPM_H4_2019 and C_EPPM_H4_2018, follow the OM4-era remapping options ``REMAPPING_USE_OM4_SUBCELLS`` and ``REMAP_BOUND_INTERMEDIATE_VALUES``, and the schemes in the table above other than C_PCM also follow ``REMAP_BOUNDARY_EXTRAP`` (and ``INIT_BOUNDARY_EXTRAP``) by using the class that extrapolates in the first and last cells, i.e. :api:`recon1d_emplm_wa_poly` for C_MPLM_WA_POLY, :api:`recon1d_eplm_hybgen_poly` for C_PLM_HYBGEN_POLY, :api:`recon1d_eppm_h4_2019` or :api:`recon1d_eppm_h4_2018` for C_PPM_H4_2019 or C_PPM_H4_2018, and :api:`recon1d_eppm_hybgen_v1` for C_PPM_HYBGEN_V1.
+
+As the OM4-era schemes do, they use :api:`recon1d_mplm_wa_poly` (or :api:`recon1d_emplm_wa_poly` with extrapolation) for columns of three or fewer cells, and C_PPM_HYBGEN_V1 uses :api:`recon1d_ppm_h4_2019` or :api:`recon1d_ppm_h4_2018` (or their extrapolating versions) for columns of four cells.
+
+The other class-based schemes do not use these options, which are not read if neither the tracer nor the velocity remapping scheme uses them.
+
+The classes are related by inheritance as follows, where each class extends the one above it to which it is connected, and ``*`` marks the classes that reproduce an OM4-era scheme. The abstract classes recon1d_plm::plm and recon1d_ppm::ppm hold the edge values and checks common to the PLM and PPM classes.
+
+.. code-block:: text
+
+   Recon1d (abstract)
+   ├── PCM                               *
+   ├── PLM (abstract)
+   │   ├── PLM_CW
+   │   │   ├── MPLM_WA
+   │   │   │   ├── EMPLM_WA
+   │   │   │   └── MPLM_WA_poly          *
+   │   │   │       └── EMPLM_WA_poly     *
+   │   │   └── PLM_CWK
+   │   │       └── MPLM_CWK
+   │   │           └── EMPLM_CWK
+   │   ├── PLM_hybgen
+   │   │   └── PLM_hybgen_poly           *
+   │   │       └── EPLM_hybgen_poly      *
+   │   └── PLM_WLS
+   └── PPM (abstract)
+       ├── PPM_CW
+       │   ├── PPM_hybgen
+       │   └── PPM_hybgen_v1             *
+       │       └── EPPM_hybgen_v1        *
+       ├── PPM_CWK
+       │   └── EPPM_CWK
+       └── PPM_H4_2019                   *
+           ├── EPPM_H4_2019              *
+           │   └── EPPM_H4_2018          *
+           └── PPM_H4_2018               *
+
+Each class is in the module of the same name prefixed with ``recon1d_``, e.g. PPM_CW is in :api:`recon1d_ppm_cw`, except Recon1d which is in :api:`recon1d_type`.
 
 
 The motivation for some of the class-based schemes was to recover certain numerical or computational properties, summarized in the next table.
