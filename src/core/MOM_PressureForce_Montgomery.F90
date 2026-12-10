@@ -427,7 +427,6 @@ subroutine PressureForce_Mont_Bouss(h, tv, PFu, PFv, G, GV, US, CS, p_atm, pbce,
   real :: p_ref(SZI_(G))     !   The pressure used to calculate the coordinate
                              ! density [R L2 T-2 ~> Pa] (usually 2e7 Pa = 2000 dbar).
   real :: I_Rho0             ! 1/Rho0 [R-1 ~> m3 kg-1].
-  real :: G_Rho0             ! G_Earth / Rho0 [L2 Z-1 T-2 R-1 ~> m4 s-2 kg-1].
   real :: PFu_bc, PFv_bc     ! The pressure gradient force due to along-layer
                              ! compensated density gradients [L T-2 ~> m s-2]
   real :: dz_neglect         ! A vertical distance that is so small it is usually lost
@@ -463,7 +462,6 @@ subroutine PressureForce_Mont_Bouss(h, tv, PFu, PFv, G, GV, US, CS, p_atm, pbce,
 
   dz_neglect = GV%dZ_subroundoff
   I_Rho0 = 1.0/CS%Rho0
-  G_Rho0 = GV%g_Earth / GV%Rho0
 
   !$OMP parallel do default(shared)
   do j=Jsq,Jeq+1 ; do i=Isq,Ieq+1
@@ -545,7 +543,7 @@ subroutine PressureForce_Mont_Bouss(h, tv, PFu, PFv, G, GV, US, CS, p_atm, pbce,
     do k=1,nz ; do j=Jsq,Jeq+1
       call calculate_density(tv_tmp%T(:,j,k), tv_tmp%S(:,j,k), p_ref, rho_star(:,j,k), &
                              tv%eqn_of_state, EOSdom)
-      do i=Isq,Ieq+1 ; rho_star(i,j,k) = G_Rho0*rho_star(i,j,k) ; enddo
+      do i=Isq,Ieq+1 ; rho_star(i,j,k) = GV%g_Earth_rho_Bous*rho_star(i,j,k) ; enddo
     enddo ; enddo
   endif                                               ! use_EOS
 
@@ -674,7 +672,6 @@ subroutine Set_pbce_Bouss(e, tv, G, GV, US, Rho0, GFS_scale, pbce, rho_star)
   real :: dR_dT(SZI_(G))     ! Partial derivative of density with temperature [R C-1 ~> kg m-3 degC-1]
   real :: dR_dS(SZI_(G))     ! Partial derivative of density with salinity [R S-1 ~> kg m-3 ppt-1].
   real :: rho_in_situ(SZI_(G)) ! In-situ density at the top of a layer [R ~> kg m-3].
-  real :: G_Rho0             ! A scaled version of g_Earth / Rho0 [L2 Z-1 T-2 R-1 ~> m4 s-2 kg-1]
   real :: Rho0xG             ! g_Earth * Rho0 [R L2 Z-1 T-2 ~> kg s-2 m-2]
   logical :: use_EOS         ! If true, density is calculated from T & S using
                              ! an equation of state.
@@ -687,7 +684,6 @@ subroutine Set_pbce_Bouss(e, tv, G, GV, US, Rho0, GFS_scale, pbce, rho_star)
   EOSdom(1) = Isq - (G%isd-1) ;  EOSdom(2) = G%iec+1 - (G%isd-1)
 
   Rho0xG = Rho0 * GV%g_Earth
-  G_Rho0 = GV%g_Earth / GV%Rho0
   use_EOS = associated(tv%eqn_of_state)
   dz_neglect = GV%dZ_subroundoff
 
@@ -714,7 +710,7 @@ subroutine Set_pbce_Bouss(e, tv, G, GV, US, Rho0, GFS_scale, pbce, rho_star)
         call calculate_density(tv%T(:,j,1), tv%S(:,j,1), press, rho_in_situ, &
                                tv%eqn_of_state, EOSdom)
         do i=Isq,Ieq+1
-          pbce(i,j,1) = G_Rho0*(GFS_scale * rho_in_situ(i)) * GV%H_to_Z
+          pbce(i,j,1) = GV%g_Earth_rho_Bous*(GFS_scale * rho_in_situ(i)) * GV%H_to_Z
         enddo
         do k=2,nz
           do i=Isq,Ieq+1
@@ -725,7 +721,7 @@ subroutine Set_pbce_Bouss(e, tv, G, GV, US, Rho0, GFS_scale, pbce, rho_star)
           call calculate_density_derivs(T_int, S_int, press, dR_dT, dR_dS, &
                                         tv%eqn_of_state, EOSdom)
           do i=Isq,Ieq+1
-            pbce(i,j,k) = pbce(i,j,k-1) + G_Rho0 * &
+            pbce(i,j,k) = pbce(i,j,k-1) + GV%g_Earth_rho_Bous * &
                ((e(i,j,K) - e(i,j,nz+1)) * Ihtot(i)) * &
                (dR_dT(i)*(tv%T(i,j,k)-tv%T(i,j,k-1)) + &
                 dR_dS(i)*(tv%S(i,j,k)-tv%S(i,j,k-1)))

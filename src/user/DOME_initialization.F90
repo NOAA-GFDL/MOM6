@@ -400,7 +400,7 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
   if (.not.associated(OBC)) return
 
   if (GV%Boussinesq) then
-    g_prime_tot = (GV%g_Earth / GV%Rho0) * Rlay_range
+    g_prime_tot = GV%g_Earth_rho_Bous * Rlay_range
     Def_Rad = sqrt(D_edge*g_prime_tot) / abs(f_inflow)
     tr_0 = (-D_edge*sqrt(D_edge*g_prime_tot)*0.5*Def_Rad) * GV%Z_to_H
   else

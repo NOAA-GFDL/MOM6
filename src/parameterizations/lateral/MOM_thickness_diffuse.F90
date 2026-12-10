@@ -97,9 +97,6 @@ type, public :: thickness_diffuse_CS ; private
                                  !! calculation when MEKE_GM_SRC_ALT is true.  Values below 20240601
                                  !! recover the answers from the original implementation, while higher
                                  !! values use expressions that satisfy rotational symmetry.
-  logical :: MEKE_src_slope_bug  !< If true, use a bug that limits the positive values, but not the
-                                 !! negative values, of the slopes used when MEKE_GM_SRC_ALT is true.
-                                 !! When this is true, it breaks rotational symmetry.
   logical :: use_GM_work_bug     !< If true, use the incorrect sign for the
                                  !! top-level work tendency on the top layer.
   logical :: read_khth           !< If true, read a file containing the spatially varying horizontal
@@ -807,7 +804,6 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
   logical :: use_EOS    ! If true, density is calculated from T & S using an equation of state.
   logical :: find_work  ! If true, find the change in energy due to the fluxes.
   integer :: nk_linear  ! The number of layers over which the streamfunction goes to 0.
-  real :: G_rho0        ! g/Rho0 [L2 R-1 Z-1 T-2 ~> m4 kg-1 s-2].
   real :: Rho_avg       ! The in situ density averaged to an interface [R ~> kg m-3]
   real :: N2_floor      ! A floor for N2 to avoid degeneracy in the elliptic solver
                         ! times unit conversion factors [L2 Z-2 T-2 ~> s-2]
@@ -845,7 +841,6 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
 
   h_neglect = GV%H_subroundoff ; h_neglect2 = h_neglect**2 ; hn_2 = 0.5*h_neglect
   dz_neglect = GV%dZ_subroundoff ; dz_neglect2 = dz_neglect**2
-  if (GV%Boussinesq) G_rho0 = GV%g_Earth / GV%Rho0
   N2_floor = CS%N2_floor
 
   use_EOS = associated(tv%eqn_of_state)
@@ -930,7 +925,7 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
   !$OMP                                  h_frac,h_avail_rsum,uhD,h_avail,Work_u,CS,slope_x,cg1, &
   !$OMP                                  diag_sfn_x,diag_sfn_unlim_x,N2_floor,EOSdom_u,EOSdom_h1, &
   !$OMP                                  Sfn_unlim_u_3D, &
-  !$OMP                                  use_stanley,present_slope_x,G_rho0,Slope_x_PE,hN2_x_PE) &
+  !$OMP                                  use_stanley,present_slope_x,Slope_x_PE,hN2_x_PE) &
   !$OMP                          private(drdiA,drdiB,drdkL,drdkR,pres_u,T_u,S_u,G_scale, &
   !$OMP                                  drho_dT_u,drho_dS_u,hg2A,hg2B,hg2L,hg2R,haA, &
   !$OMP                                  drho_dT_dT_h,scrap,pres_h,T_h,S_h,N2_unlim,  &
@@ -1031,7 +1026,7 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
               haB = 0.5*(h(i,j,k) + h(i+1,j,k)) + h_neglect
 
               if (GV%Boussinesq) then
-                N2_unlim = drdz*G_rho0
+                N2_unlim = drdz*GV%g_Earth_rho_Bous
               else
                 N2_unlim = (GV%g_Earth*GV%RZ_to_H) * &
                            (((wtL * drdkL) + (wtR * drdkR)) / ((haL*wtL) + (haR*wtR)))
@@ -1076,13 +1071,9 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
                     int_slope_u(I,j,K) * ((e(i+1,j,K)-e(i,j,K)) * G%IdxCu(I,j))
             slope2_Ratio_u(I,K) = (1.0 - int_slope_u(I,j,K)) * slope2_Ratio_u(I,K)
 
-            if (CS%MEKE_src_slope_bug) then
-              Slope_x_PE(I,j,k) = MIN(Slope, CS%slope_max)
-            else
-              Slope_x_PE(I,j,k) = Slope
-              if (Slope > CS%slope_max) Slope_x_PE(I,j,k) = CS%slope_max
-              if (Slope < -CS%slope_max) Slope_x_PE(I,j,k) = -CS%slope_max
-            endif
+            Slope_x_PE(I,j,k) = Slope
+            if (Slope > CS%slope_max) Slope_x_PE(I,j,k) = CS%slope_max
+            if (Slope < -CS%slope_max) Slope_x_PE(I,j,k) = -CS%slope_max
             if (CS%id_slope_x > 0) CS%diagSlopeX(I,j,k) = Slope
 
             ! Estimate the streamfunction at each interface [H L2 T-1 ~> m3 s-1 or kg s-1].
@@ -1275,7 +1266,7 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
   !$OMP                                  I_slope_max2,vhD,h_avail,Work_v,CS,slope_y,cg1,hn_2,&
   !$OMP                                  diag_sfn_y,diag_sfn_unlim_y,N2_floor,EOSdom_v,use_stanley,&
   !$OMP                                  Sfn_unlim_v_3D, &
-  !$OMP                                  present_slope_y,G_rho0,Slope_y_PE,hN2_y_PE)  &
+  !$OMP                                  present_slope_y,Slope_y_PE,hN2_y_PE)  &
   !$OMP                          private(drdjA,drdjB,drdkL,drdkR,pres_v,T_v,S_v,S_h,S_hr,    &
   !$OMP                                  drho_dT_v,drho_dS_v,hg2A,hg2B,hg2L,hg2R,haA,G_scale, &
   !$OMP                                  drho_dT_dT_h,drho_dT_dT_hr,scrap,pres_h,T_h,T_hr,   &
@@ -1382,7 +1373,7 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
               haB = 0.5*(h(i,j,k) + h(i,j+1,k)) + h_neglect
 
               if (GV%Boussinesq) then
-                N2_unlim = drdz*G_rho0
+                N2_unlim = drdz*GV%g_Earth_rho_Bous
               else
                 N2_unlim = (GV%g_Earth*GV%RZ_to_H) * &
                            (((wtL * drdkL) + (wtR * drdkR)) / ((haL*wtL) + (haR*wtR)))
@@ -1427,13 +1418,9 @@ subroutine thickness_diffuse_full(h, e, Kh_u, Kh_v, tv, uhD, vhD, cg1, dt, G, GV
                     int_slope_v(i,J,K) * ((e(i,j+1,K)-e(i,j,K)) * G%IdyCv(i,J))
             slope2_Ratio_v(i,K) = (1.0 - int_slope_v(i,J,K)) * slope2_Ratio_v(i,K)
 
-            if (CS%MEKE_src_slope_bug) then
-              Slope_y_PE(i,J,k) = MIN(Slope, CS%slope_max)
-            else
-              Slope_y_PE(i,J,k) = Slope
-              if (Slope > CS%slope_max) Slope_y_PE(i,J,k) = CS%slope_max
-              if (Slope < -CS%slope_max) Slope_y_PE(i,J,k) = -CS%slope_max
-            endif
+            Slope_y_PE(i,J,k) = Slope
+            if (Slope > CS%slope_max) Slope_y_PE(i,J,k) = CS%slope_max
+            if (Slope < -CS%slope_max) Slope_y_PE(i,J,k) = -CS%slope_max
             if (CS%id_slope_y > 0) CS%diagSlopeY(I,j,k) = Slope
 
             Sfn_unlim_v(i,K) = -((KH_v(i,J,K)*G%dx_Cv(i,J))*Slope)
@@ -2444,11 +2431,6 @@ subroutine thickness_diffuse_init(Time, G, GV, US, param_file, diag, CDp, CS)
                  "original implementation, while higher values use expressions that satisfy "//&
                  "rotational symmetry.", &
                  default=default_answer_date, do_not_log=.not.CS%GM_src_alt)
-  call get_param(param_file, mdl, "MEKE_GM_SRC_ALT_SLOPE_BUG", CS%MEKE_src_slope_bug, &
-                 "If true, use a bug that limits the positive values, but not the negative values, "//&
-                 "of the slopes used when MEKE_GM_SRC_ALT is true.  When this is true, it breaks "//&
-                 "all of the symmetry rules that MOM6 is supposed to obey.", &
-                 default=.false., do_not_log=.not.CS%GM_src_alt)
 
   call get_param(param_file, mdl, "MEKE_GEOMETRIC", CS%MEKE_GEOMETRIC, &
                  "If true, uses the GM coefficient formulation from the GEOMETRIC "//&

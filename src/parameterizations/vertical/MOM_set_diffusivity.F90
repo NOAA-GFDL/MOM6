@@ -179,6 +179,11 @@ type, public :: set_diffusivity_CS ; private
                               !! calculations.  Values above 20250301 use less confusing expressions
                               !! to set the bottom-drag generated diffusivity when
                               !! USE_LOTW_BBL_DIFFUSIVITY is false.
+  integer :: double_diff_answer_date !< The vintage of the expressions for setting the double
+                              !! diffusive diffusivities.  Values of 20261231 or below recover the
+                              !! original answers, while higher values use a refactored version of
+                              !! double_diffusion() with one less division per grid point where it
+                              !! is active.
 
   character(len=200) :: inputdir !< The directory in which input files are found
   type(user_change_diff_CS), pointer :: user_change_diff_CSp => NULL() !< Control structure for a child module
@@ -957,7 +962,7 @@ subroutine find_TKE_to_Kd(h, tv, dRho_int, N2_lay, j, dt, G, GV, US, CS, &
   Omega2    = CS%omega**2
   dz_neglect = GV%dZ_subroundoff
   grav = GV%g_Earth_Z_T2
-  G_Rho0 = grav / GV%Rho0
+  G_Rho0 = GV%g_Earth_rho_Bous * US%L_to_Z**2
   if (CS%answer_date < 20190101) then
     G_IRho0 = grav * GV%H_to_Z**2 * GV%RZ_to_H
   else
@@ -1354,27 +1359,54 @@ subroutine double_diffusion(tv, h, T_f, S_f, j, G, GV, US, CS, Kd_T_dd, Kd_S_dd)
       call calculate_density_derivs(Temp_int, Salin_int, pres, dRho_dT, dRho_dS, &
                                     tv%eqn_of_state, EOSdom)
 
-      do i=is,ie
-        alpha_dT = -1.0*dRho_dT(i) * (T_f(i,j,k-1) - T_f(i,j,k))
-        beta_dS  = dRho_dS(i) * (S_f(i,j,k-1) - S_f(i,j,k))
+      if (CS%answer_date <= 20261231) then
+        do i=is,ie
+          alpha_dT = -1.0*dRho_dT(i) * (T_f(i,j,k-1) - T_f(i,j,k))
+          beta_dS  = dRho_dS(i) * (S_f(i,j,k-1) - S_f(i,j,k))
+          if ((alpha_dT > beta_dS) .and. (beta_dS > 0.0)) then  ! salt finger case
+            Rrho = min(alpha_dT / beta_dS, CS%Max_Rrho_salt_fingers)
+            diff_dd = 1.0 - ((RRho-1.0)/(CS%Max_Rrho_salt_fingers-1.0))
+            Kd_dd = CS%Max_salt_diff_salt_fingers * diff_dd*diff_dd*diff_dd
+            Kd_T_dd(i,K) = 0.7 * Kd_dd
+            Kd_S_dd(i,K) = Kd_dd
+          elseif ((alpha_dT < 0.) .and. (beta_dS < 0.) .and. (alpha_dT > beta_dS)) then ! diffusive convection
+            Rrho = alpha_dT / beta_dS
+            Kd_dd = CS%Kv_molecular * 0.909 * exp(4.6 * exp(-0.54 * (1.0/Rrho - 1.0)))
+            prandtl = 0.15*Rrho
+            if (Rrho > 0.5) prandtl = (1.85-0.85/Rrho)*Rrho
+            Kd_T_dd(i,K) = Kd_dd
+            Kd_S_dd(i,K) = prandtl * Kd_dd
+          else
+            Kd_T_dd(i,K) = 0.0 ; Kd_S_dd(i,K) = 0.0
+          endif
+        enddo
+      else
+        do i=is,ie
+          alpha_dT = -1.0*dRho_dT(i) * (T_f(i,j,k-1) - T_f(i,j,k))
+          beta_dS  = dRho_dS(i) * (S_f(i,j,k-1) - S_f(i,j,k))
 
-        if ((alpha_dT > beta_dS) .and. (beta_dS > 0.0)) then  ! salt finger case
-          Rrho = min(alpha_dT / beta_dS, CS%Max_Rrho_salt_fingers)
-          diff_dd = 1.0 - ((RRho-1.0)/(CS%Max_Rrho_salt_fingers-1.0))
-          Kd_dd = CS%Max_salt_diff_salt_fingers * diff_dd*diff_dd*diff_dd
-          Kd_T_dd(i,K) = 0.7 * Kd_dd
-          Kd_S_dd(i,K) = Kd_dd
-        elseif ((alpha_dT < 0.) .and. (beta_dS < 0.) .and. (alpha_dT > beta_dS)) then ! diffusive convection
-          Rrho = alpha_dT / beta_dS
-          Kd_dd = CS%Kv_molecular * 0.909 * exp(4.6 * exp(-0.54 * (1/Rrho - 1)))
-          prandtl = 0.15*Rrho
-          if (Rrho > 0.5) prandtl = (1.85-0.85/Rrho)*Rrho
-          Kd_T_dd(i,K) = Kd_dd
-          Kd_S_dd(i,K) = prandtl * Kd_dd
-        else
-          Kd_T_dd(i,K) = 0.0 ; Kd_S_dd(i,K) = 0.0
-        endif
-      enddo
+          if ((alpha_dT > beta_dS) .and. (beta_dS > 0.0)) then  ! salt finger case
+            if (alpha_dT >= CS%Max_Rrho_salt_fingers * beta_dS) then
+              Kd_dd = 0.0
+            else
+              diff_dd = ((beta_dS * CS%Max_Rrho_salt_fingers - alpha_dT) / &
+                         (beta_dS * (CS%Max_Rrho_salt_fingers - 1.0)))
+              Kd_dd = CS%Max_salt_diff_salt_fingers * diff_dd*diff_dd*diff_dd
+            endif
+            Kd_T_dd(i,K) = 0.7 * Kd_dd
+            Kd_S_dd(i,K) = Kd_dd
+          elseif ((alpha_dT < 0.) .and. (beta_dS < 0.) .and. (alpha_dT > beta_dS)) then ! diffusive convection
+            Rrho = alpha_dT / beta_dS
+            Kd_dd = CS%Kv_molecular * 0.909 * exp(4.6 * exp(-0.54 * (1.0/Rrho - 1.0)))
+            prandtl = 0.15*Rrho
+            if (Rrho > 0.5) prandtl = 1.85*Rrho-0.85
+            Kd_T_dd(i,K) = Kd_dd
+            Kd_S_dd(i,K) = prandtl * Kd_dd
+          else
+            Kd_T_dd(i,K) = 0.0 ; Kd_S_dd(i,K) = 0.0
+          endif
+        enddo
+      endif
     enddo
   endif
 
@@ -2194,13 +2226,13 @@ subroutine set_density_ratios(h, tv, kb, G, GV, US, CS, j, ds_dsp1, rho_0)
                                                        !! surface press [R ~> kg m-3].
 
   ! Local variables
-  real :: g_R0                     ! g_R0 is a rescaled version of g/Rho [L2 Z-1 R-1 T-2 ~> m4 kg-1 s-2]
   real :: eps, tmp                 ! nondimensional temporary variables [nondim]
   real :: a(SZK_(GV)), a_0(SZK_(GV)) ! nondimensional temporary variables [nondim]
   real :: p_ref(SZI_(G))           ! an array of tv%P_Ref pressures [R L2 T-2 ~> Pa]
   real :: Rcv(SZI_(G),SZK_(GV))    ! coordinate density in the mixed and buffer layers [R ~> kg m-3]
   real :: I_Drho                   ! The inverse of the coordinate density difference between
                                    ! layers [R-1 ~> m3 kg-1]
+  real :: ds_dsp1_k                ! The value of ds_dsp1 for a layer being worked on [nondim]
 
   integer, dimension(2) :: EOSdom ! The i-computational domain for the equation of state
   integer :: i, k, k3, is, ie, nz, kmb
@@ -2209,23 +2241,19 @@ subroutine set_density_ratios(h, tv, kb, G, GV, US, CS, j, ds_dsp1, rho_0)
   do k=2,nz-1
     if (GV%g_prime(k+1) /= 0.0) then
       if (GV%Boussinesq .or. GV%Semi_Boussinesq) then
-        do i=is,ie
-          ds_dsp1(i,k) = GV%g_prime(k) / GV%g_prime(k+1)
-        enddo
+        ds_dsp1_k = GV%g_prime(k) / GV%g_prime(k+1)
       else  ! Use a mathematically equivalent form that avoids any dependency on RHO_0.
-        do i=is,ie
-          ds_dsp1(i,k) = (GV%Rlay(k) - GV%Rlay(k-1)) / (GV%Rlay(k+1) - GV%Rlay(k))
-        enddo
+        ds_dsp1_k = (GV%Rlay(k) - GV%Rlay(k-1)) / (GV%Rlay(k+1) - GV%Rlay(k))
       endif
     else
-      do i=is,ie
-        ds_dsp1(i,k) = 1.
-      enddo
+      ds_dsp1_k = 1.
     endif
+    do i=is,ie
+      ds_dsp1(i,k) = ds_dsp1_k
+    enddo
   enddo
 
   if (CS%bulkmixedlayer) then
-    g_R0 = GV%g_Earth / (GV%Rho0)
     kmb = GV%nk_rho_varies
     eps = 0.1
     do i=is,ie ; p_ref(i) = tv%P_Ref ; enddo
@@ -2240,7 +2268,7 @@ subroutine set_density_ratios(h, tv, kb, G, GV, US, CS, j, ds_dsp1, rho_0)
         k = kb(i)
 
         if (GV%Boussinesq .or. GV%Semi_Boussinesq) then
-          I_Drho = g_R0 / GV%g_prime(k+1)
+          I_Drho = GV%g_Earth_rho_Bous / GV%g_prime(k+1)
         else
           I_Drho = 1.0 / (GV%Rlay(k+1) - GV%Rlay(k))
         endif
@@ -2657,6 +2685,12 @@ subroutine set_diffusivity_init(Time, G, GV, US, param_file, diag, CS, int_tide_
                  "Molecular viscosity for calculation of fluxes under double-diffusive "//&
                  "convection.", default=1.5e-6, units="m2 s-1", scale=GV%m2_s_to_HZ_T)
     ! The default molecular viscosity follows the CCSM4.0 and MOM4p1 defaults.
+    call get_param(param_file, mdl, "DOUBLE_DIFFUSION_ANSWER_DATE", CS%double_diff_answer_date, &
+                 "The vintage of the expressions for setting the double diffusive diffusivity.  "//&
+                 "Values of 20261231 or below recover the original answers, while higher values "//&
+                 "use a refactored version of double_diffusion() with one less division per "//&
+                 "grid point where it is active.", &
+                 default=20261231) !### Change the default to be default_answer_date.
   endif ! old double-diffusion
 
   if (CS%user_change_diff) then

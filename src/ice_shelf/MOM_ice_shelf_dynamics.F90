@@ -334,13 +334,10 @@ function slope_limiter(num, denom)
   real :: slope_limiter ! The slope limiter value, between 0 and 2 [nondim].
   real :: r  ! The ratio of num/denom [nondim]
 
-  if (denom == 0) then
-    slope_limiter = 0
-  elseif (num*denom <= 0) then
-    slope_limiter = 0
-  else
-    r = num/denom
-    slope_limiter = (r+abs(r))/(1+abs(r))
+  if (num*denom <= 0.0) then
+    slope_limiter = 0.0
+  else ! num and denom are nonzero and of the same sign.
+    slope_limiter = 2.0*num / (denom + num)
   endif
 
 end function slope_limiter
@@ -1517,6 +1514,7 @@ subroutine ice_shelf_advect(CS, ISS, G, time_step, Time, calve_ice_shelf_bergs)
   real, dimension(SZDI_(G),SZDJ_(G))   :: h_after_flux1, h_after_flux2 ! Ice thicknesses [Z ~> m].
   real, dimension(SZDIB_(G),SZDJ_(G))  :: uh_ice  ! The accumulated zonal ice volume flux [Z L2 ~> m3]
   real, dimension(SZDI_(G),SZDJB_(G))  :: vh_ice  ! The accumulated meridional ice volume flux [Z L2 ~> m3]
+  real :: I_dt   ! The inverse of the time step [T-1 ~> s-1]
   type(loop_bounds_type) :: LB
   integer                           :: isd, ied, jsd, jed, i, j, isc, iec, jsc, jec, stencil
 
@@ -1578,10 +1576,11 @@ subroutine ice_shelf_advect(CS, ISS, G, time_step, Time, calve_ice_shelf_bergs)
     !Then, remove the partially-filled cells from the ice shelf
     ISS%calving(:,:) = 0.0
     ISS%calving_hflx(:,:) = 0.0
+    I_dt = 1.0 / time_step
     do j=jsc,jec ; do i=isc,iec
       if (ISS%hmask(i,j)==2) then
         ISS%calving(i,j) = (ISS%h_shelf(i,j) * CS%density_ice) * &
-                           (ISS%area_shelf_h(i,j) * G%IareaT(i,j)) / time_step
+                           (ISS%area_shelf_h(i,j) * G%IareaT(i,j)) * I_dt
         ISS%calving_hflx(i,j) = (CS%Cp_ice * CS%t_shelf(i,j)) * &
                                 ((ISS%h_shelf(i,j) * CS%density_ice) * &
                                 (ISS%area_shelf_h(i,j) * G%IareaT(i,j)))
@@ -3214,11 +3213,11 @@ subroutine shelf_advance_front(CS, ISS, G, hmask, uh_ice, vh_ice)
               !h_reference = h_reference / real(n_flux)
               partial_vol = ISS%h_shelf(i,j) * ISS%area_shelf_h(i,j) + tot_flux
 
-              if ((partial_vol / G%areaT(i,j)) == h_reference) then ! cell is exactly covered, no overflow
+              if ((partial_vol * G%IareaT(i,j)) == h_reference) then ! cell is exactly covered, no overflow
                 if (ISS%hmask(i,j)/=3) ISS%hmask(i,j) = 1
                 ISS%h_shelf(i,j) = h_reference
                 ISS%area_shelf_h(i,j) = G%areaT(i,j)
-              elseif ((partial_vol / G%areaT(i,j)) < h_reference) then
+              elseif ((partial_vol * G%IareaT(i,j)) < h_reference) then
                 ISS%hmask(i,j) = 2
                !  ISS%mass_shelf(i,j) = partial_vol * CS%density_ice
                 ISS%area_shelf_h(i,j) = partial_vol / h_reference
@@ -3250,7 +3249,7 @@ subroutine shelf_advance_front(CS, ISS, G, hmask, uh_ice, vh_ice)
                 enddo
 
                 if (n_flux == 0) then ! there is nowhere to put the extra ice!
-                  ISS%h_shelf(i,j) = h_reference + partial_vol / G%areaT(i,j)
+                  ISS%h_shelf(i,j) = h_reference + partial_vol * G%IareaT(i,j)
                 else
                   ISS%h_shelf(i,j) = h_reference
 
@@ -3420,9 +3419,9 @@ subroutine calc_shelf_driving_stress(CS, ISS, G, US, taudx, taudy, OD)
         valid_W = (ISS%hmask(i-1,j) == 1 .or. ISS%hmask(i-1,j) == 3)
         if (CS%shelf_top_slope_bugs) then
           if (((i+i_off) == gisc) .and. (.not.CS%reentrant_x)) then ! at west computational bdry
-            if (valid_E) sx = (S(i+1,j)-S(i,j)) / G%dxT(i,j)
+            if (valid_E) sx = (S(i+1,j)-S(i,j)) * G%IdxT(i,j)
           elseif (((i+i_off) == giec) .and. (.not.CS%reentrant_x)) then ! at east computational bdry
-            if (valid_W) sx = (S(i,j)-S(i-1,j)) / G%dxT(i,j)
+            if (valid_W) sx = (S(i,j)-S(i-1,j)) * G%IdxT(i,j)
           elseif (valid_E .and. valid_W) then
             ! This is the usual interior point
             sx = (S(i+1,j) - S(i-1,j)) / (G%dxT(i,j) + G%dxT(i-1,j))
@@ -3452,9 +3451,9 @@ subroutine calc_shelf_driving_stress(CS, ISS, G, US, taudx, taudy, OD)
         valid_S = (ISS%hmask(i,j-1) == 1 .or. ISS%hmask(i,j-1) == 3)
         if (CS%shelf_top_slope_bugs) then
           if (((j+j_off) == gjsc) .and. (.not. CS%reentrant_y)) then ! at south computational bdry
-            if (valid_N) sy = (S(i,j+1)-S(i,j)) / G%dyT(i,j)
+            if (valid_N) sy = (S(i,j+1)-S(i,j)) * G%IdyT(i,j)
           elseif (((j+j_off) == gjec) .and. (.not. CS%reentrant_y)) then ! at north computational bdry
-            if (valid_S) sy = (S(i,j)-S(i,j-1)) / G%dyT(i,j)
+            if (valid_S) sy = (S(i,j)-S(i,j-1)) * G%IdyT(i,j)
           elseif (valid_N .and. valid_S) then
             ! This is the usual interior point
             sy = (S(i,j+1) - S(i,j-1)) / (G%dyT(i,j) + G%dyT(i,j-1))
@@ -3479,8 +3478,10 @@ subroutine calc_shelf_driving_stress(CS, ISS, G, US, taudx, taudy, OD)
         endif
 
         if (CS%max_surface_slope>0) then
-          scale = CS%max_surface_slope / max( sqrt((sx**2) + (sy**2)), CS%max_surface_slope )
-          sx = scale*sx ; sy = scale*sy
+          if ((sx**2) + (sy**2) > CS%max_surface_slope**2) then
+            scale = CS%max_surface_slope / sqrt((sx**2) + (sy**2))
+            sx = scale*sx ; sy = scale*sy
+          endif
         endif
 
         sx_e(i,j) = (-.25 * G%areaT(i,j)) * ((rho * grav) * (max(ISS%h_shelf(i,j),CS%min_h_shelf) * sx))
@@ -4000,7 +4001,7 @@ subroutine compute_basal_coef(unorm2_qp, coef_prefactor, min_trac_area, fB_e, &
     else
       basal_coef = raw_coef
       if (use_newton) then
-        drag_newt = (n_basal_fric-1.0) / unorm2_qp * raw_coef
+        drag_newt = ((n_basal_fric-1.0) / unorm2_qp) * raw_coef
       else
         drag_newt = 0.0
       endif
@@ -4571,8 +4572,8 @@ subroutine calc_shelf_visc(CS, ISS, G, US, u_shlf, v_shlf)
   endif
 
   n_g = CS%n_glen ; eps_min = CS%eps_glen_min
-  In_g=1./n_g
-  eps_e2_exp=(1.-n_g)/(2.*n_g)
+  In_g = 1./n_g
+  eps_e2_exp = 0.5*(In_g - 1.0)
 
   do j=jsc,jec ; do i=isc,iec
 
@@ -4907,6 +4908,7 @@ subroutine bilinear_shape_functions (X, Y, Phi, area)
 
   real, dimension(4) :: xquad, yquad ! [nondim]
   real :: a, b, c, d ! Various lengths [L ~> m]
+  real :: I_denom    ! The inverse of the product of lengths [L-2 ~> m-2]
   real :: xexp, yexp ! [nondim]
   integer :: node, qpoint, xnode, ynode
 
@@ -4920,9 +4922,7 @@ subroutine bilinear_shape_functions (X, Y, Phi, area)
     c = ((-X(1)*(1-xquad(qpoint)))+(X(4)*xquad(qpoint))) + ((-X(2)*xquad(qpoint))+(X(3)*(1-xquad(qpoint))))!d(x)/d(y*)
     d = ((-Y(1)*(1-xquad(qpoint)))+(Y(4)*xquad(qpoint))) + ((-Y(2)*xquad(qpoint))+(Y(3)*(1-xquad(qpoint))))!d(y)/d(y*)
 
-    do node=1,4
-
-      xnode = 2-mod(node,2) ; ynode = ceiling(REAL(node)/2)
+    do xnode=1,2 ; do ynode=1,2
 
       if (ynode == 1) then
         yexp = 1-yquad(qpoint)
@@ -4936,10 +4936,12 @@ subroutine bilinear_shape_functions (X, Y, Phi, area)
         xexp = xquad(qpoint)
       endif
 
-      Phi(2*node-1,qpoint) = ( d * (2 * xnode - 3) * yexp - b * (2 * ynode - 3) * xexp) / ((a*d)-(b*c))
-      Phi(2*node,qpoint)   = (-c * (2 * xnode - 3) * yexp + a * (2 * ynode - 3) * xexp) / ((a*d)-(b*c))
+      node = xnode + 2*(ynode-1)
+      I_denom = 1.0 / ((a*d)-(b*c))
+      Phi(2*node-1,qpoint) = ( d * (2 * xnode - 3) * yexp - b * (2 * ynode - 3) * xexp) * I_denom
+      Phi(2*node,qpoint)   = (-c * (2 * xnode - 3) * yexp + a * (2 * ynode - 3) * xexp) * I_denom
 
-    enddo
+    enddo ; enddo
   enddo
 
   area = quad_area(X, Y)
@@ -4975,6 +4977,7 @@ subroutine bilinear_shape_fn_grid(G, i, j, Phi, Jac)
   ! ensures rotation-paired QPs read bit-identical operand values.
   real, dimension(4) :: xquad_m, yquad_m ! Mirrors of xquad, yquad [nondim]
   real :: a, d       ! Interpolated grid spacings [L ~> m]
+  real :: I_denom    ! The inverse of the product of grid spacings [L-2 ~> m-2]
   real :: xexp, yexp ! [nondim]
   integer :: node, qpoint, xnode, ynode
 
@@ -4997,8 +5000,7 @@ subroutine bilinear_shape_fn_grid(G, i, j, Phi, Jac)
       d = G%dyCu(I,j) !* xquad(qpoint)
     endif
 
-    do node=1,4
-      xnode = 2-mod(node,2) ; ynode = ceiling(REAL(node)/2)
+    do xnode=1,2 ; do ynode=1,2
 
       if (ynode == 1) then
         yexp = yquad_m(qpoint)
@@ -5012,10 +5014,12 @@ subroutine bilinear_shape_fn_grid(G, i, j, Phi, Jac)
         xexp = xquad(qpoint)
       endif
 
-      Phi(2*node-1,qpoint) = ( (d * (2 * xnode - 3)) * yexp ) / (a*d)
-      Phi(2*node,qpoint)   = ( (a * (2 * ynode - 3)) * xexp ) / (a*d)
+      node = xnode + 2*(ynode-1)
+      I_denom = 1.0 / (a*d)
+      Phi(2*node-1,qpoint) = ( (d * (2 * xnode - 3)) * yexp ) * I_denom
+      Phi(2*node,qpoint)   = ( (a * (2 * ynode - 3)) * xexp ) * I_denom
 
-    enddo
+    enddo ; enddo
     if (present(Jac)) Jac(qpoint) = a * d
   enddo
 
@@ -5041,6 +5045,7 @@ subroutine bilinear_shape_fn_grid_1qp(G, i, j, Phi)
 ! Phi_i is equal to 1 at vertex i, and 0 at vertex k /= i, and bilinear
 
   real :: a, d       ! Interpolated grid spacings [L ~> m]
+  real :: I_denom    ! The inverse of the product of grid spacings [L-2 ~> m-2]
   real :: xexp=0.5, yexp=0.5 ! [nondim]
   integer :: node, qpoint, xnode, ynode
 
@@ -5058,11 +5063,12 @@ subroutine bilinear_shape_fn_grid_1qp(G, i, j, Phi)
       d = G%dyCu(I,j)
     endif
 
-    do node=1,4
-      xnode = 2-mod(node,2) ; ynode = ceiling(REAL(node)/2)
-      Phi(2*node-1) = ( (d * (2 * xnode - 3)) * yexp ) / (a*d)
-      Phi(2*node)   = ( (a * (2 * ynode - 3)) * xexp ) / (a*d)
-    enddo
+    do xnode=1,2 ; do ynode=1,2
+      node = xnode + 2*(ynode-1)
+      I_denom = 1.0 / (a*d)
+      Phi(2*node-1) = ( (d * (2 * xnode - 3)) * yexp ) * I_denom
+      Phi(2*node)   = ( (a * (2 * ynode - 3)) * xexp ) * I_denom
+    enddo ; enddo
 end subroutine bilinear_shape_fn_grid_1qp
 
 
@@ -5516,7 +5522,7 @@ subroutine ice_shelf_advect_temp_x(CS, G, time_step, hmask, h0, h_after_uflux)
             if (CS%u_face_mask(I-1,j) == 4.) then
 
               flux_diff = flux_diff + G%dyCu(I-1,j) * time_step * CS%u_flux_bdry_val(I-1,j) * &
-                               CS%t_bdry_val(i-1,j) / G%areaT(i,j)
+                               CS%t_bdry_val(i-1,j) * G%IareaT(i,j)
             else
 
               ! get u-velocity at center of left face
@@ -5528,29 +5534,29 @@ subroutine ice_shelf_advect_temp_x(CS, G, time_step, hmask, h0, h_after_uflux)
 
                 if (at_west_bdry .AND. (hmask(i-1,j) == 3)) then ! at western bdry but there is a
                               ! thickness bdry condition, and the stencil contains it
-                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I-1,j) * time_step * stencil(-1) / G%areaT(i,j)
+                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I-1,j) * time_step * stencil(-1) * G%IareaT(i,j)
 
                 elseif (hmask(i-1,j) * hmask(i-2,j) == 1) then  ! h(i-2) and h(i-1) are valid
                   phi = slope_limiter(stencil(-1)-stencil(-2), stencil(0)-stencil(-1))
-                  flux_diff = flux_diff + ((ABS(u_face) * G%dyCu(I-1,j)* time_step / G%areaT(i,j)) * &
-                           (stencil(-1) - (phi * (stencil(-1)-stencil(0))/2)))
+                  flux_diff = flux_diff + ((ABS(u_face) * G%dyCu(I-1,j)* time_step * G%IareaT(i,j)) * &
+                           (stencil(-1) - (phi * (stencil(-1)-stencil(0))*0.5)))
 
                 else                            ! h(i-1) is valid
                                     ! (o.w. flux would most likely be out of cell)
                                     !  but h(i-2) is not
 
-                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I-1,j) * time_step / G%areaT(i,j) * stencil(-1)
+                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I-1,j) * time_step * G%IareaT(i,j) * stencil(-1)
 
                 endif
 
               elseif (u_face < 0) then !flux is out of cell - we need info from h(i-1), h(i+1) if available
                 if (hmask(i-1,j) * hmask(i+1,j) == 1) then         ! h(i-1) and h(i+1) are both valid
                   phi = slope_limiter(stencil(0)-stencil(1), stencil(-1)-stencil(0))
-                  flux_diff = flux_diff - ((ABS(u_face) * G%dyCu(I-1,j) * time_step / G%areaT(i,j)) * &
-                             (stencil(0) - (phi * (stencil(0)-stencil(-1))/2)))
+                  flux_diff = flux_diff - ((ABS(u_face) * G%dyCu(I-1,j) * time_step * G%IareaT(i,j)) * &
+                             (stencil(0) - (phi * (stencil(0)-stencil(-1))*0.5)))
 
                 else
-                  flux_diff = flux_diff - ABS(u_face) * G%dyCu(I-1,j) * time_step / G%areaT(i,j) * stencil(0)
+                  flux_diff = flux_diff - ABS(u_face) * G%dyCu(I-1,j) * time_step * G%IareaT(i,j) * stencil(0)
                 endif
               endif
             endif
@@ -5562,7 +5568,7 @@ subroutine ice_shelf_advect_temp_x(CS, G, time_step, hmask, h0, h_after_uflux)
             if (CS%u_face_mask(I,j) == 4.) then
 
               flux_diff = flux_diff + G%dyCu(I,j) * time_step * CS%u_flux_bdry_val(I,j) *&
-                               CS%t_bdry_val(i+1,j) / G%areaT(i,j)
+                               CS%t_bdry_val(i+1,j) * G%IareaT(i,j)
             else
 
               u_face = 0.5 * (CS%u_shelf(I,J-1) + CS%u_shelf(I,J))
@@ -5572,19 +5578,19 @@ subroutine ice_shelf_advect_temp_x(CS, G, time_step, hmask, h0, h_after_uflux)
                 if (at_east_bdry .AND. (hmask(i+1,j) == 3)) then ! at eastern bdry but there is a
                                             ! thickness bdry condition, and the stencil contains it
 
-                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I,j) * time_step * stencil(1) / G%areaT(i,j)
+                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I,j) * time_step * stencil(1) * G%IareaT(i,j)
 
                 elseif (hmask(i+1,j) * hmask(i+2,j) == 1) then  ! h(i+2) and h(i+1) are valid
 
                   phi = slope_limiter(stencil(1)-stencil(2), stencil(0)-stencil(1))
-                  flux_diff = flux_diff + ((ABS(u_face) * G%dyCu(I,j) * time_step / G%areaT(i,j)) * &
-                      (stencil(1) - (phi * (stencil(1)-stencil(0))/2)))
+                  flux_diff = flux_diff + ((ABS(u_face) * G%dyCu(I,j) * time_step * G%IareaT(i,j)) * &
+                      (stencil(1) - (phi * (stencil(1)-stencil(0))*0.5)))
 
                 else                            ! h(i+1) is valid
                                             ! (o.w. flux would most likely be out of cell)
                                             !  but h(i+2) is not
 
-                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I,j) * time_step / G%areaT(i,j) * stencil(1)
+                  flux_diff = flux_diff + ABS(u_face) * G%dyCu(I,j) * time_step * G%IareaT(i,j) * stencil(1)
 
                 endif
 
@@ -5593,12 +5599,12 @@ subroutine ice_shelf_advect_temp_x(CS, G, time_step, hmask, h0, h_after_uflux)
                 if (hmask(i-1,j) * hmask(i+1,j) == 1) then         ! h(i-1) and h(i+1) are both valid
 
                   phi = slope_limiter(stencil(0)-stencil(-1), stencil(1)-stencil(0))
-                  flux_diff = flux_diff - ((ABS(u_face) * G%dyCu(I,j) * time_step / G%areaT(i,j)) * &
-                      (stencil(0) - (phi * (stencil(0)-stencil(1))/2)))
+                  flux_diff = flux_diff - ((ABS(u_face) * G%dyCu(I,j) * time_step * G%IareaT(i,j)) * &
+                      (stencil(0) - (phi * (stencil(0)-stencil(1))*0.5)))
 
                 else  ! h(i+1) is valid (o.w. flux would most likely be out of cell) but h(i+2) is not
 
-                  flux_diff = flux_diff - ABS(u_face) * G%dyCu(I,j) * time_step / G%areaT(i,j) * stencil(0)
+                  flux_diff = flux_diff - ABS(u_face) * G%dyCu(I,j) * time_step * G%IareaT(i,j) * stencil(0)
 
                 endif
 
@@ -5681,7 +5687,7 @@ subroutine ice_shelf_advect_temp_y(CS, G, time_step, hmask, h_after_uflux, h_aft
             if (CS%v_face_mask(i,J-1) == 4.) then
 
               flux_diff = flux_diff + G%dxCv(i,J-1) * time_step * CS%v_flux_bdry_val(i,J-1) * &
-                                 CS%t_bdry_val(i,j-1)/ G%areaT(i,j)
+                                 CS%t_bdry_val(i,j-1)* G%IareaT(i,j)
             else
 
               ! get u-velocity at center of west face
@@ -5693,28 +5699,28 @@ subroutine ice_shelf_advect_temp_y(CS, G, time_step, hmask, h_after_uflux, h_aft
 
                 if (at_south_bdry .AND. (hmask(i,j-1) == 3)) then ! at western bdry but there is a
                                             ! thickness bdry condition, and the stencil contains it
-                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J-1) * time_step * stencil(-1) / G%areaT(i,j)
+                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J-1) * time_step * stencil(-1) * G%IareaT(i,j)
 
                 elseif (hmask(i,j-1) * hmask(i,j-2) == 1) then  ! h(j-2) and h(j-1) are valid
 
                   phi = slope_limiter(stencil(-1)-stencil(-2), stencil(0)-stencil(-1))
-                  flux_diff = flux_diff + ((ABS(v_face) * G%dxCv(i,J-1) * time_step / G%areaT(i,j)) * &
-                      (stencil(-1) - (phi * (stencil(-1)-stencil(0))/2)))
+                  flux_diff = flux_diff + ((ABS(v_face) * G%dxCv(i,J-1) * time_step * G%IareaT(i,j)) * &
+                      (stencil(-1) - (phi * (stencil(-1)-stencil(0))*0.5)))
 
                 else     ! h(j-1) is valid
                          ! (o.w. flux would most likely be out of cell)
                          !  but h(j-2) is not
-                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J-1) * time_step / G%areaT(i,j) * stencil(-1)
+                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J-1) * time_step * G%IareaT(i,j) * stencil(-1)
                 endif
 
               elseif (v_face < 0) then !flux is out of cell - we need info from h(j-1), h(j+1) if available
 
                 if (hmask(i,j-1) * hmask(i,j+1) == 1) then  ! h(j-1) and h(j+1) are both valid
                   phi = slope_limiter(stencil(0)-stencil(1), stencil(-1)-stencil(0))
-                  flux_diff = flux_diff - ((ABS(v_face) * G%dxCv(i,J-1) * time_step / G%areaT(i,j)) * &
-                      (stencil(0) - (phi * (stencil(0)-stencil(-1))/2)))
+                  flux_diff = flux_diff - ((ABS(v_face) * G%dxCv(i,J-1) * time_step * G%IareaT(i,j)) * &
+                      (stencil(0) - (phi * (stencil(0)-stencil(-1))*0.5)))
                 else
-                  flux_diff = flux_diff - ABS(v_face) * G%dxCv(i,J-1) * time_step / G%areaT(i,j) * stencil(0)
+                  flux_diff = flux_diff - ABS(v_face) * G%dxCv(i,J-1) * time_step * G%IareaT(i,j) * stencil(0)
                 endif
 
               endif
@@ -5725,7 +5731,7 @@ subroutine ice_shelf_advect_temp_y(CS, G, time_step, hmask, h_after_uflux, h_aft
 
             if (CS%v_face_mask(i,J) == 4.) then
               flux_diff = flux_diff + G%dxCv(i,J) * time_step * CS%v_flux_bdry_val(i,J) *&
-                               CS%t_bdry_val(i,j+1)/ G%areaT(i,j)
+                               CS%t_bdry_val(i,j+1)* G%IareaT(i,j)
             else
 
             ! get u-velocity at center of east face
@@ -5735,27 +5741,27 @@ subroutine ice_shelf_advect_temp_y(CS, G, time_step, hmask, h_after_uflux, h_aft
 
                 if (at_north_bdry .AND. (hmask(i,j+1) == 3)) then ! at eastern bdry but there is a
                                             ! thickness bdry condition, and the stencil contains it
-                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J) * time_step * stencil(1) / G%areaT(i,j)
+                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J) * time_step * stencil(1) * G%IareaT(i,j)
                 elseif (hmask(i,j+1) * hmask(i,j+2) == 1) then  ! h(j+2) and h(j+1) are valid
                   phi = slope_limiter (stencil(1)-stencil(2), stencil(0)-stencil(1))
-                  flux_diff = flux_diff + ((ABS(v_face) * G%dxCv(i,J) * time_step / G%areaT(i,j)) * &
-                      (stencil(1) - (phi * (stencil(1)-stencil(0))/2)))
+                  flux_diff = flux_diff + ((ABS(v_face) * G%dxCv(i,J) * time_step * G%IareaT(i,j)) * &
+                      (stencil(1) - (phi * (stencil(1)-stencil(0))*0.5)))
                 else     ! h(j+1) is valid
                          ! (o.w. flux would most likely be out of cell)
                          !  but h(j+2) is not
-                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J) * time_step / G%areaT(i,j) * stencil(1)
+                  flux_diff = flux_diff + ABS(v_face) * G%dxCv(i,J) * time_step * G%IareaT(i,j) * stencil(1)
                 endif
 
               elseif (v_face > 0) then !flux is out of cell - we need info from h(j-1), h(j+1) if available
 
                 if (hmask(i,j-1) * hmask(i,j+1) == 1) then         ! h(j-1) and h(j+1) are both valid
                   phi = slope_limiter (stencil(0)-stencil(-1), stencil(1)-stencil(0))
-                  flux_diff = flux_diff - ((ABS(v_face) * G%dxCv(i,J) * time_step / G%areaT(i,j)) * &
-                      (stencil(0) - (phi * (stencil(0)-stencil(1))/2)))
+                  flux_diff = flux_diff - ((ABS(v_face) * G%dxCv(i,J) * time_step * G%IareaT(i,j)) * &
+                      (stencil(0) - (phi * (stencil(0)-stencil(1))*0.5)))
                 else   ! h(j+1) is valid
                        ! (o.w. flux would most likely be out of cell)
                        !  but h(j+2) is not
-                  flux_diff = flux_diff - ABS(v_face) * G%dxCv(i,J) * time_step / G%areaT(i,j) * stencil(0)
+                  flux_diff = flux_diff - ABS(v_face) * G%dxCv(i,J) * time_step * G%IareaT(i,j) * stencil(0)
                 endif
 
               endif
