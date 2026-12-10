@@ -31,8 +31,8 @@ public EPLM_hybgen_poly
 !! - x()                    -> recon1d_type.x()
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
-!! - destroy()              -> recon1d_plm_hybgen_poly        -> recon1d_plm_hybgen.destroy()
-!! - set_PCM_cells()        -> recon1d_plm_hybgen_poly        -> recon1d_plm_hybgen.set_PCM_cells()
+!! - destroy()              -> recon1d_plm_hybgen_poly.destroy()
+!! - set_PCM_cells()        -> recon1d_plm_hybgen_poly.set_PCM_cells()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - min_cells()            -> recon1d_type.one_cell()
 !! - init_parent()          -> recon1d_plm_hybgen_poly        -> recon1d_plm_hybgen.init()

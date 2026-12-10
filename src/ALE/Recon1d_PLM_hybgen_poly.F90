@@ -32,12 +32,13 @@ public PLM_hybgen_poly
 !! - dfdx()                 -> recon1d_plm_hybgen.dfdx()
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()           -> recon1d_plm_hybgen.unit_tests()
-!! - destroy()              -> recon1d_plm_hybgen.destroy()
-!! - set_PCM_cells()       -> recon1d_plm_hybgen.set_PCM_cells()
+!! - destroy()                 *locally defined
+!! - set_PCM_cells()           *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> recon1d_plm_hybgen.init()
 !! - reconstruct_parent()   -> reconstruct()
 type, extends (PLM_hybgen) :: PLM_hybgen_poly
+  real, allocatable :: slp(:) !< Right minus left edge values, as used by the OM4-era average() [A]
 
 contains
   !> Implementation of the PLM_hybgen_poly initialization
@@ -48,6 +49,10 @@ contains
   procedure :: average => average
   !> Implementation of the PLM_hybgen_poly point value [A]
   procedure :: f => f
+  !> Implementation of deallocation for PLM_hybgen_poly
+  procedure :: destroy => destroy
+  !> Implementation of the PLM_hybgen_poly replacement of cells with PCM
+  procedure :: set_PCM_cells => set_PCM_cells
 
   !> Duplicate interface to reconstruct(), for extensions of this class
   procedure :: reconstruct_parent => reconstruct
@@ -65,6 +70,7 @@ subroutine init(this, n, h_neglect, check)
   logical, optional,      intent(in)  :: check     !< If true, enable some consistency checking
 
   call this%PLM_hybgen%init( n, h_neglect=h_neglect, check=check )
+  allocate( this%slp(n) )
 
   ! Not reflection symmetric because average() uses the OM4-era expressions of PLM_HYBGEN
   this%claims_reflection = .false.
@@ -142,6 +148,29 @@ real function average(this, k, xa, xb)
   endif
 
 end function average
+
+!> Deallocate the PLM_hybgen_poly reconstruction
+subroutine destroy(this)
+  class(PLM_hybgen_poly), intent(inout) :: this !< This reconstruction
+
+  call this%PLM_hybgen%destroy()
+  deallocate( this%slp )
+
+end subroutine destroy
+
+!> Replace the reconstruction with PCM in the cells where PCM_cell is true
+subroutine set_PCM_cells(this, PCM_cell)
+  class(PLM_hybgen_poly), intent(inout) :: this        !< This reconstruction
+  logical,                intent(in)    :: PCM_cell(*) !< If true, use PCM in this cell
+  ! Local variables
+  integer :: k
+
+  call this%PLM_hybgen%set_PCM_cells(PCM_cell)
+  do k = 1, this%n
+    if (PCM_cell(k)) this%slp(k) = 0.
+  enddo
+
+end subroutine set_PCM_cells
 
 !> \namespace recon1d_plm_hybgen_poly
 !!
