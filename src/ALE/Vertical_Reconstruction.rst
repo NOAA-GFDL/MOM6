@@ -81,13 +81,13 @@ The following table summarizes the newly refactored methods based on the class r
      - Monotonized Piecewise Linear Method (faithful to White and Adcroft :cite:`white2008`)
      - :api:`recon1d_mplm_wa`
    * - C_MPLM_WA_POLY
-     - MPLM using polynomial representation (euivalent to PLM)
+     - MPLM using polynomial representation (equivalent to PLM)
      - :api:`recon1d_mplm_wa_poly`
    * - C_EMPLM_WA
      - Boundary extrapolation of MPLM_WA (faithful to White and Adcroft :cite:`white2008`)
      - :api:`recon1d_emplm_wa`
    * - C_EMPLM_WA_POLY
-     - Boundary extrapolation of MPLM using polynomial repesentation (equivalent to PLM)
+     - Boundary extrapolation of MPLM using polynomial representation (equivalent to PLM with boundary extrapolation)
      - :api:`recon1d_emplm_wa_poly`
    * - C_PLM_CWK
      - Piecewise Linear Method in index space (grid independent)
@@ -96,10 +96,10 @@ The following table summarizes the newly refactored methods based on the class r
      - Monotonized Piecewise Linear Method in index space (grid independent)
      - :api:`recon1d_mplm_cwk`
    * - C_EMPLM_CWK
-     - Boundary extrapolatino of Monotonized Piecewise Linear Method in index space (grid independent)
+     - Boundary extrapolation of Monotonized Piecewise Linear Method in index space (grid independent)
      - :api:`recon1d_emplm_cwk`
    * - C_PPM_CW
-     - Piecewise Linear Method (faithful to Colella and Woodward :cite:`colella1984`)
+     - Piecewise Parabolic Method (faithful to Colella and Woodward :cite:`colella1984`)
      - :api:`recon1d_ppm_cw`
    * - C_PPM_HYBGEN
      - PPM following hybgen, with reflection symmetric evaluation
@@ -117,11 +117,14 @@ The following table summarizes the newly refactored methods based on the class r
      - Piecewise Parabolic Method in index space (grid independent)
      - :api:`recon1d_ppm_cwk`
    * - C_EPPM_CWK
-     - Piecewise Parabolic Method in index space (grid independent)
+     - Boundary extrapolation of Piecewise Parabolic Method in index space (grid independent)
      - :api:`recon1d_eppm_cwk` (extends :api:`recon1d_ppm_cwk`)
+   * - C_PLM_WLS
+     - Piecewise Linear Method using weighted conservative least squares
+     - :api:`recon1d_plm_wls`
 
 
-The motivation for some of the schemes in the last table was to recover certain numerical of computationsl properties, summarized in the next table.
+The motivation for some of the class-based schemes was to recover certain numerical or computational properties, summarized in the next table.
 
 .. list-table::
    :header-rows: 1
@@ -239,7 +242,7 @@ The motivation for some of the schemes in the last table was to recover certain 
      - No
      -
      - Yes
-     - Pass
+     - Fail
    * - C_PLM_CWK
      - Edge values
      - Yes
