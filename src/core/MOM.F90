@@ -119,8 +119,8 @@ use MOM_open_boundary,         only : ocean_OBC_type, open_boundary_end
 use MOM_open_boundary,         only : register_temp_salt_segments, update_segment_tracer_reservoirs
 use MOM_open_boundary,         only : read_OBC_dynamics_data, read_OBC_tracer_data
 use MOM_open_boundary,         only : initialize_OBC_tracer_reservoirs
-use MOM_open_boundary,         only : setup_OBC_tracer_reservoirs
-use MOM_open_boundary,         only : setup_OBC_thickness_reservoirs
+use MOM_open_boundary,         only : store_OBC_tracer_reservoirs
+use MOM_open_boundary,         only : store_OBC_thickness_reservoirs
 use MOM_open_boundary,         only : open_boundary_register_restarts, remap_OBC_fields
 use MOM_open_boundary,         only : open_boundary_setup_vert, initialize_segment_data
 use MOM_open_boundary,         only : update_OBC_dynamics_data, update_OBC_tracer_data
@@ -129,8 +129,8 @@ use MOM_open_boundary,         only : open_boundary_halo_update, write_OBC_info,
 use MOM_open_boundary,         only : segment_thickness_reservoir_init
 use MOM_open_boundary,         only : fill_temp_salt_segments, fill_thickness_segments
 use MOM_open_boundary,         only : open_boundary_test_extern_h
-use MOM_open_boundary,         only : copy_OBC_radiation_coefs
-use MOM_open_boundary,         only : copy_OBC_tracer_reservoirs, copy_OBC_thickness_reservoirs
+use MOM_open_boundary,         only : load_OBC_radiation_coefs
+use MOM_open_boundary,         only : load_OBC_tracer_reservoirs, load_OBC_thickness_reservoirs
 use MOM_porous_barriers,       only : porous_widths_layer, porous_widths_interface, porous_barriers_init
 use MOM_porous_barriers,       only : porous_barrier_CS
 use MOM_set_visc,              only : set_viscous_BBL, set_viscous_ML, set_visc_CS
@@ -3899,15 +3899,12 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (associated(CS%OBC)) then
-    ! Set OBC%tres_[xy] and OBC%h_res_[xy] from the segment reservoirs, except for those read
-    ! from a restart file.  This follows tracer_flow_control_init, which sets the BGC reservoirs.
-    call setup_OBC_tracer_reservoirs(G, GV, CS%OBC, restart_CSp)
-    call setup_OBC_thickness_reservoirs(G, GV, CS%OBC, restart_CSp)
-    ! Copy OBC%tres_[xy] and OBC%h_res_[xy] (restart values, if read) back to the segments.
+    ! Load the OBC radiation rates and reservoirs read from a restart file to the segments.
+    ! This follows tracer_flow_control_init, which sets the BGC reservoirs.
     call open_boundary_halo_update(G, CS%OBC)
-    call copy_OBC_radiation_coefs(CS%OBC)
-    call copy_OBC_tracer_reservoirs(CS%OBC)
-    call copy_OBC_thickness_reservoirs(CS%OBC, G, GV)
+    call load_OBC_radiation_coefs(CS%OBC)
+    call load_OBC_tracer_reservoirs(CS%OBC, G, restart_CSp)
+    call load_OBC_thickness_reservoirs(CS%OBC, G, GV, restart_CSp)
   endif
 
   call register_obsolete_diagnostics(param_file, CS%diag)
@@ -3985,6 +3982,10 @@ subroutine finish_MOM_initialization(Time, dirs, CS)
 
   ! Write initial conditions
   if (CS%write_IC) then
+    if (associated(CS%OBC)) then
+      call store_OBC_tracer_reservoirs(CS%OBC)
+      call store_OBC_thickness_reservoirs(CS%OBC)
+    endif
     allocate(restart_CSp_tmp)
     restart_CSp_tmp = CS%restart_CS
     call restart_registry_lock(restart_CSp_tmp, unlocked=.true.)
@@ -4699,6 +4700,11 @@ subroutine save_MOM_restart(CS, directory, time, G, time_stamped, filename, &
   showCallTree = callTree_showQuery()
 
   call cpu_clock_begin(id_clock_ocean) ; call cpu_clock_begin(id_clock_save_restart)
+  if (associated(CS%OBC)) then
+    ! The OBC restart arrays are only set from the segments when a restart file is written.
+    call store_OBC_tracer_reservoirs(CS%OBC)
+    call store_OBC_thickness_reservoirs(CS%OBC)
+  endif
   if (showCallTree) call callTree_waypoint("About to call save_restart (step_MOM)")
   call save_restart(directory, time, G, CS%restart_CS, &
       time_stamped=time_stamped, filename=filename, GV=GV, &
