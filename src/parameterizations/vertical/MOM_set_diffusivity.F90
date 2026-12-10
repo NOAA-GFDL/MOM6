@@ -1359,7 +1359,7 @@ subroutine double_diffusion(tv, h, T_f, S_f, j, G, GV, US, CS, Kd_T_dd, Kd_S_dd)
       call calculate_density_derivs(Temp_int, Salin_int, pres, dRho_dT, dRho_dS, &
                                     tv%eqn_of_state, EOSdom)
 
-      if (CS%answer_date <= 20261231) then
+      if (CS%double_diff_answer_date <= 20261231) then
         do i=is,ie
           alpha_dT = -1.0*dRho_dT(i) * (T_f(i,j,k-1) - T_f(i,j,k))
           beta_dS  = dRho_dS(i) * (S_f(i,j,k-1) - S_f(i,j,k))
