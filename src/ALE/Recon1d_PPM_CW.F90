@@ -143,27 +143,28 @@ subroutine reconstruct(this, h, u)
     h1 = h(k-1)
     h2 = h(k)
     h3 = h( min( n, k+1 ) ) ! This treatment implies a virtual mirror cell at k=n+1
-    d12 = ( h1 + h2 ) + this%h_neglect    ! d12 is only ever used in the denominator
-    h01_h112 = ( h0 + h1 ) / ( h1 + d12 ) ! When uniform -> 2/3
-    h23_h122 = ( h2 + h3 ) / ( d12 + h2 ) ! When uniform -> 2/3
-    ddh = h01_h112 - h23_h122             ! When uniform -> 0
-    I_h12 = 1.0 / d12                     ! When uniform -> 1/(2h)
-    I_h0123 = 1.0 / ( d12 + ( h0 + h3 ) ) ! When uniform -> 1/(4h)
+    d12 = ( ( h1 + h2 ) + this%h_neglect )    ! d12 is only ever used in the denominator
+    h01_h112 = ( ( h0 + h1 ) / ( h1 + d12 ) ) ! When uniform -> 2/3
+    h23_h122 = ( ( h2 + h3 ) / ( d12 + h2 ) ) ! When uniform -> 2/3
+    ddh = ( h01_h112 - h23_h122 )             ! When uniform -> 0
+    I_h12 = ( 1.0 / d12 )                     ! When uniform -> 1/(2h)
+    I_h0123 = ( 1.0 / ( d12 + ( h0 + h3 ) ) ) ! When uniform -> 1/(4h)
     dul = slp(k-1)
     dur = slp(k)
     u2 = u(k)
     u1 = u(k-1)
     ! Each product is evaluated in a separate statement so that none can be fused with a sum
     ! (FMA), which would make the edge value of a reflected column differ. Some compilers fuse
-    ! products with sums despite parentheses.
-    hu1 = h2 * u1
-    hu2 = h1 * u2
-    hdul = h2 * h23_h122 * dul
-    hdur = h1 * h01_h112 * dur
-    edge_mean = I_h12 * ( hu1 + hu2 )                                  ! 1/2 u1 + 1/2 u2
-    edge_corr = I_h0123 * ( 2.0 * h1 * h2 * I_h12 * ddh * ( u2 - u1 ) & ! 0
-                          + ( hdul - hdur ) )                           ! 1/6 dul - 1/6 dur
-    edge = edge_mean + edge_corr
+    ! products with sums despite parentheses. Each right-hand side is also enclosed in
+    ! parentheses so that compilers that inline statements into later expressions keep them intact.
+    hu1 = ( h2 * u1 )
+    hu2 = ( h1 * u2 )
+    hdul = ( ( h2 * h23_h122 ) * dul )
+    hdur = ( ( h1 * h01_h112 ) * dur )
+    edge_mean = ( I_h12 * ( hu1 + hu2 ) )                                        ! 1/2 u1 + 1/2 u2
+    edge_corr = ( I_h0123 * ( ( ( ( ( ( 2.0 * h1 ) * h2 ) * I_h12 ) * ddh ) * ( u2 - u1 ) ) & ! 0
+                            + ( hdul - hdur ) ) )                                ! 1/6 dul - 1/6 dur
+    edge = ( edge_mean + edge_corr )
     u_min = min( u1, u2 )
     u_max = max( u1, u2 )
     edge = max( min( edge, u_max), u_min ) ! Unclear if we need this bounding in the interior

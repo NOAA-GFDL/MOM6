@@ -121,14 +121,14 @@ subroutine reconstruct(this, h, u)
     u_r = u(k+1)
 
     ! Side differences
-    sigma_r = u_r - u_c
-    sigma_l = u_c - u_l
+    sigma_r = ( u_r - u_c )
+    sigma_l = ( u_c - u_l )
 
     h_l = h(k-1)
     h_c = h(k)
     h_r = h(k+1)
     ! Avoids division by zero
-    h_c0 = h_c + this%h_neglect
+    h_c0 = ( h_c + this%h_neglect )
 
     ! This is the second order slope given by equation 1.7 of
     ! Piecewise Parabolic Method, Colella and Woodward (1984),
@@ -137,9 +137,11 @@ subroutine reconstruct(this, h, u)
     ! The two weighted differences are evaluated in separate statements so that neither product
     ! can be fused with the sum (FMA), which would make the slope of a reflected column differ
     ! from the negated slope. Some compilers fuse products with sums despite parentheses.
-    wsig_r = ( ( 2.*h_l + h_c ) / ( h_r + h_c0 ) ) * sigma_r
-    wsig_l = ( ( 2.*h_r + h_c ) / ( h_l + h_c0 ) ) * sigma_l
-    sigma_c = ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( wsig_r + wsig_l )
+    ! Each right-hand side is also enclosed in parentheses so that compilers that inline
+    ! statements into later expressions keep them intact.
+    wsig_r = ( ( ( ( 2.*h_l ) + h_c ) / ( h_r + h_c0 ) ) * sigma_r )
+    wsig_l = ( ( ( ( 2.*h_r ) + h_c ) / ( h_l + h_c0 ) ) * sigma_l )
+    sigma_c = ( ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( wsig_r + wsig_l ) )
 
     ! Limit slope so that reconstructions are bounded by neighbors
     u_min = min( u_l, u_c, u_r )
