@@ -332,6 +332,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: factor   ! Time step times tidal input fraction factor [T ~> s]
   real :: f2       ! The squared Coriolis parameter interpolated to a tracer point [T-2 ~> s-2]
   real :: Kmag2    ! A squared horizontal wavenumber [L-2 ~> m-2]
+  real :: I_Kmag2  ! The inverse of a squared horizontal wavenumber [L2 ~> m2]
   real :: I_D_here ! The inverse of the local water column thickness [H-1 ~> m-1 or m2 kg-1]
   real :: I_mass   ! The inverse of the local water mass [R-1 Z-1 ~> m2 kg-1]
   real :: I_dt     ! The inverse of the timestep [T-1 ~> s-1]
@@ -358,7 +359,6 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: freq                 ! Tidal frequency magnitude [T-1 ~> s-1]
   real :: cn2                  ! Effective squared mode speed [L2 T-2 ~> m2 s-2]
   real :: Kmin2                ! Airy-scale minimum squared wavenumber [L-2 ~> m-2]
-  real, parameter :: C2_3 = 2.0 / 3.0 ! A rational constant [nondim]
   character(len=160) :: mesg  ! The text of an error message
   integer :: En_halo_ij_stencil ! The halo size needed for energy advection
   integer :: a, m, fr, i, j, k, is, ie, js, je, isd, ied, jsd, jed, nAngle, nc
@@ -963,21 +963,25 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
     ! Pick out maximum baroclinic velocity values; calculate Fr=max(u)/c_phase
     do m=1,CS%nMode ; do fr=1,CS%Nfreq
-      freq  = abs(CS%frequency(fr))
       freq2 = CS%frequency(fr)**2
       do j=js,je ; do i=is,ie
         ! Calculate horizontal phase velocity magnitudes
         cn2   = (cn(i,j,m)**2) + (cn_subRO**2)
-        Kmag2 = (freq2 - f2_h(i,j)) / cn2
         c_phase = 0.0
         CS%TKE_Froude_loss(i,j,:,fr,m) = 0. ! init for all angles
-        if (Kmag2 > 0.0) then
+        if (freq2 > f2_h(i,j)) then
           ! Hard Airy-scale cap: L_Airy = (cn2 / (2*freq*beta))**(1/3)
-          if (Kmag2**3 * cn2**2 < 4.0 *freq2 * beta2_h(i,j)) then
-            Kmag2 = cuberoot(4.0 *freq2 * beta2_h(i,j) / (cn2**2))
+          if ((freq2 - f2_h(i,j))**3 < 4.0 * freq2 * beta2_h(i,j) * cn2**2) then
+            I_Kmag2 = cuberoot( (cn2**2) / (4.0 * freq2 * beta2_h(i,j)) )
+          else
+            I_Kmag2 = cn2 / (freq2 - f2_h(i,j))
           endif
-          c_phase = sqrt(freq2 / Kmag2)
-          I_Fr2_max = (c_phase / Umax(i,j,fr,m))**2
+          c_phase = sqrt(freq2 * I_Kmag2)
+          if (Umax(i,j,fr,m) > 0.) then
+            I_Fr2_max = (c_phase / Umax(i,j,fr,m))**2
+          else
+            I_Fr2_max = 1.0
+          endif
           ! Dissipate energy if Fr>1; done here with an arbitrary time scale
           if (1.0 > I_Fr2_max) then
             do a=1,CS%nAngle
@@ -986,8 +990,8 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
               CS%TKE_Froude_loss(i,j,a,fr,m) = (En_b - En_a) * I_dt
               CS%En(i,j,a,fr,m) = En_a
             enddo
-          endif ! Fr2>1
-        endif ! Kmag2>0
+          endif
+        endif
         CS%cp(i,j,fr,m) = c_phase
       enddo ; enddo
     enddo ; enddo
