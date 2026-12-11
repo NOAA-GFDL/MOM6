@@ -1993,13 +1993,11 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
         ! This must stay separate from the str_xx FrictWork term above, which uses (d_x u - d_y v).
         do kk=1,kke ; do j=js,je ; do i=is,ie
           k = ksb + kk - 1
-          FrictWork(i,j,k) = FrictWork(i,j,k) + GV%H_to_RZ * G%IareaT(i,j) * str_div(i,j,kk) * ( &
-              (CS%dy2h(i,j) * ( &
-                  (uh(I,j,k)*G%dxCu(I,j)*G%IdyCu(I,j)*G%IareaCu(I,j)/(h_u(I,j,kk)+h_neglect)) &
-                - (uh(I-1,j,k)*G%dxCu(I-1,j)*G%IdyCu(I-1,j)*G%IareaCu(I-1,j)/(h_u(I-1,j,kk)+h_neglect)) )) &
-            + (CS%dx2h(i,j) * ( &
-                  (vh(i,J,k)*G%dyCv(i,J)*G%IdxCv(i,J)*G%IareaCv(i,J)/(h_v(i,J,kk)+h_neglect)) &
-                - (vh(i,J-1,k)*G%dyCv(i,J-1)*G%IdxCv(i,J-1)*G%IareaCv(i,J-1)/(h_v(i,J-1,kk)+h_neglect)) )) )
+          FrictWork(i,j,k) = FrictWork(i,j,k) + GV%H_to_RZ * G%IareaT(i,j) * str_div(i,j,kk) * &
+              (  (CS%dy2h(i,j) * ( (G%dxCu(I,j)*G%IdyCu(I,j)*uh_hA(I,j,kk)) &
+                                 - (G%dxCu(I-1,j)*G%IdyCu(I-1,j)*uh_hA(I-1,j,kk)) ) ) &
+               + (CS%dx2h(i,j) * ( (G%dyCv(i,J)*G%IdxCv(i,J)*vh_hA(i,J,kk)) &
+                                 - (G%dyCv(i,J-1)*G%IdxCv(i,J-1)*vh_hA(i,J-1,kk)) ) ) )
         enddo ; enddo ; enddo
       endif
 
