@@ -21,6 +21,7 @@ use MOM_get_input, only : directories
 use MOM_grid, only : ocean_grid_type, isPointInCell
 use MOM_interface_heights, only : find_eta, dz_to_thickness, dz_to_thickness_simple
 use MOM_interface_heights, only : calc_derived_thermo
+use MOM_internal_tides, only : int_tide_CS, initialize_int_tide_energy_from_file
 use MOM_io, only : file_exists, field_size, MOM_read_data, MOM_read_vector, slasher
 use MOM_open_boundary, only : ocean_OBC_type
 use MOM_restart, only : restore_state, is_new_run, copy_restart_var, copy_restart_vector
@@ -113,7 +114,7 @@ contains
 subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
                                 restart_CS, ALE_CSp, tracer_Reg, sponge_CSp, &
                                 ALE_sponge_CSp, oda_incupd_CSp, OBC_for_remap, &
-                                Time_in, frac_shelf_h, mass_shelf)
+                                Time_in, frac_shelf_h, mass_shelf, int_tide_CSp)
   type(ocean_grid_type),      intent(inout) :: G    !< The ocean's grid structure.
   type(verticalGrid_type),    intent(in)    :: GV   !< The ocean's vertical grid structure.
   type(unit_scale_type),      intent(in)    :: US   !< A dimensional unit scaling type
@@ -149,6 +150,7 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
   real, dimension(SZI_(G),SZJ_(G)), &
                      optional, intent(in)   :: mass_shelf      !< The mass per unit area of the overlying
                                                                !! ice shelf [R Z ~> kg m-2]
+  type(int_tide_CS), optional, pointer      :: int_tide_CSp    !< Internal tide control structure.
   ! Local variables
   real :: depth_tot(SZI_(G),SZJ_(G))   ! The nominal total depth of the ocean [Z ~> m]
   real :: dz(SZI_(G),SZJ_(G),SZK_(GV)) ! The layer thicknesses in geopotential (z) units [Z ~> m]
@@ -523,6 +525,26 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
   if (debug .and. new_sim) then
     call uvchksum("MOM_initialize_state [uv]", u, v, G%HI, haloshift=1, unscale=US%L_T_to_m_s)
   endif
+
+  ! Initialize internal tide energy density if internal tides are active
+  if (present(int_tide_CSp)) then ; if (associated(int_tide_CSp)) then
+    call get_param(PF, mdl, "INTERNAL_TIDE_ENERGY_CONFIG", config, &
+         "A string that determines how the initial internal tide energy "//&
+         "density is specified for a new run: \n"//&
+         " \t zero - the internal tide energy density is initially zero. \n"//&
+         " \t file - read internal tide energy density from the file specified \n"//&
+         " \t\t by (INTERNAL_TIDE_ENERGY_FILE).", &
+         default="zero", do_not_log=just_read)
+    select case (trim(config))
+      case ("zero")
+        ! Energy arrays are already zero-initialized in register_int_tide_restarts.
+      case ("file")
+        call initialize_int_tide_energy_from_file(G, GV, US, PF, int_tide_CSp, just_read)
+      case default
+        call MOM_error(FATAL, "MOM_initialize_state: "//&
+             "Unrecognized internal tide energy configuration "//trim(config))
+    end select
+  endif ; endif
 
   ! This is the end of the block of code that might have initialized fields
   ! internally at the start of a new run.
