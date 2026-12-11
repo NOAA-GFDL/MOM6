@@ -27,7 +27,7 @@ use MOM_regridding,           only : regridding_CS
 use MOM_remapping,            only : remappingSchemesDoc, remappingDefaultScheme, remapping_CS
 use MOM_remapping,            only : initialize_remapping, remapping_core_h, end_remapping
 use MOM_restart,              only : register_restart_field, register_restart_pair
-use MOM_restart,              only : query_initialized, set_initialized, MOM_restart_CS
+use MOM_restart,              only : query_initialized, MOM_restart_CS
 use MOM_string_functions,     only : extract_word, remove_spaces, uppercase, lowercase
 use MOM_tidal_forcing,        only : astro_longitudes, astro_longitudes_init, eq_phase, nodal_fu, tidal_frequency
 use MOM_time_manager,         only : set_date, time_type, time_minus_signed
@@ -76,7 +76,6 @@ public copy_OBC_tracer_reservoirs
 public copy_OBC_thickness_reservoirs
 public update_segment_tracer_reservoirs
 public update_segment_thickness_reservoirs
-public set_initialized_OBC_tracer_reservoirs
 public update_OBC_ramp
 public remap_OBC_fields
 public rotate_OBC_config
@@ -2612,26 +2611,14 @@ subroutine setup_OBC_tracer_reservoirs(G, GV, OBC, restart_CS)
 
         if (segment%is_E_or_W .and. set_tres_x) then
           I = segment%HI%IsdB
-          if (segment%tr_Reg%Tr(m)%is_initialized) then
-            do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
-              OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,j,k)
-            enddo ; enddo
-          else
-            do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
-              OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%t(i,j,k)
-            enddo ; enddo
-          endif
+          do k=1,GV%ke ; do j=segment%HI%jsd,segment%HI%jed
+            OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,j,k)
+          enddo ; enddo
         elseif (segment%is_N_or_S .and. set_tres_y) then
           J = segment%HI%JsdB
-          if (segment%tr_Reg%Tr(m)%is_initialized) then
-            do k=1,GV%ke ; do i=segment%HI%isd,segment%HI%ied
-              OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
-            enddo ; enddo
-          else
-            do k=1,GV%ke ; do i=segment%HI%isd,segment%HI%ied
-              OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%t(i,J,k)
-            enddo ; enddo
-          endif
+          do k=1,GV%ke ; do i=segment%HI%isd,segment%HI%ied
+            OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
+          enddo ; enddo
         endif
       endif ; endif
     enddo
@@ -2703,30 +2690,6 @@ subroutine setup_OBC_thickness_reservoirs(G, GV, OBC, restart_CS)
   enddo
 
 end subroutine setup_OBC_thickness_reservoirs
-
-!> Record that the tracer reservoirs have been initialized so that their values are not reset later.
-subroutine set_initialized_OBC_tracer_reservoirs(G, OBC, restart_CS)
-  type(ocean_grid_type),          intent(in)    :: G   !< Ocean grid structure
-  type(ocean_OBC_type),           intent(in)    :: OBC !< Open boundary control structure
-  type(MOM_restart_CS),           intent(inout) :: restart_CS !< MOM restart control structure
-  character(len=12) :: x_var_name, y_var_name
-  integer :: m
-
-  do m=1,OBC%ntr
-    ! Set the names of the reservoirs for this tracer in the restart file
-    if (modulo(G%HI%turns, 2) == 0) then
-      write(x_var_name,'("tres_x_",I3.3)') m
-      write(y_var_name,'("tres_y_",I3.3)') m
-    else
-      write(x_var_name,'("tres_y_",I3.3)') m
-      write(y_var_name,'("tres_x_",I3.3)') m
-    endif
-
-    if (OBC%tracer_x_reservoirs_used(m)) call set_initialized(OBC%tres_x, x_var_name, restart_CS)
-    if (OBC%tracer_y_reservoirs_used(m)) call set_initialized(OBC%tres_y, y_var_name, restart_CS)
-  enddo
-
-end subroutine set_initialized_OBC_tracer_reservoirs
 
 !> Copy radiation and oblique boundary condition coefficients (phase speeds and normalizing
 !! denominator) from the global restart arrays into the per-segment arrays.
@@ -5006,7 +4969,7 @@ subroutine update_OBC_tracer_data(OBC, include_bgc)
   enddo ! end segment loop
 end subroutine update_OBC_tracer_data
 
-!> Initialize tracer reservoirs to the current external tracer value.
+!> Initialize tracer reservoirs that have external data to the values in buffer_dst.
 subroutine initialize_OBC_tracer_reservoirs(OBC)
   type(ocean_OBC_type), pointer :: OBC !< Open boundary structure
 
@@ -5040,9 +5003,9 @@ subroutine initialize_OBC_tracer_reservoirs(OBC)
       if ((.not. allocated(segment%field(m)%buffer_dst)) .or. &
           (segment%field(m)%bgc_tracer .and. (.not. OBC%update_OBC_seg_data))) cycle
       nt = segment%field(m)%tr_index
-      if (.not. segment%tr_Reg%Tr(nt)%is_initialized) then ! T/S may be initialized by fill_temp_salt_segments
+      if (.not. segment%tr_Reg%Tr(nt)%is_initialized) then ! Reservoirs set by OBC_scalar are skipped.
         do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
-          segment%tr_Reg%Tr(nt)%tres(i,j,k) = segment%tr_Reg%Tr(nt)%t(i,j,k)
+          segment%tr_Reg%Tr(nt)%tres(i,j,k) = segment%field(m)%buffer_dst(i,j,k)
         enddo ; enddo ; enddo
         segment%tr_Reg%Tr(nt)%is_initialized = .true.
       endif
@@ -5447,11 +5410,11 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
   real, dimension(:,:,:),     pointer       :: tr_ptr !< Pointer to tracer field in scaled concentration
                                                       !! units, like [S ~> ppt] for salinity.
   character(len=*),           intent(in)    :: tr_name !< Tracer name
-! Local variables
+
+  ! Local variables
   integer :: isd, ied, IsdB, IedB, jsd, jed, JsdB, JedB, n, nz, nt
   integer :: i, j, k
   type(OBC_segment_type), pointer :: segment => NULL() ! pointer to segment type list
-  real :: I_scale  ! A factor that unscales the internal units of a tracer, like [ppt S-1 ~> 1] for salinity
 
   if (.not. associated(OBC)) return
   call pass_var(tr_ptr, G%Domain)
@@ -5491,43 +5454,23 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
       enddo ; enddo
     endif
 
-    if (.not.segment%tr_Reg%Tr(nt)%is_initialized) &
-      segment%tr_Reg%Tr(nt)%tres(:,:,:) = segment%tr_Reg%Tr(nt)%t(:,:,:)
-
-    if (OBC%reservoir_init_bug) then
-      ! OBC%tres_x and OBC%tres_y should not be set here, but in a subsequent call to setup_OBC_tracer_reservoirs.
-      ! Note that fill_obgc_segments is not called for runs that start from a restart file.
-      I_scale = 1.0
-      if (segment%tr_Reg%Tr(nt)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(nt)%scale
-      if (segment%is_E_or_W) then
-        if (allocated(OBC%tres_x)) then
-          I = segment%HI%IsdB
-          do k=1,nz ; do j=segment%HI%jsd,segment%HI%jed
-            OBC%tres_x(I,j,k,nt) = I_scale * segment%tr_Reg%Tr(nt)%tres(I,j,k)
-          enddo ; enddo
-        endif
-      else  ! segment%is_N_or_S
-        if (allocated(OBC%tres_y)) then
-          J = segment%HI%JsdB
-          do k=1,nz ; do i=segment%HI%isd,segment%HI%ied
-            OBC%tres_y(i,J,k,nt) = I_scale * segment%tr_Reg%Tr(nt)%tres(i,J,k)
-          enddo ; enddo
-        endif
-      endif
-    endif
-
+    segment%tr_Reg%Tr(nt)%tres(:,:,:) = segment%tr_Reg%Tr(nt)%t(:,:,:)
   enddo ! End of loop over segments.
-
 end subroutine fill_obgc_segments
 
-!> Set the value of temperatures and salinities on OBC segments
-subroutine fill_temp_salt_segments(G, GV, US, OBC, tv)
+!> Set the value of temperatures and salinities, or their reservoirs, on OBC segments
+subroutine fill_temp_salt_segments(G, GV, US, OBC, tv, to_res)
   type(ocean_grid_type),   intent(in)    :: G   !< Ocean grid structure
   type(verticalGrid_type), intent(in)    :: GV  !< ocean vertical grid structure
   type(unit_scale_type),   intent(in)    :: US  !< Unit scaling
   type(ocean_OBC_type),    pointer       :: OBC !< Open boundary structure
   type(thermo_var_ptrs),   intent(in)    :: tv  !< Thermodynamics structure
+  logical,                 intent(in)    :: to_res !< If true, set the T/S reservoirs [%tres]
+                                                   !! rather than the external T/S [%t]
 
+  ! Local variables
+  real, dimension(:,:,:), pointer :: T_seg => NULL() ! Segment temperature being set [C ~> degC]
+  real, dimension(:,:,:), pointer :: S_seg => NULL() ! Segment salinity being set [S ~> ppt]
   integer :: isd, ied, IsdB, IedB, jsd, jed, JsdB, JedB, n, nz
   integer :: i, j, k
   type(OBC_segment_type), pointer :: segment => NULL() ! pointer to segment type list
@@ -5547,34 +5490,36 @@ subroutine fill_temp_salt_segments(G, GV, US, OBC, tv)
     IsdB = segment%HI%IsdB ; IedB = segment%HI%IedB
     JsdB = segment%HI%JsdB ; JedB = segment%HI%JedB
 
+    if (to_res) then
+      T_seg => segment%tr_Reg%Tr(1)%tres ; S_seg => segment%tr_Reg%Tr(2)%tres
+    else
+      T_seg => segment%tr_Reg%Tr(1)%t ; S_seg => segment%tr_Reg%Tr(2)%t
+    endif
+
     ! Fill with T and S values
     if (segment%is_E_or_W) then
       I=segment%HI%IsdB
       do k=1,nz ; do j=segment%HI%jsd,segment%HI%jed
         if (segment%direction == OBC_DIRECTION_W) then
-          segment%tr_Reg%Tr(1)%t(I,j,k) = tv%T(i+1,j,k)
-          segment%tr_Reg%Tr(2)%t(I,j,k) = tv%S(i+1,j,k)
+          T_seg(I,j,k) = tv%T(i+1,j,k)
+          S_seg(I,j,k) = tv%S(i+1,j,k)
         else
-          segment%tr_Reg%Tr(1)%t(I,j,k) = tv%T(i,j,k)
-          segment%tr_Reg%Tr(2)%t(I,j,k) = tv%S(i,j,k)
+          T_seg(I,j,k) = tv%T(i,j,k)
+          S_seg(I,j,k) = tv%S(i,j,k)
         endif
       enddo ; enddo
     else
       J=segment%HI%JsdB
       do k=1,nz ; do i=segment%HI%isd,segment%HI%ied
         if (segment%direction == OBC_DIRECTION_S) then
-          segment%tr_Reg%Tr(1)%t(i,J,k) = tv%T(i,j+1,k)
-          segment%tr_Reg%Tr(2)%t(i,J,k) = tv%S(i,j+1,k)
+          T_seg(i,J,k) = tv%T(i,j+1,k)
+          S_seg(i,J,k) = tv%S(i,j+1,k)
         else
-          segment%tr_Reg%Tr(1)%t(i,J,k) = tv%T(i,j,k)
-          segment%tr_Reg%Tr(2)%t(i,J,k) = tv%S(i,j,k)
+          T_seg(i,J,k) = tv%T(i,j,k)
+          S_seg(i,J,k) = tv%S(i,j,k)
         endif
       enddo ; enddo
     endif
-    if (.not.segment%tr_Reg%Tr(1)%is_initialized) &
-      segment%tr_Reg%Tr(1)%tres(:,:,:) = segment%tr_Reg%Tr(1)%t(:,:,:)
-    if (.not.segment%tr_Reg%Tr(2)%is_initialized) &
-      segment%tr_Reg%Tr(2)%tres(:,:,:) = segment%tr_Reg%Tr(2)%t(:,:,:)
   enddo
 
 end subroutine fill_temp_salt_segments
