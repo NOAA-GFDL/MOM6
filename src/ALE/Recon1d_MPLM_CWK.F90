@@ -30,6 +30,7 @@ public MPLM_CWK
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_plm_cwk -> recon1d_plm_cw.destroy()
+!! - set_PCM_cells()       -> recon1d_plm_cw.set_PCM_cells()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()

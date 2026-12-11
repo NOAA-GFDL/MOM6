@@ -24,6 +24,7 @@ public PCM
 !!   check_reconstruction()    *locally defined
 !!   unit_tests()              *locally defined
 !!   destroy()                 *locally defined
+!!   set_PCM_cells()           *locally defined
 !!   remap_to_sub_grid()    -> Recon1d%remap_to_sub_grid()
 !!   init_parent()          -> init()
 !!   reconstruct_parent()   -> parent()
@@ -44,6 +45,8 @@ contains
   procedure :: x => x
   !> Implementation of deallocation for PCM
   procedure :: destroy => destroy
+  !> Implementation of setting PCM in indicated cells of the PCM reconstruction
+  procedure :: set_PCM_cells => set_PCM_cells
   !> Implementation of check reconstruction for the PCM reconstruction
   procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the PCM reconstruction
@@ -150,6 +153,16 @@ subroutine destroy(this)
   deallocate( this%u_mean )
 
 end subroutine destroy
+
+!> Replace the reconstruction with PCM in the cells where PCM_cell is true
+subroutine set_PCM_cells(this, PCM_cell)
+  class(PCM), intent(inout) :: this        !< This reconstruction
+  logical,    intent(in)    :: PCM_cell(*) !< If true, use PCM in this cell
+
+  ! PCM is already the reconstruction in every cell, so there is nothing to change
+  if (PCM_cell(1)) this%u_mean(1) = this%u_mean(1) ! no-op to avoid compiler warnings about unused arguments
+
+end subroutine set_PCM_cells
 
 !> Checks the PCM reconstruction for consistency
 logical function check_reconstruction(this, h, u)
