@@ -348,7 +348,7 @@ subroutine initialize_regridding(CS, G, GV, US, max_depth, param_file, mdl, &
 
     call get_param(param_file, mdl, "DEFAULT_ANSWER_DATE", default_answer_date, &
                  "This sets the default value for the various _ANSWER_DATE parameters.", &
-                 default=99991231)
+                 default=99991231, do_not_log=.true.)
     call get_param(param_file, mdl, "REMAPPING_ANSWER_DATE", remap_answer_date, &
                  "The vintage of the expressions and order of arithmetic to use for remapping.  "//&
                  "Values below 20190101 result in the use of older, less accurate expressions "//&
@@ -860,7 +860,7 @@ subroutine initialize_regridding(CS, G, GV, US, max_depth, param_file, mdl, &
                    units="m", default=0.0)
     n_sigma = ke
     depth_s = 0.0
-    do k= 1,ke
+    do k=1,ke
       depth_s = depth_s + dz_shallow(k)
       if (dz_shallow(k) == 0.0) then
         n_sigma = k-1
@@ -889,24 +889,24 @@ subroutine initialize_regridding(CS, G, GV, US, max_depth, param_file, mdl, &
         if (G%mask2dT(i,j)>0.) then
           nominalDepth = max(G%meanSL(i,j) + G%bathyT(i,j), 0.0) * US%Z_to_m
           if (nominalDepth <= depth_s) then
-            do k= 1,n_sigma
+            do k=1,n_sigma
               dz_3d(i,j,k) = dz_shallow(k)
             enddo
-            do k= n_sigma+1,ke
+            do k=n_sigma+1,ke
               dz_3d(i,j,k) = dz_shallow(n_sigma)
             enddo
           else ! >depth_s
             depth_d = 0.0
-            do k= 1,n_sigma
+            do k=1,n_sigma
               depth_d = depth_d + dz_3d(i,j,k)
             enddo
             ! do nothing if nominalDepth >= depth_d
             if (nominalDepth < depth_d) then
               depth_q = (nominalDepth - depth_s) / (depth_d - depth_s)
-              do k= 1,n_sigma
+              do k=1,n_sigma
                 dz_3d(i,j,k) = (1.0-depth_q)*dz_shallow(k) + depth_q*dz_3d(i,j,k)
               enddo
-              do k= n_sigma+1,ke
+              do k=n_sigma+1,ke
                 dz_3d(i,j,k) = (1.0-depth_q)*dz_shallow(n_sigma) + depth_q*dz_3d(i,j,k)
               enddo
             endif !<depth_d and >depth_s
@@ -1396,7 +1396,7 @@ subroutine calc_h_new_by_dz(CS, G, GV, h, dzInterface, h_new)
           h_new(i,j,k) = max( 0., h(i,j,k) + ( dzInterface(i,j,k) - dzInterface(i,j,k+1) ) )
         enddo
         if (CS%nk > GV%ke) then
-          do k=nki+1, CS%nk
+          do k=nki+1,CS%nk
             h_new(i,j,k) = max( 0., dzInterface(i,j,k) - dzInterface(i,j,k+1) )
           enddo
         endif
@@ -3055,32 +3055,46 @@ subroutine dz_function1( string, dz )
   integer :: nk, k
   real    :: dz_min  ! minimum grid spacing [m] or other units
   real    :: dz_tot  ! The vertical sum of dz in [m] or other units
+  real    :: I_dztot ! The Adcroft reciprocal of dz_tot, in [m-1] or other units
   real    :: power   ! A power to raise the relative position in index space [nondim]
   real    :: prec    ! The precision with which positions are returned [m] or other units
+  real    :: I_prec  ! The inverse of prec, in [m-1] or other units
   real    :: H_total ! The sum of the nominal thicknesses [m] or other units
+  real    :: I_nkm1  ! The real inverse of nk - 1 [nondim]
 
   nk = size(dz) ! Number of cells
+  if (nk < 2) return  ! There is not adjustment with a single layer
+
   prec = -1024.
-  read( string, *) dz_min, H_total, power, prec
+  read(string, *) dz_min, H_total, power, prec
   if (prec == -1024.) call MOM_error(FATAL,"dz_function1: "// &
           "Problem reading FNC1: string  ="//trim(string))
+
+  if (prec > 0.0) I_prec = 1.0 / prec
   ! Create profile of ( dz - dz_min )
-  do k = 1, nk
-    dz(k) = (real(k-1)/real(nk-1))**power
+  I_nkm1 = 1.0 / real(nk-1)
+  do k=1,nk
+    dz(k) = (real(k-1) * I_nkm1)**power
   enddo
 
   dz_tot = 0.0 ; do k=1,nk ; dz_tot = dz_tot + dz(k) ; enddo
-  ! Revising this code to multiply by I_dztot = 1.0 / dz_tot would be more efficient.
-  ! Also, this code should be revised to avoid array syntax math.
-  dz(:) = ( H_total - real(nk) * dz_min ) * ( dz(:) / dz_tot ) ! Rescale so total is H_total
-  dz(:) = anint( dz(:) / prec ) * prec ! Rounds to precision prec
+  I_dztot = 0.0 ; if (abs(dz_tot) > 0.0) I_dztot = 1.0 / dz_tot
+  do k=1,nk
+    dz(k) = ( H_total - real(nk) * dz_min ) * ( dz(k) * I_dztot ) ! Rescale so total is H_total
+    if (prec > 0.0) dz(k) = anint( dz(k) * I_prec ) * prec ! Rounds to precision prec
+  enddo
   dz_tot = 0.0 ; do k=1,nk ; dz_tot = dz_tot + dz(k) ; enddo
-  dz(:) = ( H_total - real(nk) * dz_min ) * ( dz(:) / dz_tot ) ! Rescale so total is H_total
-  dz(:) = anint( dz(:) / prec ) * prec ! Rounds to precision prec
+  I_dztot = 0.0 ; if (abs(dz_tot) > 0.0) I_dztot = 1.0 / dz_tot
+  do k=1,nk
+    dz(k) = ( H_total - real(nk) * dz_min ) * ( dz(k) * I_dztot ) ! Rescale so total is H_total
+    if (prec > 0.0) dz(k) = anint( dz(k) * I_prec ) * prec ! Rounds to precision prec
+  enddo
   dz_tot = 0.0 ; do k=1,nk ; dz_tot = dz_tot + (dz(k) + dz_min) ; enddo
   dz(nk) = dz(nk) + ( H_total - dz_tot ) ! Adjust bottommost layer
-  dz(:) = anint( dz(:) / prec ) * prec ! Rounds to precision prec
-  dz(:) = dz(:) + dz_min ! Finally add in the constant dz_min
+  do k=1,nk
+    if (prec > 0.0) dz(k) = anint( dz(k) * I_prec ) * prec ! Rounds to precision prec
+    dz(k) = dz(k) + dz_min ! Finally add in the constant dz_min
+  enddo
 
 end subroutine dz_function1
 
