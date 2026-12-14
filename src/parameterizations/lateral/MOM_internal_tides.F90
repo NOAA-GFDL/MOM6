@@ -958,7 +958,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
                      (G%CoriolisBu(I,J-1) - G%CoriolisBu(I-1,J))) * G%IdxT(i,j)
       df_dy = 0.5 * ((G%CoriolisBu(I,J)   - G%CoriolisBu(I-1,J-1)) + &
                      (G%CoriolisBu(I-1,J) - G%CoriolisBu(I,J-1))) * G%IdyT(i,j)
-      beta2_h(i,j) = df_dx**2 + df_dy**2
+      beta2_h(i,j) = (df_dx**2) + (df_dy**2)
     enddo ; enddo
 
     ! Pick out maximum baroclinic velocity values; calculate Fr=max(u)/c_phase
@@ -977,7 +977,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
             I_Kmag2 = cn2 / (freq2 - f2_h(i,j))
           endif
           c_phase = sqrt(freq2 * I_Kmag2)
-          if (Umax(i,j,fr,m) > 0.) then
+          if (Umax(i,j,fr,m) > c_phase) then
             I_Fr2_max = (c_phase / Umax(i,j,fr,m))**2
           else
             I_Fr2_max = 1.0
