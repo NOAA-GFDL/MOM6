@@ -134,6 +134,8 @@ subroutine write_u_accel(I, j, um, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
     endif
     file = CS%u_file
 
+    !$omp target update from(CS%u_av, CS%v_av)
+    !$omp target update from(ADp%CAu, ADp%PFu, ADp%diffu, CDp%vh)
     prev_avail = (associated(CS%u_prev) .and. associated(CS%v_prev))
 
   ! Determine which layers to write out accelerations for.
@@ -239,6 +241,7 @@ subroutine write_u_accel(I, j, um, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
     endif
 
     if (associated(CS%u_accel_bt)) then
+      !$omp target update from(CS%u_accel_bt)
       write(file,'(/,"dubt:  ")', advance='no')
       do k=ks,ke ; if (do_k(k)) write(file,'(ES10.3," ")', advance='no') &
                                       (vel_scale*dt*CS%u_accel_bt(I,j,k)) ; enddo
@@ -390,6 +393,7 @@ subroutine write_u_accel(I, j, um, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
                                         (ADp%du_other(I,j,k) * Inorm(k)) ; enddo
       endif
       if (associated(CS%u_accel_bt)) then
+        !$omp target update from(CS%u_accel_bt)
         write(file,'(/,"dubt:  ")', advance='no')
         do k=ks,ke ; if (do_k(k)) write(file,'(F10.6," ")', advance='no') &
                                         (dt*CS%u_accel_bt(I,j,k) * Inorm(k)) ; enddo
@@ -475,6 +479,8 @@ subroutine write_v_accel(i, J, vm, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
     endif
     file = CS%v_file
 
+    !$omp target update from(CS%u_av, CS%v_av)
+    !$omp target update from(ADp%CAv, ADp%PFv, ADp%diffv, CDp%uh)
     prev_avail = (associated(CS%u_prev) .and. associated(CS%v_prev))
 
     do k=1,nz
@@ -584,6 +590,7 @@ subroutine write_v_accel(i, J, vm, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
     endif
 
     if (associated(CS%v_accel_bt)) then
+      !$omp target update from(CS%v_accel_bt)
       write(file,'("dvbt:  ")', advance='no')
       do k=ks,ke ; if (do_k(k)) write(file,'(ES10.3," ")', advance='no') &
                                       (vel_scale*dt*CS%v_accel_bt(i,J,k)) ; enddo
@@ -730,6 +737,7 @@ subroutine write_v_accel(i, J, vm, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
                                         (ADp%dv_other(i,J,k) * Inorm(k)) ; enddo
       endif
       if (associated(CS%v_accel_bt)) then
+        !$omp target update from(CS%v_accel_bt)
         write(file,'(/,"dvbt:  ")', advance='no')
         do k=ks,ke ; if (do_k(k)) write(file,'(F10.6," ")', advance='no') &
                                         (dt*CS%v_accel_bt(i,J,k) * Inorm(k)) ; enddo

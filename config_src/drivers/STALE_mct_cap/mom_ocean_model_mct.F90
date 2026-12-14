@@ -270,6 +270,7 @@ subroutine ocean_model_init(Ocean_sfc, OS, Time_init, Time_in, gas_fields_ocn, i
   call time_interp_external_init
 
   OS%Time = Time_in
+  !$omp target enter data map(alloc: OS%MOM_CSp)
   call initialize_MOM(OS%Time, Time_init, param_file, OS%dirs, OS%MOM_CSp, &
                       Time_in, offline_tracer_mode=OS%offline_tracer_mode, &
                       input_restart_file=input_restart_file, &
@@ -743,6 +744,7 @@ subroutine ocean_model_end(Ocean_sfc, Ocean_state, Time)
   call diag_mediator_end(Time, Ocean_state%diag, end_diag_manager=.true.)
   ! print time stats
   call MOM_end(Ocean_state%MOM_CSp)
+  !$omp target exit data map(release: Ocean_state%MOM_CSp)
   if (Ocean_state%use_ice_shelf) call ice_shelf_end(Ocean_state%Ice_shelf_CSp)
 
   ! This closes out the infrastructure, including clocks, I/O and message passing communicators.

@@ -605,6 +605,10 @@ subroutine MOM_wave_interface_init(time, G, GV, US, param_file, CS, diag)
   CS%id_La_turb = register_diag_field('ocean_model','La_turbulent', &
        CS%diag%axesT1,Time,'Surface (turbulent) Langmuir number','nondim')
 
+  ! Shared device inputs for friction and Coriolis; other wave payloads remain host-owned.
+  !$omp target enter data map(to: CS)
+  !$omp target enter data map(to: CS%Us_x, CS%Us_y)
+
 end subroutine MOM_wave_interface_init
 
 !> Set the parameters that are used to determine the averaged Stokes drift and Langmuir numbers
@@ -987,6 +991,9 @@ subroutine Update_Stokes_Drift(G, GV, US, CS, dz, ustar, dt, dynamics_step)
     CS%Us_x(:,:,:) = 0.
     CS%Us_y(:,:,:) = 0.
   endif
+
+  ! Publish the completed host profiles and halos once for all device consumers.
+  !$omp target update to(CS%Us_x, CS%Us_y)
 
   ! Turbulent Langmuir number is computed here and available to use anywhere.
   ! SL Langmuir number requires mixing layer depth, and therefore is computed
@@ -2125,6 +2132,12 @@ end subroutine ust_2_u10_coare3p5
 !> Clear pointers, deallocate memory
 subroutine Waves_end(CS)
   type(wave_parameters_CS), pointer :: CS !< Control structure
+
+  ! Partial initialization (disabled/statistical-only waves) does not create mappings.
+  !$omp target exit data map(release: CS%Us_x, CS%Us_y) if (allocated(CS%Us_x))
+  if (allocated(CS%Us_x)) then
+    !$omp target exit data map(release: CS)
+  endif
 
   if (allocated(CS%WaveNum_Cen)) deallocate( CS%WaveNum_Cen )
   if (allocated(CS%Freq_Cen))    deallocate( CS%Freq_Cen )

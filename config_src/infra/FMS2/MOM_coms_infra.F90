@@ -107,8 +107,11 @@ subroutine Get_PEList(pelist, name, commID)
   integer,                    intent(out) :: pelist(:) !< List of PE IDs of the current PE list
   character(len=*), optional, intent(out) :: name   !< Name of PE list
   integer,          optional, intent(out) :: commID !< Communicator ID of PE list
+  integer :: local_commID ! Communicator ID required by the FMS legacy interface
 
-  call mpp_get_current_pelist(pelist, name, commiD)
+  ! FMS requires an output communicator even when the caller does not request it.
+  call mpp_get_current_pelist(pelist, name, local_commID)
+  if (present(commID)) commID = local_commID
 end subroutine Get_PEList
 
 !> Sync the PEs at a defined point in the model

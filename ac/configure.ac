@@ -183,6 +183,10 @@ AS_IF(
 )
 
 
+# Do concurrent configuration
+MOM6_FC_DO_CONCURRENT_LOCALITY
+
+
 # OpenMP configuration
 
 # NOTE: AC_OPENMP fails on `Fortran` for Autoconf <2.69 due to a m4 bug.
@@ -199,6 +203,10 @@ AS_IF(
   [test "$enable_openmp" = yes], [
   FCFLAGS="$FCFLAGS $OPENMP_FCFLAGS"
   LDFLAGS="$LDFLAGS $OPENMP_FCFLAGS"
+  MOM6_FC_OPENMP_DTYPE_ALLOCS
+  AS_IF([test "$mom6_cv_fc_openmp_dtype_allocs" != yes], [
+    AC_MSG_ERROR([--enable-openmp requires derived-type mapping (see config.log)])
+  ])
 ])
 
 
@@ -250,6 +258,9 @@ AX_FC_CHECK_MODULE([fms2_io_mod], [
 ],[
   MODEL_FRAMEWORK=${srcdir}/config_src/infra/FMS1
 ])
+
+# Determine if mpp_do_group_update supports omp_offload.
+MOM6_FMS_OMP_OFFLOAD
 
 
 # GSW configuration
