@@ -42,7 +42,9 @@ dnl ---
   )
   AS_IF([test "$mom6_cv_fc_do_concurrent_locality" = "yes"], [
     AC_DEFINE([HAVE_FC_DO_CONCURRENT_LOCALITY], [1],
-      [Define if do concurrent supports locality specifiers.])
+      [Define to 1 if do concurrent supports locality specifiers, or 0 otherwise.])
+  ], [
+    AC_DEFINE([HAVE_FC_DO_CONCURRENT_LOCALITY], [0])
   ])
   AC_LANG_POP([Fortran])
 ])

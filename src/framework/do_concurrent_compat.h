@@ -1,8 +1,7 @@
 #ifndef DO_CONCURRENT_COMPAT_H_
 #define DO_CONCURRENT_COMPAT_H_
 
-! This macro conditionally applies the locality specifier of a do concurrent
-! loop if supported by the compiler.
+! Assume support for locality and reduction clauses unless the build disables them.
 !
 ! The fallback deliberately retains do concurrent (F2008) while omitting
 ! unsupported locality (F2018) and reduction (F2023) clauses, so that older GNU
@@ -16,10 +15,15 @@
 ! no portable probe can guarantee serial execution of every affected loop.
 ! Validate numerical results when changing compiler versions or loop
 ! parallelization options.
-#ifdef HAVE_FC_DO_CONCURRENT_LOCALITY
+#ifndef HAVE_FC_DO_CONCURRENT_LOCALITY
+#define HAVE_FC_DO_CONCURRENT_LOCALITY 1
+#endif
+
+#if HAVE_FC_DO_CONCURRENT_LOCALITY
 #define DO_LOCALITY(X) X
 #else
-#define DO_LOCALITY(X) ;
+! Provide a statement before any trailing continuation character.
+#define DO_LOCALITY(X) ; continue
 #endif
 
 #endif
