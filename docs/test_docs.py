@@ -30,6 +30,8 @@ MANUAL_API_FIXTURES.update(dict.fromkeys((
     'recon1d_plm_cwk', 'recon1d_mplm_cwk', 'recon1d_emplm_cwk', 'recon1d_ppm_cw',
     'recon1d_ppm_hybgen', 'recon1d_ppm_hybgen_v1', 'recon1d_ppm_h4_2018', 'recon1d_ppm_h4_2019',
     'recon1d_ppm_cwk', 'recon1d_eppm_cwk', 'recon1d_plm_wls',
+    'recon1d_eppm_h4_2018', 'recon1d_eppm_h4_2019', 'recon1d_eplm_hybgen_poly',
+    'recon1d_eppm_hybgen_v1', 'recon1d_type',
 )))
 
 

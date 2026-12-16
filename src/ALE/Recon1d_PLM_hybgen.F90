@@ -36,11 +36,11 @@ public PLM_hybgen
 !! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()                 *locally defined
+!! - set_PCM_cells()           *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
 type, extends (PLM) :: PLM_hybgen
-  real, allocatable :: slp(:) !< Right minus left edge values [A]
 
 contains
   !> Implementation of the PLM_hybgen initialization
@@ -55,6 +55,8 @@ contains
   procedure :: dfdx => dfdx
   !> Implementation of deallocation for PLM_hybgen
   procedure :: destroy => destroy
+  !> Implementation of setting PCM in indicated cells of the PLM_hybgen reconstruction
+  procedure :: set_PCM_cells => set_PCM_cells
   !> Implementation of unit tests for the PLM_hybgen reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -79,7 +81,6 @@ subroutine init(this, n, h_neglect, check)
   allocate( this%u_mean(n) )
   allocate( this%ul(n) )
   allocate( this%ur(n) )
-  allocate( this%slp(n) )
 
   this%h_neglect = tiny( this%u_mean(1) )
   if (present(h_neglect)) this%h_neglect = h_neglect
@@ -122,7 +123,6 @@ subroutine reconstruct(this, h, u)
   ! Boundary cells use PCM
   this%ul(1) = u(1)
   this%ur(1) = u(1)
-  this%slp(1) = 0.
 
   ! Loop over interior cells
   do k = 2, n-1
@@ -165,7 +165,6 @@ subroutine reconstruct(this, h, u)
       ! Extrema in the mean values require a PCM reconstruction
       slp = 0.0
     endif
-    this%slp(k) = slp
 
     ! Left edge
     u_min = min( u_c, u_l )
@@ -185,7 +184,6 @@ subroutine reconstruct(this, h, u)
   ! Boundary cells use PCM
   this%ul(n) = u(n)
   this%ur(n) = u(n)
-  this%slp(n) = 0.
 
 end subroutine reconstruct
 
@@ -248,9 +246,25 @@ end function average
 subroutine destroy(this)
   class(PLM_hybgen), intent(inout) :: this !< This reconstruction
 
-  deallocate( this%u_mean, this%ul, this%ur, this%slp )
+  deallocate( this%u_mean, this%ul, this%ur )
 
 end subroutine destroy
+
+!> Replace the reconstruction with PCM in the cells where PCM_cell is true
+subroutine set_PCM_cells(this, PCM_cell)
+  class(PLM_hybgen), intent(inout) :: this        !< This reconstruction
+  logical,           intent(in)    :: PCM_cell(*) !< If true, use PCM in this cell
+  ! Local variables
+  integer :: k
+
+  do k = 1, this%n
+    if (PCM_cell(k)) then
+      this%ul(k) = this%u_mean(k)
+      this%ur(k) = this%u_mean(k)
+    endif
+  enddo
+
+end subroutine set_PCM_cells
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)
