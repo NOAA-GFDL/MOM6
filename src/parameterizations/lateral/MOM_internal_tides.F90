@@ -337,7 +337,6 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
                             ! all angles) [H Z2 T-3 ~> m3 s-3 or W m-2]
   real :: frac_per_sector ! The inverse of the number of angular, modal and frequency bins [nondim]
   real :: factor   ! Time step times tidal input fraction factor [T ~> s]
-  real :: Kmag2    ! A squared horizontal wavenumber [L-2 ~> m-2]
   real :: I_Kmag2  ! The inverse of a squared horizontal wavenumber [L2 ~> m2]
   real :: I_D_here ! The inverse of the local water column thickness [H-1 ~> m-1 or m2 kg-1]
   real :: I_mass   ! The inverse of the local water mass [R-1 Z-1 ~> m2 kg-1]
@@ -346,14 +345,14 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: En_restart_factor ! A multiplicative factor of the form 2**En_restart_power [nondim]
   real :: I_En_restart_factor ! The inverse of the restart mult factor [nondim]
   real :: freq2    ! The frequency squared [T-2 ~> s-2]
+  real :: I_freq2  ! The frequency squared inverted [T2 ~> s2]
   real :: PE_term  ! total potential energy of profile [R Z ~> kg m-2]
   real :: KE_term  ! total kinetic energy of profile [R Z ~> kg m-2]
   real :: U_mag    ! rescaled magnitude of horizontal profile [L Z T-1 ~> m2 s-1]
-  real :: W0       ! rescaled magnitude of vertical profile [Z T-1 ~> m s-1]
+  real :: W0_sq    ! rescaled magnitude squared of vertical profile [Z2 T-2 ~> m2 s-2]
   real :: c_phase  ! The phase speed [L T-1 ~> m s-1]
   ! real :: loss_rate  ! An energy loss rate [T-1 ~> s-1]
   real :: I_Fr2_max    ! The column maximum internal wave inverse Froude number squared [nondim]
-  real :: cn_subRO        ! A tiny wave speed to prevent division by zero [L T-1 ~> m s-1]
   real :: en_subRO        ! A tiny energy to prevent division by zero [H Z2 T-2 ~> m3 s-2 or J m-2]
   real :: En_a, En_b                                 ! Energies for time stepping [H Z2 T-2 ~> m3 s-2 or J m-2]
   real :: En_sumtmp                                  ! Energies for debugging [H Z2 L2 T-2 ~> m5 s-2 or J]
@@ -380,7 +379,6 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   HZ2_T2_to_J_m2 = GV%H_to_kg_m2*(US%Z_to_m**2)*(US%s_to_T**2)
   J_m2_to_HZ2_T2 = GV%kg_m2_to_H*(US%m_to_Z**2)*(US%T_to_s**2)
 
-  cn_subRO = 1e-30*US%m_s_to_L_T
   en_subRO = 1e-30*J_m2_to_HZ2_T2
 
   I_dt = 1.0 / dt
@@ -788,37 +786,43 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
     do m=1,CS%nMode ; do fr=1,CS%Nfreq
 
+      freq2 = CS%frequency(fr)**2
+      if (freq2 > 0.0) then
+        I_freq2 = 1.0 / freq2
+      else
+        I_freq2 = 0.0
+      endif
+
       ! compute near-bottom and max horizontal baroclinic velocity values at each point
       do j=js,je ; do i=is,ie
         id_g = i + G%idg_offset ; jd_g = j + G%jdg_offset ! for debugging
 
-        ! Calculate wavenumber magnitude
-        freq2 = CS%frequency(fr)**2
-        Kmag2 = (freq2 - f2_h(i,j)) / ((cn(i,j,m)**2) + (cn_subRO**2))
-        ! Back-calculate amplitude from energy equation
-        if ( (G%mask2dT(i,j) > 0.5) .and. (freq2*Kmag2 > 0.0)) then
+        if ( (G%mask2dT(i,j) > 0.5) .and. (freq2 > f2_h(i,j)) ) then
+          ! Calculate wavenumber magnitude inverse
+          I_Kmag2 = (cn(i,j,m)**2) / (freq2 - f2_h(i,j))
+          ! Back-calculate amplitude from energy equation
           ! Units here are [R Z ~> kg m-2]
-          KE_term = 0.25*GV%H_to_RZ*( (((freq2 + f2_h(i,j)) / (freq2*Kmag2))*US%L_to_Z**2*CS%int_U2(i,j,m)) + &
+          KE_term = 0.25*GV%H_to_RZ*( (((freq2 + f2_h(i,j))*I_freq2*I_Kmag2)*US%L_to_Z**2*CS%int_U2(i,j,m)) + &
                                    CS%int_w2(i,j,m) )
-          PE_term = 0.25*GV%H_to_RZ*( CS%int_N2w2(i,j,m) / freq2 )
+          PE_term = 0.25*GV%H_to_RZ*( CS%int_N2w2(i,j,m) * I_freq2 )
 
           if (KE_term + PE_term > 0.0) then
-            W0 = sqrt( GV%H_to_RZ * tot_En_mode(i,j,fr,m) / (KE_term + PE_term) )
+            W0_sq = GV%H_to_RZ * tot_En_mode(i,j,fr,m) / (KE_term + PE_term)
+            U_mag = sqrt(W0_sq * ((freq2 + f2_h(i,j)) * I_freq2) * (0.5*I_Kmag2))
+            ! scaled maximum tidal velocity
+            Umax(i,j,fr,m) = U_mag * abs(CS%u_struct_max(i,j,m))
+            ! scaled bottom tidal velocity
+            Ub(i,j,fr,m) = U_mag * abs(CS%u_struct_bot(i,j,m))
           else
             !call MOM_error(WARNING, "MOM internal tides: KE + PE <= 0.0; setting to W0 to 0.0")
-            W0 = 0.0
+            Umax(i,j,fr,m) = 0.0
+            Ub(i,j,fr,m) = 0.0
           endif
 
-          U_mag = W0 * sqrt((freq2 + f2_h(i,j)) / (2.0*freq2*Kmag2))
-          ! scaled maximum tidal velocity
-          Umax(i,j,fr,m) = abs(U_mag * CS%u_struct_max(i,j,m))
-          ! scaled bottom tidal velocity
-          Ub(i,j,fr,m) = abs(U_mag * CS%u_struct_bot(i,j,m))
         else
-          Umax(i,j,fr,m) = 0.
-          Ub(i,j,fr,m) = 0.
+          Umax(i,j,fr,m) = 0.0
+          Ub(i,j,fr,m) = 0.0
         endif
-
       enddo ; enddo ! i-loop, j-loop
     enddo ; enddo ! fr-loop, m-loop
   endif ! apply_wave, bottom or _Froude_drag (Ub or Umax needed)
@@ -1013,7 +1017,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
       freq2 = CS%frequency(fr)**2
       do j=js,je ; do i=is,ie
         ! Calculate horizontal phase velocity magnitudes
-        cn2   = (cn(i,j,m)**2) + (cn_subRO**2)
+        cn2   = (cn(i,j,m)**2)
         c_phase = 0.0
         CS%TKE_Froude_loss(i,j,:,fr,m) = 0. ! init for all angles
         if (freq2 > f2_h(i,j)) then
