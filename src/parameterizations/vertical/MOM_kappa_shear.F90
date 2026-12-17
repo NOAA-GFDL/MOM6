@@ -568,7 +568,8 @@ subroutine Calc_kappa_shear_vertex(u_in, v_in, h, T_in, S_in, tv, p_surf, kappa_
 
   !$OMP parallel do default(private) shared(jsB,jeB,isB,ieB,nz,h,u_in,v_in,use_temperature,tv,G,GV,US,CS,kappa_io, &
   !$OMP                                     dz_massless,k0dt,p_surf,dt,tke_io,kv_io,kappa_vertex,h_vert,I_Prandtl, &
-  !$OMP                                     diag_N2_init,diag_S2_init,diag_N2_mean,diag_S2_mean)
+  !$OMP                                     diag_N2_init,diag_S2_init,diag_N2_mean,diag_S2_mean, &
+  !$OMP                                     h_at_u,h_at_v,dz_3d,H_tiny,T_in,S_in)
   do J=JsB,JeB
 
     ! Interpolate the various quantities to the corners, using masks.
