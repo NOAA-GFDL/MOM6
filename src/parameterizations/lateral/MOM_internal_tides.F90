@@ -360,11 +360,6 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: HZ2_T2_to_J_m2                             ! unit conversion factor for Energy from internal units
                                                      ! to mks [T2 kg H-1 Z-2 s-2 ~> kg m-3 or 1]
   real :: J_m2_to_HZ2_T2                             ! unit conversion factor for Energy from mks to internal
-  real :: df_dx, df_dy         ! Coriolis gradient components [L-1 T-1 ~> m-1 s-1]
-  real :: freq                 ! Tidal frequency magnitude [T-1 ~> s-1]
-  real :: cn2                  ! Effective squared mode speed [L2 T-2 ~> m2 s-2]
-  real :: Kmin2                ! Airy-scale minimum squared wavenumber [L-2 ~> m-2]
-  real, parameter :: two_thirds = 2.0 / 3.0
                                                      ! units [H Z2 s2 T-2 kg-1 ~> m3 kg-1 or 1]
   real :: df_dx, df_dy         ! Coriolis gradient components [L-1 T-1 ~> m-1 s-1]
   real :: freq                 ! Tidal frequency magnitude [T-1 ~> s-1]
