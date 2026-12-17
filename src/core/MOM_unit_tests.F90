@@ -12,6 +12,7 @@ use MOM_diag_buffers,               only : diag_buffer_unit_tests_2d, diag_buffe
 use MOM_error_handler,              only : MOM_error, FATAL, is_root_pe
 use MOM_hor_bnd_diffusion,          only : near_boundary_unit_tests
 use MOM_intrinsic_functions,        only : intrinsic_functions_unit_tests
+use MOM_load_love_numbers,          only : love_numbers_unit_tests
 use MOM_mixed_layer_restrat,        only : mixedlayer_restrat_unit_tests
 use MOM_neutral_diffusion,          only : neutral_diffusion_unit_tests
 use MOM_random,                     only : random_unit_tests
@@ -61,6 +62,8 @@ subroutine unit_tests(verbosity)
        "MOM_unit_tests: diag_buffer_unit_tests_2d FAILED")
     if (diag_buffer_unit_tests_3d(verbose)) call MOM_error(FATAL, &
        "MOM_unit_tests: diag_buffer_unit_tests_3d FAILED")
+    if (love_numbers_unit_tests(verbose)) call MOM_error(FATAL, &
+       "MOM_unit_tests: love_numbers_unit_tests FAILED")
   endif
 
 end subroutine unit_tests

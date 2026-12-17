@@ -37,8 +37,11 @@ jobs:
       - name: Compile MOM6 with symmetric indexing
         run: make -C .testing -j build/symmetric/MOM6
 
+      - name: Generate test inputs
+        run: make -C .testing -j inputs
+
       - name: Prepare artifact
-        run: tar -cf mom6-symmetric.tar .testing/build/symmetric/MOM6
+        run: tar -cf mom6-symmetric.tar .testing/build/symmetric/MOM6 .testing/tc4/*.nc
 
       - uses: actions/upload-artifact@v7
         with:

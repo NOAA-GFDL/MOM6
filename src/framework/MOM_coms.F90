@@ -66,9 +66,7 @@ real, parameter :: max_efp_float = pr(1) * real(huge(1_int64))
 
 logical :: overflow_error = .false.
   !< This becomes true if an overflow is encountered.
-logical :: NaN_error = .false.
-  !< This becomes true if a NaN is encountered.
-logical :: debug = .false.
+logical, parameter :: debug = .false.
   !< Making this true enables debugging output.
 
 ! This module provides interfaces to the non-domain-oriented communication subroutines.
@@ -82,7 +80,7 @@ end interface reproducing_sum
 !> Find an accurate and order-invariant sum of a distributed 2d field, returning the result
 !! in the form of an extended fixed point value that can be converted back with EFP_to_real.
 interface reproducing_sum_EFP
-  module procedure reproducing_EFP_sum_2d
+  module procedure reproducing_EFP_sum_1d, reproducing_EFP_sum_2d
 end interface reproducing_sum_EFP
 
 !> Sum a value or 1-d array of values across processors, returning the sums in place
@@ -147,6 +145,7 @@ function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, 
   real    :: rs ! The remaining value to add, in arbitrary units [a]
   real    :: max_mag_term ! A running maximum magnitude of the values in arbitrary units [a]
   real    :: descale    ! A local copy of unscale if it is present [a A-1 ~> 1] or 1
+  logical :: NaN_error  ! This becomes true if a NaN is encountered.
   logical :: over_check, do_sum_across_PEs, do_unscale
   character(len=256) :: mesg
   integer :: i, j, n, is, ie, js, je, sgn
@@ -185,7 +184,7 @@ function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, 
   ints_sum(:) = 0
   if (over_check) then
     call increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
-        max_mag_term, prec_error)
+        max_mag_term, prec_error, NaN_error, overflow_error)
   else
     do j=js,je ; do i=is,ie
       sgn = 1 ; if (array(i,j)<0.0) sgn = -1
@@ -196,20 +195,16 @@ function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, 
         ints_sum(n) = ints_sum(n) + sgn*ival
       enddo
     enddo ; enddo
-    call carry_overflow(ints_sum, prec_error)
+    call carry_overflow(ints_sum, prec_error, overflow_error)
   endif
 
   if (present(err)) then
     err = 0
-    if (overflow_error) &
-      err = err+2
-    if (NaN_error) &
-      err = err+4
+    if (overflow_error) err = err+2
+    if (NaN_error) err = err + 4
     if (err > 0) then ; do n=1,efp_digits ; ints_sum(n) = 0 ; enddo ; endif
   else
-    if (NaN_error) then
-      call MOM_error(FATAL, "NaN in input field of reproducing_EFP_sum(_2d).")
-    endif
+    if (NaN_error) call MOM_error(FATAL, "NaN in input field of reproducing_EFP_sum(_2d).")
     if (abs(max_mag_term) >= prec_error*pr(1)) then
       write(mesg, '(ES13.5)') max_mag_term
       call MOM_error(FATAL,"Overflow in reproducing_EFP_sum(_2d) conversion of "//trim(mesg))
@@ -226,6 +221,99 @@ function reproducing_EFP_sum_2d(array, isr, ier, jsr, jer, overflow_check, err, 
   EFP_sum%v(:) = ints_sum(:)
 
 end function reproducing_EFP_sum_2d
+
+
+!> This subroutine uses a conversion to an integer representation of real numbers to give an
+!! order-invariant sum of a 1-d array, with the result returned as an extended fixed point type
+!! that can be converted back to a real number using EFP_to_real.  This technique is described in
+!! Hallberg & Adcroft, 2014, Parallel Computing, doi:10.1016/j.parco.2014.04.007.
+function reproducing_EFP_sum_1d(array, overflow_check, err, only_on_PE, unscale) result(EFP_sum)
+  real, dimension(:),       intent(in)  :: array   !< The array to be summed in arbitrary units [a], or in
+                                                   !! arbitrary scaled units [A ~> a] if unscale is present
+  logical,        optional, intent(in)  :: overflow_check !< If present and false, disable
+                                                   !! checking for overflows in incremental results.
+                                                   !! This can speed up calculations if the number
+                                                   !! of values being summed is small enough
+  integer,        optional, intent(out) :: err     !< If present, return an error code instead of
+                                                   !! triggering any fatal errors directly from
+                                                   !! this routine.
+  logical,        optional, intent(in)  :: only_on_PE !< If present and true, do not do the sum
+                                                   !! across processors, only reporting the local sum
+  real,           optional, intent(in)  :: unscale !< A factor that is used to undo scaling of array before it is
+                                                   !! summed, often to compensate for the scaling in [a A-1 ~> 1]
+  type(EFP_type)                        :: EFP_sum !< The result in extended fixed point format
+
+  !   This subroutine uses a conversion to an integer representation
+  ! of real numbers to give order-invariant sums that will reproduce
+  ! across PE count.  This idea comes from R. Hallberg and A. Adcroft.
+
+  integer(kind=int64), dimension(efp_digits)  :: ints_sum
+  integer(kind=int64) :: ival, prec_error
+  real    :: array_2d(size(array),1) ! A copy of the input array into a similarly sized 2-d array [a]
+  real    :: rs ! The remaining value to add, in arbitrary units [a]
+  real    :: max_mag_term ! A running maximum magnitude of the values in arbitrary units [a]
+  real    :: descale    ! A local copy of unscale if it is present [a A-1 ~> 1] or 1
+  logical :: NaN_error  ! This becomes true if a NaN is encountered.
+  logical :: over_check, do_sum_across_PEs, do_unscale
+  character(len=256) :: mesg
+  integer :: i, n, is, ie, sgn
+
+  if (num_PEs() > max_summands) call MOM_error(FATAL, &
+    "reproducing_sum: Too many processors are being used for the value of "//&
+    "prec.  Reduce prec to (2^63-1)/num_PEs.")
+
+  prec_error = huge(1_int64) / num_PEs()
+
+  is = 1 ; ie = size(array)
+
+  over_check = .true. ; if (present(overflow_check)) over_check = overflow_check
+  do_sum_across_PEs = .true. ; if (present(only_on_PE)) do_sum_across_PEs = .not.only_on_PE
+  do_unscale = .false. ; if (present(unscale)) do_unscale = (unscale /= 1.0)
+  descale = 1.0 ; if (do_unscale) descale = unscale
+
+  overflow_error = .false. ; NaN_error = .false. ; max_mag_term = 0.0
+
+  ints_sum(:) = 0
+  if (over_check) then
+    do i=is,ie ; array_2d(i,1) = array(i) ; enddo
+    call increment_block_ints(array_2d, is, ie, 1, 1, descale, ints_sum, max_mag_term, &
+                              prec_error, NaN_error, overflow_error)
+  else
+    do i=is,ie
+      sgn = 1 ; if (array(i)<0.0) sgn = -1
+      rs = abs(descale*array(i))
+      do n=1,efp_digits
+        ival = int(rs*I_pr(n), kind=int64)
+        rs = rs - ival*pr(n)
+        ints_sum(n) = ints_sum(n) + sgn*ival
+      enddo
+    enddo
+    call carry_overflow(ints_sum, prec_error, overflow_error)
+  endif
+
+  if (present(err)) then
+    err = 0
+    if (overflow_error) err = err+2
+    if (NaN_error) err = err + 4
+    if (err > 0) then ; do n=1,efp_digits ; ints_sum(n) = 0 ; enddo ; endif
+  else
+    if (NaN_error) call MOM_error(FATAL, "NaN in input field of reproducing_EFP_sum(_1d).")
+    if (abs(max_mag_term) >= prec_error*pr(1)) then
+      write(mesg, '(ES13.5)') max_mag_term
+      call MOM_error(FATAL, "Overflow in reproducing_EFP_sum(_1d) conversion of "//trim(mesg))
+    endif
+    if (overflow_error) then
+      call MOM_error(FATAL, "Overflow in reproducing_EFP_sum(_1d).")
+    endif
+  endif
+
+  if (do_sum_across_PEs) call sum_across_PEs(ints_sum, efp_digits)
+
+  call regularize_ints(ints_sum)
+
+  EFP_sum%v(:) = ints_sum(:)
+
+end function reproducing_EFP_sum_1d
 
 
 !> This subroutine uses a conversion to an integer representation of real numbers to give an
@@ -267,6 +355,7 @@ function reproducing_sum_2d(array, isr, ier, jsr, jer, EFP_sum, reproducing, &
   real    :: rsum(1)    ! The running sum, in arbitrary units [a]
   real    :: descale    ! A local copy of unscale if it is present [a A-1 ~> 1] or 1
   real    :: I_unscale  ! The reciprocal of unscale [A a-1 ~> 1]
+  logical :: NaN_error  ! This becomes true if a NaN is encountered.
   logical :: repro, do_sum_across_PEs, do_unscale
   character(len=256) :: mesg
   type(EFP_type) :: EFP_val ! An extended fixed point version of the sum
@@ -321,12 +410,14 @@ function reproducing_sum_2d(array, isr, ier, jsr, jer, EFP_sum, reproducing, &
     if (present(err)) then ; err = 0 ; endif
 
     if (debug .or. present(EFP_sum)) then
-      overflow_error = .false.
-      ints_sum = real_to_ints(sum, prec_error, overflow_error)
-      if (overflow_error) then
-        if (present(err)) then
-          err = err + 2
-        else
+      overflow_error = .false. ; NaN_error = .false.
+      ints_sum = real_to_ints(sum, prec_error, overflow_error, NaN_error)
+      if (present(err)) then
+        if (overflow_error) err = err + 2
+        if (NaN_error) err = err + 4
+      else
+        if (NaN_error) call MOM_error(FATAL, "NaN in input field of reproducing_sum(_2d).")
+        if (overflow_error) then
           write(mesg, '(ES13.5)') sum
           call MOM_error(FATAL,"Repro_sum_2d: Overflow in real_to_ints conversion of "//trim(mesg))
         endif
@@ -382,6 +473,7 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
   integer(kind=int64), dimension(efp_digits,size(array,3))  :: ints_sums
   integer(kind=int64) :: prec_error
   character(len=256) :: mesg
+  logical :: NaN_error  ! This becomes true if a NaN is encountered.
   logical :: do_sum_across_PEs, do_unscale
   integer :: i, j, k, is, ie, js, je, ke, isz, jsz, n
 
@@ -428,14 +520,14 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
     ints_sums(:,:) = 0
     do k=1,ke
       call increment_block_ints(array(:,:,k), is, ie, js, je, descale, &
-          ints_sums(:,k), max_mag_term, prec_error)
+          ints_sums(:,k), max_mag_term, prec_error, NaN_error, overflow_error)
     enddo
 
     if (present(err)) then
       err = 0
       if (abs(max_mag_term) >= prec_error*pr(1)) err = err+1
       if (overflow_error) err = err+2
-      if (NaN_error) err = err+2
+      if (NaN_error) err = err + 4
       if (err > 0) then ; do k=1,ke ; do n=1,efp_digits ; ints_sums(n,k) = 0 ; enddo ; enddo ; endif
     else
       if (NaN_error) call MOM_error(FATAL, "NaN in input field of reproducing_sum(_3d).")
@@ -461,7 +553,7 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
 
     if (present(EFP_sum)) then
       EFP_sum%v(:) = 0
-      do k=1,ke ; call increment_ints(EFP_sum%v(:), ints_sums(:,k)) ; enddo
+      do k=1,ke ; call increment_ints(EFP_sum%v(:), ints_sums(:,k), overflow_error) ; enddo
     endif
 
     if (debug) then
@@ -476,14 +568,14 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
     ints_sum(:) = 0
     do k=1,ke
       call increment_block_ints(array(:,:,k), is, ie, js, je, descale, &
-          ints_sum, max_mag_term, prec_error)
+          ints_sum, max_mag_term, prec_error, NaN_error, overflow_error)
     enddo
 
     if (present(err)) then
       err = 0
       if (abs(max_mag_term) >= prec_error*pr(1)) err = err+1
       if (overflow_error) err = err+2
-      if (NaN_error) err = err+2
+      if (NaN_error) err = err + 4
       if (err > 0) then ; do n=1,efp_digits ; ints_sum(n) = 0 ; enddo ; endif
     else
       if (NaN_error) call MOM_error(FATAL, "NaN in input field of reproducing_sum(_3d).")
@@ -519,7 +611,7 @@ function reproducing_sum_3d(array, isr, ier, jsr, jer, sums, EFP_sum, EFP_lay_su
 end function reproducing_sum_3d
 
 !> Convert a real number into the array of integers constitute its extended-fixed-point representation
-function real_to_ints(r, prec_error, overflow) result(ints)
+function real_to_ints(r, prec_error, overflow, is_NaN) result(ints)
   real,                      intent(in) :: r  !< The real number being converted in arbitrary units [a]
   integer(kind=int64), optional, intent(in) :: prec_error  !< The PE-count dependent precision of the
                                               !! integers that is safe from overflows during global
@@ -527,6 +619,8 @@ function real_to_ints(r, prec_error, overflow) result(ints)
                                               !! precision parameter, and is used to detect overflows.
   logical,         optional, intent(inout) :: overflow !< Returns true if the conversion is being
                                               !! done on a value that is too large to be represented
+  logical,         optional, intent(inout) :: is_NaN  !< Returns true if the conversion is being
+                                              !! done to a NaN.
   integer(kind=int64), dimension(efp_digits)  :: ints
 
   !   This subroutine converts a real number to an equivalent representation
@@ -540,7 +634,10 @@ function real_to_ints(r, prec_error, overflow) result(ints)
 
   prec_err = prec ; if (present(prec_error)) prec_err = prec_error
   ints(:) = 0
-  if ((r >= 1e30) .eqv. (r < 1e30)) then ; NaN_error = .true. ; return ; endif
+  if ((r >= 1e30) .eqv. (r < 1e30)) then
+    if (present(is_NaN)) is_NaN = .true.
+    return
+  endif
 
   sgn = 1 ; if (r<0.0) sgn = -1
   rs = abs(r)
@@ -576,9 +673,11 @@ end function ints_to_real
 
 !> Increment an array of integers that constitutes an extended-fixed-point
 !! representation with a another EFP number
-subroutine increment_ints(int_sum, int2, prec_error)
+subroutine increment_ints(int_sum, int2, overflow, prec_error)
   integer(kind=int64), dimension(efp_digits), intent(inout) :: int_sum !< The array of EFP integers being incremented
   integer(kind=int64), dimension(efp_digits), intent(in)    :: int2    !< The array of EFP integers being added
+  logical,                                    intent(inout) :: overflow !< A flag that is set to true
+                                              !! if an overflow is encountered with this sum.
   integer(kind=int64), optional,      intent(in)    :: prec_error !< The PE-count dependent precision of the
                                               !! integers that is safe from overflows during global
                                               !! sums.  This will be larger than the compile-time
@@ -601,9 +700,9 @@ subroutine increment_ints(int_sum, int2, prec_error)
   enddo
   int_sum(1) = int_sum(1) + int2(1)
   if (present(prec_error)) then
-    if (abs(int_sum(1)) > prec_error) overflow_error = .true.
+    if (abs(int_sum(1)) > prec_error) overflow = .true.
   else
-    if (abs(int_sum(1)) > prec) overflow_error = .true.
+    if (abs(int_sum(1)) > prec) overflow = .true.
   endif
 
 end subroutine increment_ints
@@ -612,7 +711,7 @@ end subroutine increment_ints
 !> Sum the elements of an array in EFP form and append the result to an
 !! existing EFP array.
 subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
-    max_mag_term, prec_error)
+    max_mag_term, prec_error, is_NaN, has_overflow)
   real, intent(in) :: array(:,:)
     !< The field being added, in arbitrary units [A ~> a]
   integer, intent(in) :: is
@@ -631,6 +730,10 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
     !< A running maximum magnitude of the r's, in arbitrary units [a]
   integer(kind=int64), intent(in) :: prec_error
     !< The maximum resolvable value for a given number of PEs
+  logical, intent(inout) :: is_NaN
+    !< A flag that indicates whether a NaN has been encountered.
+  logical, intent(inout) :: has_overflow
+    !< A flag that indicates whether an overflow has been encountered.
 
   integer :: i, j, ib, jb, ibs, ibe, jbs, jbe
     ! Loop indices
@@ -696,7 +799,7 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
   ! Abort if the number of blocks also exceeds the carry-bit summation limit.
   ! For default settings, this would be over 17 billion points per PE.
   if (nblocks > max_sum_count) call MOM_error(FATAL, &
-      "reproducing sum: Number of blocks exceeds summmation carry limit.")
+      "reproducing sum: Number of blocks exceeds summation carry limit.")
 
   array_sum(:) = 0
 
@@ -738,7 +841,7 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
     ! Redistribute carry bits across bins
     ! For the final pass (or single pass) this is handled by ints_sum.
     b = (jb - 1) * niblocks + ib
-    if (b < nblocks) call carry_overflow(array_sum, prec_error)
+    if (b < nblocks) call carry_overflow(array_sum, prec_error, has_overflow)
 
     ! Update maximum magnitudes
     max_pos = max(max_pos, block_max_pos)
@@ -749,7 +852,7 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
   ints_sum(:) = ints_sum(:) + array_sum(:)
 
   ! Redistribute carry bits to normalize the final result.
-  call carry_overflow(ints_sum, prec_error)
+  call carry_overflow(ints_sum, prec_error, has_overflow)
 
   ! Extract the maximum value while preserving sign (NOTE: ties to positive)
   if (max_pos >= max_neg) then
@@ -758,9 +861,9 @@ subroutine increment_block_ints(array, is, ie, js, je, descale, ints_sum, &
     max_mag_term = -max_neg
   endif
 
-  ! Transfer error/warning signals to module flags
-  if (inan /= 0) NaN_error = .true.
-  if (iovf /= 0) overflow_error = .true.
+  ! Transfer local error/warning signals to the error detection arguments
+  if (inan /= 0) is_NaN = .true.
+  if (iovf /= 0) has_overflow = .true.
 end subroutine increment_block_ints
 
 
@@ -813,13 +916,15 @@ end subroutine efp_decompose
 
 
 !> This subroutine handles carrying of the overflow.
-subroutine carry_overflow(int_sum, prec_error)
+subroutine carry_overflow(int_sum, prec_error, has_overflow)
   integer(kind=int64), dimension(efp_digits), intent(inout) :: int_sum  !< The array of EFP integers being
                                               !! modified by carries, but without changing value.
   integer(kind=int64),                intent(in)    :: prec_error  !< The PE-count dependent precision of the
                                               !! integers that is safe from overflows during global
                                               !! sums.  This will be larger than the compile-time
                                               !! precision parameter, and is used to detect overflows.
+  logical,  intent(inout) :: has_overflow     !< This is set to true if an overflow is found with the
+                                              !! carries for this variable.
 
   ! This subroutine handles carrying of the overflow.
   integer :: i, num_carry
@@ -830,7 +935,7 @@ subroutine carry_overflow(int_sum, prec_error)
     int_sum(i-1) = int_sum(i-1) + num_carry
   endif ; enddo
   if (abs(int_sum(1)) > prec_error) then
-    overflow_error = .true.
+    has_overflow = .true.
   endif
 
 end subroutine carry_overflow
@@ -896,7 +1001,7 @@ function EFP_plus(EFP1, EFP2)
 
   EFP_plus = EFP1
 
-  call increment_ints(EFP_plus%v(:), EFP2%v(:))
+  call increment_ints(EFP_plus%v(:), EFP2%v(:), overflow_error)
 end function EFP_plus
 
 !> Subract one extended-fixed-point number from another
@@ -909,7 +1014,7 @@ function EFP_minus(EFP1, EFP2)
 
   do i=1,efp_digits ; EFP_minus%v(i) = -1*EFP2%v(i) ; enddo
 
-  call increment_ints(EFP_minus%v(:), EFP1%v(:))
+  call increment_ints(EFP_minus%v(:), EFP1%v(:), overflow_error)
 end function EFP_minus
 
 !> Copy one extended-fixed-point number into another
@@ -949,37 +1054,47 @@ function EFP_real_diff(EFP1, EFP2)
 end function EFP_real_diff
 
 !> Return the extended-fixed-point number that a real number corresponds with
-function real_to_EFP(val, overflow)
+function real_to_EFP(val, overflow, is_NaN)
   real,              intent(in)    :: val !< The real number being converted in arbitrary units [a]
   logical, optional, intent(inout) :: overflow !< Returns true if the conversion is being
                                           !! done on a value that is too large to be represented
+  logical, optional, intent(inout) :: is_NaN !< Returns true if the conversion is being done on a NaN
   type(EFP_type) :: real_to_EFP
 
-  logical :: over
+  logical :: over  ! A flag that indicates the presence of an overflow error
+  logical :: NaN_error  ! This becomes true if a NaN is encountered.
   character(len=80) :: mesg
 
+  over = .false. ; if (present(overflow)) over = overflow
+  NaN_error = .false. ; if (present(is_NaN)) NaN_error = is_NaN
+  real_to_EFP%v(:) = real_to_ints(val, overflow=over, is_NaN=NaN_error)
+
   if (present(overflow)) then
-    real_to_EFP%v(:) = real_to_ints(val, overflow=overflow)
-  else
-    over = .false.
-    real_to_EFP%v(:) = real_to_ints(val, overflow=over)
-    if (over) then
-      write(mesg, '(ES13.5)') val
-      call MOM_error(FATAL,"Overflow in real_to_EFP conversion of "//trim(mesg))
-    endif
+    overflow = over
+  elseif (over) then
+    write(mesg, '(ES13.5)') val
+    call MOM_error(FATAL, "Overflow in real_to_EFP conversion of "//trim(mesg))
+  endif
+
+  if (present(is_NaN)) then
+    is_NaN = NaN_error
+  elseif (NaN_error) then
+    call MOM_error(FATAL, "NaN encountered in real_to_EFP conversion")
   endif
 
 end function real_to_EFP
 
 !>   This subroutine does a sum across PEs of a list of EFP variables,
 !! returning the sums in place, with all overflows carried.
-subroutine EFP_list_sum_across_PEs(EFPs, nval, errors)
+subroutine EFP_list_sum_across_PEs(EFPs, nval, errors, overflow)
   type(EFP_type), dimension(:), &
               intent(inout) :: EFPs   !< The list of extended fixed point numbers
                                       !! being summed across PEs.
   integer,    intent(in)    :: nval   !< The number of values being summed.
   logical, dimension(:), &
            optional, intent(out)   :: errors !< A list of error flags for each sum
+  logical, optional, intent(inout) :: overflow !< Set to true if the sum becomes too large to be
+                                          !! represented, but otherwise retains its input value
 
   !   This subroutine does a sum across PEs of a list of EFP variables,
   ! returning the sums in place, with all overflows carried.
@@ -1006,7 +1121,7 @@ subroutine EFP_list_sum_across_PEs(EFPs, nval, errors)
   if (present(errors)) errors(:) = .false.
   do i=1,nval
     overflow_error = .false.
-    call carry_overflow(ints(:,i), prec_error)
+    call carry_overflow(ints(:,i), prec_error, overflow_error)
     do n=1,efp_digits ; EFPs(i)%v(n) = ints(n,i) ; enddo
     if (present(errors)) errors(i) = overflow_error
     if (overflow_error) then
@@ -1016,7 +1131,9 @@ subroutine EFP_list_sum_across_PEs(EFPs, nval, errors)
     endif
     error_found = error_found .or. overflow_error
   enddo
-  if (error_found .and. .not.(present(errors))) then
+  if (present(overflow) .and. error_found) overflow = .true.
+
+  if (error_found .and. .not.(present(errors) .or. present(overflow))) then
     call MOM_error(FATAL, "Overflow in EFP_list_sum_across_PEs.")
   endif
 
@@ -1024,17 +1141,18 @@ end subroutine EFP_list_sum_across_PEs
 
 !>   This subroutine does a sum across PEs of an EFP variable,
 !! returning the sums in place, with all overflows carried.
-subroutine EFP_val_sum_across_PEs(EFP, error)
+subroutine EFP_val_sum_across_PEs(EFP, error, overflow)
   type(EFP_type),  intent(inout) :: EFP   !< The extended fixed point numbers
                                           !! being summed across PEs.
   logical, optional, intent(out) :: error !< An error flag for this sum
+  logical, optional, intent(inout) :: overflow !< Set to true if the sum becomes too large to be
+                                          !! represented, but otherwise retains its input value
 
   !   This subroutine does a sum across PEs of a list of EFP variables,
   ! returning the sums in place, with all overflows carried.
 
   integer(kind=int64), dimension(efp_digits) :: ints
   integer(kind=int64) :: prec_error
-  logical :: error_found
   character(len=256) :: mesg
   integer :: n
 
@@ -1045,7 +1163,7 @@ subroutine EFP_val_sum_across_PEs(EFP, error)
   prec_error = huge(1_int64) / num_PEs()
 
   ! overflow_error is an overflow error flag for the whole module.
-  overflow_error = .false. ; error_found = .false.
+  overflow_error = .false.
 
   do n=1,efp_digits ; ints(n) = EFP%v(n) ; enddo
 
@@ -1054,7 +1172,7 @@ subroutine EFP_val_sum_across_PEs(EFP, error)
   if (present(error)) error = .false.
 
   overflow_error = .false.
-  call carry_overflow(ints(:), prec_error)
+  call carry_overflow(ints(:), prec_error, overflow_error)
   do n=1,efp_digits ; EFP%v(n) = ints(n) ; enddo
   if (present(error)) error = overflow_error
   if (overflow_error) then
@@ -1062,9 +1180,9 @@ subroutine EFP_val_sum_across_PEs(EFP, error)
            EFP_to_real(EFP), real(prec_error)
     call MOM_error(WARNING, mesg)
   endif
-  error_found = error_found .or. overflow_error
+  if (present(overflow) .and. overflow_error) overflow = .true.
 
-  if (error_found .and. .not.(present(error))) then
+  if (overflow_error .and. .not.(present(error) .or. present(overflow))) then
     call MOM_error(FATAL, "Overflow in EFP_val_sum_across_PEs.")
   endif
 

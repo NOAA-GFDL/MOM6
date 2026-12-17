@@ -8,7 +8,8 @@
 !! first and last cells. This extrapolation is used by White et al., 2009, during grid-generation.
 module Recon1d_EMPLM_WA
 
-use Recon1d_MPLM_WA, only : MPLM_WA, testing
+use numerical_testing_type, only : testing
+use Recon1d_MPLM_WA, only : MPLM_WA
 
 implicit none ; private
 
@@ -22,7 +23,7 @@ public EMPLM_WA
 !! - average()              -> recon1d_mplm_wa           -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_mplm_wa           -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_wa           -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction() -> recon1d_mplm_wa.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_wa           -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_mplm_wa           -> recon1d_plm_cw        -> recon1d_type.remap_to_sub_grid()
@@ -35,10 +36,19 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of unit tests for the EMPLM_WA reconstruction
   procedure :: unit_tests => unit_tests
+  !> The fewest cells in a column that EMPLM_WA can be used for, which is three
+  procedure, nopass :: min_cells => three_cells
 
 end type EMPLM_WA
 
 contains
+
+!> Returns 3, the fewest cells that EMPLM_WA can be used for
+integer function three_cells()
+
+  three_cells = 3
+
+end function three_cells
 
 !> Calculate a 1D PLM reconstruction based on h(:) and u(:)
 subroutine reconstruct(this, h, u)

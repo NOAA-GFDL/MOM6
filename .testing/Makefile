@@ -6,7 +6,10 @@
 #
 # Usage:
 #   make -j
-#       Build the FMS library and test executables
+#       Build the FMS library, test executables, and test inputs
+#
+#   make inputs
+#       Generate test inputs before running tests on compute nodes
 #
 #   make -j test
 #       Run the test suite, defined in the `tc` directores.
@@ -224,7 +227,7 @@ endif
 ## Rules
 
 .PHONY: all
-all: $(foreach b,$(EXECS),$(BUILD)/$(b))
+all: $(foreach b,$(EXECS),$(BUILD)/$(b)) inputs
 
 # Executable
 .PRECIOUS: $(foreach b,$(EXECS),$(BUILD)/$(b))
@@ -548,13 +551,23 @@ $(foreach c,$(CONFIGS),$(eval $(call CONFIG_DIM_RULE,$(c))))
 
 
 #---
-# Preprocessing
-# NOTE: This only support tc4, but can be generalized over all tests.
-.PHONY: preproc
-preproc: tc4/Makefile
-	cd tc4 && $(MAKE) LAUNCHER="$(MPIRUN)"
-preproc-compile: tc4/Makefile
-	cd tc4 && $(MAKE) executables
+# Generated test inputs are build products, prepared before running tests.
+TC4_INPUTS = $(addprefix tc4/,ocean_hgrid.nc topog.nc temp_salt_ic.nc sponge.nc)
+
+.PHONY: inputs inputs.tc4
+inputs: inputs.tc4
+inputs.tc4: tc4/Makefile
+	cd tc4 && $(MAKE)
+
+# Check only for prepared files: test jobs must not configure or build generators.
+.PHONY: check.inputs
+check.inputs:
+	@for f in $(TC4_INPUTS); do \
+	  test -f "$$f" || { \
+	    echo "Missing input $$f; run 'make -C .testing inputs' before testing." >&2; \
+	    exit 1; \
+	  }; \
+	done
 
 tc4/Makefile: tc4/configure tc4/Makefile.in
 	cd $(@D) && ./configure || (cat config.log && false)
@@ -575,7 +588,7 @@ tc4/configure: tc4/configure.ac
 # $(6): Number of MPI ranks
 
 define STAT_RULE
-$(WORK)/%/$(1)/ocean.stats $(WORK)/%/$(1)/chksum_diag: $(BUILD)/$(2)/MOM6 | preproc
+$(WORK)/%/$(1)/ocean.stats $(WORK)/%/$(1)/chksum_diag: $(BUILD)/$(2)/MOM6 | check.inputs
 	@echo "Running test $$*.$(1)..."
 	mkdir -p $$(@D)
 	cp -RL $$*/* $$(@D)
@@ -650,7 +663,7 @@ $(eval $(call STAT_RULE,cov,cov,true,,,1))
 #  2. Convert DAYMAX from TIMEUNIT to seconds
 #  3. Apply seconds to `ocean_solo_nml` inside input.nml.
 # NOTE: Assumes that runtime set by DAYMAX, will fail if set by input.nml
-$(WORK)/%/restart/ocean.stats: $(BUILD)/symmetric/MOM6 | preproc
+$(WORK)/%/restart/ocean.stats: $(BUILD)/symmetric/MOM6 | check.inputs
 	rm -rf $(@D)
 	mkdir -p $(@D)
 	cp -RL $*/* $(@D)
@@ -879,8 +892,6 @@ clean.stats:
 	rm -rf $(WORK)
 
 
-.PHONY: clean.preproc
-clean.preproc:
-	@if [ -f tc4/Makefile ] ; then \
-	  cd tc4 && make clean ; \
-	fi
+.PHONY: clean.inputs
+clean.inputs:
+	rm -f $(TC4_INPUTS) tc4/gen_grid tc4/gen_data

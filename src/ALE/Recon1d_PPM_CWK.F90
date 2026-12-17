@@ -14,12 +14,13 @@
 !! when the grid spacing is variable.
 module Recon1d_PPM_CWK
 
-use Recon1d_type, only : Recon1d, testing
+use numerical_testing_type, only : testing
+use Recon1d_PPM, only : PPM
 use Recon1d_PLM_CWK, only : PLM_CWK
 
 implicit none ; private
 
-public PPM_CWK, testing
+public PPM_CWK
 
 !> PPM reconstruction in index space (no grid dependence).
 !!
@@ -30,16 +31,13 @@ public PPM_CWK, testing
 !! - f()                       *locally defined
 !! - dfdx()                    *locally defined
 !! - x()                       *locally defined
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_ppm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
-type, extends (Recon1d) :: PPM_CWK
-
-  real, allocatable :: ul(:) !< Left edge value [A]
-  real, allocatable :: ur(:) !< Right edge value [A]
+type, extends (PPM) :: PPM_CWK
   type(PLM_CWK) :: PLM !< The PLM reconstruction used to estimate edge values
 
 contains
@@ -57,8 +55,6 @@ contains
   procedure :: x => x
   !> Implementation of deallocation for PPM_CWK
   procedure :: destroy => destroy
-  !> Implementation of check reconstruction for the PPM_CWK reconstruction
-  procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the PPM_CWK reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -66,10 +62,19 @@ contains
   procedure :: init_parent => init
   !> Duplicate interface to reconstruct()
   procedure :: reconstruct_parent => reconstruct
+  !> The fewest cells in a column that PPM_CWK can be used for, which is two
+  procedure, nopass :: min_cells => two_cells
 
 end type PPM_CWK
 
 contains
+
+!> Returns 2, the fewest cells that PPM_CWK can be used for
+integer function two_cells()
+
+  two_cells = 2
+
+end function two_cells
 
 !> Initialize a 1D PPM_CWK reconstruction for n cells
 subroutine init(this, n, h_neglect, check)
@@ -92,6 +97,8 @@ subroutine init(this, n, h_neglect, check)
   if (present(h_neglect)) this%h_neglect = h_neglect
   this%check = .false.
   if (present(check)) this%check = check
+
+  this%is_initialized = .true.
 
 end subroutine init
 
@@ -197,8 +204,9 @@ real function f(this, k, x)
   ! This expression for u_b can overshoot u_l but is good for 1-x<<1
   u_b = this%ur(k) + lmx * ( - du + a6 * xc )
 
-  ! Since u_a and u_b are both side-bounded, using weights=0 or 1 will preserve uniformity
-  wb = 0.5 + sign(0.5, xc - 0.5 ) ! = 1 @ x=0, = 0 @ x=1
+  ! Since u_a and u_b are both side-bounded, using weights=0 or 1 will preserve uniformity.
+  ! The weight is 0 for x<1/2, 1 for x>1/2, and 1/2 at x=1/2 so that f is reflection symmetric.
+  wb = 0.5 + 0.25 * ( sign(1., xc - 0.5) - sign(1., 0.5 - xc) )
   f = ( ( 1. - wb ) * u_a ) + ( wb * u_b )
 
 end function f
@@ -287,26 +295,30 @@ real function average(this, k, xa, xb)
   real :: u_a, u_b                   ! Values at xa and xb [A]
   real :: xa2pxb2,  xa2b2ab, Ya2b2ab ! Sums of squared fractional positions [nondim]
   real :: a_L, a_R, u_c, a_c         ! Values of the polynomial at various locations [A]
+  real :: u_L, u_R                   ! Averages expressed from the left and right edges [A]
+  real :: w_R                        ! Weight of u_R [nondim]
 
   mx = 0.5 * ( xa + xb )
   a_L = this%ul(k)
   a_R = this%ur(k)
   u_c = this%u_mean(k)
   a_c = 0.5 * ( ( u_c - a_L ) + ( u_c - a_R ) ) ! a_6 / 6
-  if (mx<0.5) then
-    ! This integration of the PPM reconstruction is expressed in distances from the left edge
-    xa2b2ab = (xa * xa + xb * xb) + xa * xb
-    average = a_L + ( ( a_R - a_L ) * mx &
-                    + a_c * ( 3. * ( xb + xa ) - 2. * xa2b2ab ) )
-  else
-    ! This integration of the PPM reconstruction is expressed in distances from the right edge
-    Ya = 1. - xa
-    Yb = 1. - xb
-    my = 0.5 * ( Ya + Yb )
-    Ya2b2ab = (Ya * Ya + Yb * Yb) + Ya * Yb
-    average = a_R + ( ( a_L - a_R ) * my &
-                    + a_c * ( 3. * ( Yb + Ya ) - 2. * Ya2b2ab ) )
-  endif
+  ! Both forms are evaluated and weighted 1 and 0, or 1/2 and 1/2 for intervals centered on
+  ! x=1/2, so that the average is reflection symmetric
+  ! This integration of the PPM reconstruction is expressed in distances from the left edge
+  xa2b2ab = (xa * xa + xb * xb) + xa * xb
+  u_L = a_L + ( ( a_R - a_L ) * mx &
+              + a_c * ( 3. * ( xb + xa ) - 2. * xa2b2ab ) )
+  ! This integration of the PPM reconstruction is expressed in distances from the right edge
+  Ya = 1. - xa
+  Yb = 1. - xb
+  my = 0.5 * ( Ya + Yb )
+  Ya2b2ab = (Ya * Ya + Yb * Yb) + Ya * Yb
+  u_R = a_R + ( ( a_L - a_R ) * my &
+              + a_c * ( 3. * ( Yb + Ya ) - 2. * Ya2b2ab ) )
+  ! The weight of u_R is 0 for mx<1/2, 1 for mx>1/2, and 1/2 at mx=1/2
+  w_R = 0.5 + 0.25 * ( sign(1., mx - 0.5) - sign(1., 0.5 - mx) )
+  average = ( 1. - w_R ) * u_L + w_R * u_R
 
 end function average
 
@@ -317,48 +329,6 @@ subroutine destroy(this)
   deallocate( this%u_mean, this%ul, this%ur )
 
 end subroutine destroy
-
-!> Checks the PPM_CWK reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(PPM_CWK), intent(in) :: this !< This reconstruction
-  real,           intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,           intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  ! Simply checks the internal copy of "u" is exactly equal to "u"
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! If (u - ul) has the opposite sign from (ur - u), then this cell has an interior extremum
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-end function check_reconstruction
 
 !> Runs PPM_CWK reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)

@@ -11,11 +11,12 @@
 !! This does not yield monotonic profiles for the general remapping problem.
 module Recon1d_PLM_CW
 
-use Recon1d_type, only : Recon1d, testing
+use numerical_testing_type, only : testing
+use Recon1d_PLM, only : PLM
 
 implicit none ; private
 
-public PLM_CW, testing
+public PLM_CW
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!
@@ -26,16 +27,13 @@ public PLM_CW, testing
 !! - f()                       *locally defined
 !! - dfdx()                    *locally defined
 !! - x()                       *locally defined
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
-type, extends (Recon1d) :: PLM_CW
-
-  real, allocatable :: ul(:) !< Left edge value [A]
-  real, allocatable :: ur(:) !< Right edge value [A]
+type, extends (PLM) :: PLM_CW
 
 contains
   !> Implementation of the PLM_CW initialization
@@ -52,8 +50,6 @@ contains
   procedure :: x => x
   !> Implementation of deallocation for PLM_CW
   procedure :: destroy => destroy
-  !> Implementation of check reconstruction for the PLM_CW reconstruction
-  procedure :: check_reconstruction => check_reconstruction
   !> Implementation of unit tests for the PLM_CW reconstruction
   procedure :: unit_tests => unit_tests
 
@@ -84,6 +80,11 @@ subroutine init(this, n, h_neglect, check)
   this%check = .false.
   if (present(check)) this%check = check
 
+  this%is_initialized = .true.
+
+  ! PLM is not globally monotonic, so the edge values are not ordered across edges
+  this%check_edges_ordered = .false.
+
 end subroutine init
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
@@ -95,6 +96,7 @@ subroutine reconstruct(this, h, u)
   real :: slp ! The PLM slopes (difference across cell) [A]
   real :: sigma_l, sigma_c, sigma_r ! Left, central and right slope estimates as
                                     ! differences across the cell [A]
+  real :: wsig_l, wsig_r ! Weighted left and right differences used in sigma_c [A]
   real :: u_min, u_max ! Minimum and maximum value across cell [A]
   real :: u_l, u_r, u_c ! Left, right, and center values [A]
   real :: h_l, h_c, h_r ! Thickness of left, center and right cells [H]
@@ -119,22 +121,27 @@ subroutine reconstruct(this, h, u)
     u_r = u(k+1)
 
     ! Side differences
-    sigma_r = u_r - u_c
-    sigma_l = u_c - u_l
+    sigma_r = ( u_r - u_c )
+    sigma_l = ( u_c - u_l )
 
     h_l = h(k-1)
     h_c = h(k)
     h_r = h(k+1)
     ! Avoids division by zero
-    h_c0 = h_c + this%h_neglect
+    h_c0 = ( h_c + this%h_neglect )
 
     ! This is the second order slope given by equation 1.7 of
     ! Piecewise Parabolic Method, Colella and Woodward (1984),
     ! http://dx.doi.org/10.1016/0021-991(84)90143-8.
     ! For uniform resolution it simplifies to ( u_r - u_l )/2 .
-    sigma_c = ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( &
-                  ( 2.*h_l + h_c ) / ( h_r + h_c0 ) * sigma_r &
-                + ( 2.*h_r + h_c ) / ( h_l + h_c0 ) * sigma_l )
+    ! The two weighted differences are evaluated in separate statements so that neither product
+    ! can be fused with the sum (FMA), which would make the slope of a reflected column differ
+    ! from the negated slope. Some compilers fuse products with sums despite parentheses.
+    ! Each right-hand side is also enclosed in parentheses so that compilers that inline
+    ! statements into later expressions keep them intact.
+    wsig_r = ( ( ( ( 2.*h_l ) + h_c ) / ( h_r + h_c0 ) ) * sigma_r )
+    wsig_l = ( ( ( ( 2.*h_r ) + h_c ) / ( h_l + h_c0 ) ) * sigma_l )
+    sigma_c = ( ( h_c / ( h_c0 + ( h_l + h_r ) ) ) * ( wsig_r + wsig_l ) )
 
     ! Limit slope so that reconstructions are bounded by neighbors
     u_min = min( u_l, u_c, u_r )
@@ -273,55 +280,6 @@ subroutine destroy(this)
   deallocate( this%u_mean, this%ul, this%ur )
 
 end subroutine destroy
-
-!> Checks the PLM_CW reconstruction for consistency
-logical function check_reconstruction(this, h, u)
-  class(PLM_CW), intent(in) :: this !< This reconstruction
-  real,          intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
-  real,          intent(in) :: u(*) !< Cell mean values [A]
-  ! Local variables
-  integer :: k
-
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of right edges, w.r.t. the cell means
-  do K = 1, this%n-1
-    if ( ( this%ur(k) - this%u_mean(k) ) * ( this%u_mean(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check bounding of left edges, w.r.t. the cell means
-  do K = 2, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%u_mean(k-1) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! PLM is not globally monotonic (expected)
-
-! ! Check bounding of right edges, w.r.t. this cell mean and the next cell left edge
-! do K = 1, this%n-1
-!   if ( ( this%ur(k) - this%u_mean(k) ) * ( this%ul(k+1) - this%ur(k) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-! ! Check bounding of left edges, w.r.t. this cell mean and the previous cell right edge
-! do K = 2, this%n
-!   if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ul(k) - this%ur(k-1) ) < 0. ) check_reconstruction = .true.
-! enddo
-
-end function check_reconstruction
 
 !> Runs PLM reconstruction unit tests and returns True for any fails, False otherwise
 logical function unit_tests(this, verbose, stdout, stderr)

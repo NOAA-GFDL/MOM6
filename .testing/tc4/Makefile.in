@@ -12,6 +12,9 @@ LAUNCHER ?=
 
 OUT = ocean_hgrid.nc topog.nc temp_salt_ic.nc sponge.nc
 
+# Serialize the recursive recovery rules for missing secondary outputs.
+.NOTPARALLEL:
+
 # Since each program generates two outputs, we can only use one to track the
 # creation.  The second rule is used to indirectly re-invoke the first rule.
 #
@@ -19,7 +22,7 @@ OUT = ocean_hgrid.nc topog.nc temp_salt_ic.nc sponge.nc
 # https://www.gnu.org/software/automake/manual/html_node/Multiple-Outputs.html
 
 # Program output
-all: ocean_hgrid.nc temp_salt_ic.nc
+all: $(OUT)
 executables: gen_data gen_grid
 
 ocean_hgrid.nc: gen_grid
@@ -28,7 +31,7 @@ topog.nc: ocean_hgrid.nc
 	@test -f $@ || rm -f $^
 	@test -f $@ || $(MAKE) $^
 
-temp_salt_ic.nc: gen_data ocean_hgrid.nc
+temp_salt_ic.nc: gen_data ocean_hgrid.nc topog.nc
 	$(LAUNCHER) ./gen_data
 sponge.nc: temp_salt_ic.nc
 	@test -f $@ || rm -f $^

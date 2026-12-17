@@ -14,12 +14,11 @@
 !! resulting calculations are properly bounded.
 module Recon1d_PLM_CWK
 
-use Recon1d_type, only : testing
 use Recon1d_PLM_CW, only : PLM_CW
 
 implicit none ; private
 
-public PLM_CWK, testing
+public PLM_CWK
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!
@@ -32,7 +31,7 @@ public PLM_CWK, testing
 !! - f()                    -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_plm_cw.dfdx()
 !! - x()                    -> recon1d_plm_cw.x()
-!! - check_reconstruction() -> recon1d_plm_cw.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()           -> recon1d_plm_cw.unit_tests()
 !! - destroy()              -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()

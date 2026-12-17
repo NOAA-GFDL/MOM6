@@ -91,8 +91,8 @@ real elemental pure function PLM_slope_cw(h_l, h_c, h_r, h_neglect, u_l, u_c, u_
   ! http://dx.doi.org/10.1016/0021-991(84)90143-8.
   ! For uniform resolution it simplifies to ( u_r - u_l )/2 .
   sigma_c = ( h_c / ( h_cn + ( h_l + h_r ) ) ) * ( &
-                ( 2.*h_l + h_c ) / ( h_r + h_cn ) * sigma_r &
-              + ( 2.*h_r + h_c ) / ( h_l + h_cn ) * sigma_l )
+                (( 2.*h_l + h_c ) / ( h_r + h_cn )) * sigma_r &
+              + (( 2.*h_r + h_c ) / ( h_l + h_cn )) * sigma_l )
 
   ! Limit slope so that reconstructions are bounded by neighbors
   u_min = min( u_l, u_c, u_r )

@@ -3,11 +3,12 @@ module Recon1d_PLM_WLS
 
 ! This file is part of MOM6. See LICENSE.md for the license.
 
-use Recon1d_type, only : Recon1d, testing
+use numerical_testing_type, only : testing
+use Recon1d_PLM, only : PLM, PLM_check_reconstruction => check_reconstruction
 
 implicit none ; private
 
-public PLM_WLS, testing
+public PLM_WLS
 
 !> PLM reconstruction using Weighted Least Squares constrained to conserve for central cell
 !!
@@ -18,16 +19,13 @@ public PLM_WLS, testing
 !! - f()                       *locally defined
 !! - dfdx()                    *locally defined
 !! - x()                    -> recon1d_type.x()
-!! - check_reconstruction()    *locally defined
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()                 *locally defined
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
 !! - init_parent()          -> init()
 !! - reconstruct_parent()   -> reconstruct()
-type, extends (Recon1d) :: PLM_WLS
-
-  real, allocatable :: ul(:) !< Left edge value [A]
-  real, allocatable :: ur(:) !< Right edge value [A]
+type, extends (PLM) :: PLM_WLS
   real, allocatable, private :: slp(:) !< Difference across cell, ur - ul [A].
                               !! This is redundant with ul and ur and not used
                               !! in any evaluations, but is needed for testing.
@@ -77,6 +75,14 @@ subroutine init(this, n, h_neglect, check)
   if (present(h_neglect)) this%h_neglect = h_neglect
   this%check = .false.
   if (present(check)) this%check = check
+
+  this%is_initialized = .true.
+
+  ! The least squares slopes are not limited, so the edge values are not bounded
+  this%check_edges_bounded = .false.
+
+  ! The least squares slopes are not limited, so the edge values are not ordered
+  this%check_edges_ordered = .false.
 
 end subroutine init
 
@@ -189,11 +195,14 @@ end function average
 subroutine destroy(this)
   class(PLM_WLS), intent(inout) :: this !< This reconstruction
 
-  deallocate( this%u_mean, this%ul, this%ur )
+  deallocate( this%u_mean, this%ul, this%ur, this%slp )
 
 end subroutine destroy
 
 !> Checks the PLM_WLS reconstruction for consistency
+!!
+!! These are the checks of the PLM parent class, followed by a check that the slopes minimize
+!! the local least squares error.
 logical function check_reconstruction(this, h, u)
   class(PLM_WLS), intent(in) :: this !< This reconstruction
   real,           intent(in) :: h(*) !< Grid spacing (thickness) [typically H]
@@ -213,22 +222,8 @@ logical function check_reconstruction(this, h, u)
   real :: b_h, bp_h ! slp / h_c [A H-1]
   integer :: km1, kp1
 
-  check_reconstruction = .false.
-
-  do k = 1, this%n
-    if ( abs( this%u_mean(k) - u(k) ) > 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell reconstruction is monotonic within each cell (it should be as a straight line)
-  do k = 1, this%n
-    if ( ( this%u_mean(k) - this%ul(k) ) * ( this%ur(k) - this%u_mean(k) ) < 0. ) check_reconstruction = .true.
-  enddo
-
-  ! Check the cell is a straight line (to within machine precision)
-  do k = 1, this%n
-    if ( abs(2. * this%u_mean(k) - ( this%ul(k) + this%ur(k) )) > epsilon(this%u_mean(1)) * &
-         max(abs(2. * this%u_mean(k)), abs(this%ul(k)), abs(this%ur(k))) ) check_reconstruction = .true.
-  enddo
+  ! The checks common to all PLM reconstructions, as selected by the check_* flags
+  check_reconstruction = PLM_check_reconstruction(this, h, u)
 
   ! Create a perturbable reconstruction
   perturbed = this ! Complete copy of this

@@ -230,8 +230,8 @@ subroutine PPM_boundary_extrapolation( N, h, u, edge_values, ppoly_coef, h_negle
   u0_l = 3.0 * u0 + 0.5 * u1_r - 2.0 * u0_r
 
   ! Apply the traditional PPM limiter
-  exp1 = (u0_r - u0_l) * (u0 - 0.5*(u0_l+u0_r))
-  exp2 = (u0_r - u0_l) * (u0_r - u0_l) / 6.0
+  exp1 = 6. * (u0_r - u0_l) * (u0 - 0.5*(u0_l+u0_r))
+  exp2 = (u0_r - u0_l) * (u0_r - u0_l)
 
   if ( exp1 > exp2 ) then
     u0_l = 3.0 * u0 - 2.0 * u0_r
@@ -283,8 +283,8 @@ subroutine PPM_boundary_extrapolation( N, h, u, edge_values, ppoly_coef, h_negle
   u0_r = 3.0 * u1 - 0.5 * u1_l - 2.0 * u0_l
 
   ! Apply the traditional PPM limiter
-  exp1 = (u0_r - u0_l) * (u1 - 0.5*(u0_l+u0_r))
-  exp2 = (u0_r - u0_l) * (u0_r - u0_l) / 6.0
+  exp1 = 6.0 * (u0_r - u0_l) * (u1 - 0.5*(u0_l+u0_r))
+  exp2 = (u0_r - u0_l) * (u0_r - u0_l)
 
   if ( exp1 > exp2 ) then
     u0_l = 3.0 * u1 - 2.0 * u0_r

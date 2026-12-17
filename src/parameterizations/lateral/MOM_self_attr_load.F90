@@ -12,7 +12,7 @@ use MOM_grid,                only : ocean_grid_type
 use MOM_interface_heights,   only : find_col_mass
 use MOM_io,                  only : MOM_infra_file, MOM_field, vardesc, slasher
 use MOM_io,                  only : create_MOM_file, MOM_read_data, MOM_write_field, var_desc
-use MOM_load_love_numbers,   only : Love_Data
+use MOM_load_love_numbers,   only : get_love_numbers
 use MOM_restart,             only : is_new_run, MOM_restart_CS
 use MOM_spherical_harmonics, only : spherical_harmonics_init, spherical_harmonics_end
 use MOM_spherical_harmonics, only : spherical_harmonics_forward, spherical_harmonics_inverse
@@ -146,29 +146,14 @@ subroutine calc_love_scaling(rhoW, rhoE, grav, CS)
   ! Local variables
   real :: coef_rhoE ! A scaling coefficient of solid Earth density. coef_rhoE = rhoW / rhoE with USE_BPA=False
       ! and coef_rhoE = 1.0 / (rhoE * grav) with USE_BPA=True. [nondim] or [Z T2 L-2 R-1 ~> m Pa-1]
-  real, dimension(:), allocatable :: HDat, LDat, KDat ! Love numbers converted in CF reference frames [nondim]
-  real :: H1, L1, K1 ! Temporary variables to store degree 1 Love numbers [nondim]
-  integer :: n_tot ! Size of the stored Love numbers [nondim]
+  real, dimension(:), allocatable :: HDat, LDat, KDat ! Love numbers in the CF reference frame [nondim]
   integer :: nlm  ! Maximum spherical harmonics degree [nondim]
   integer :: n, m, l
 
-  n_tot = size(Love_Data, dim=2)
   nlm = CS%sal_sht_Nd
 
-  if (nlm+1 > n_tot) call MOM_error(FATAL, "MOM_tidal_forcing " // &
-    "calc_love_scaling: maximum spherical harmonics degree is larger than " // &
-    "the size of the stored Love numbers in MOM_load_love_number.")
-
-  allocate(HDat(nlm+1), LDat(nlm+1), KDat(nlm+1))
-  HDat(:) = Love_Data(2,1:nlm+1) ; LDat(:) = Love_Data(3,1:nlm+1) ; KDat(:) = Love_Data(4,1:nlm+1)
-
-  ! Convert reference frames from CM to CF
-  if (nlm > 0) then
-    H1 = HDat(2) ; L1 = LDat(2) ;  K1 = KDat(2)
-    HDat(2) = ( 2.0 / 3.0) * (H1 - L1)
-    LDat(2) = (-1.0 / 3.0) * (H1 - L1)
-    KDat(2) = (-1.0 / 3.0) * H1 - (2.0 / 3.0) * L1 - 1.0
-  endif
+  allocate(HDat(0:nlm), LDat(0:nlm), KDat(0:nlm))
+  call get_love_numbers(nlm, HDat, LDat, KDat)
 
   if (CS%use_bpa) then
     coef_rhoE = 1.0 / (rhoE * grav) ! [Z T2 L-2 R-1 ~> m Pa-1]
@@ -179,7 +164,7 @@ subroutine calc_love_scaling(rhoW, rhoE, grav, CS)
   do m=0,nlm ; do n=m,nlm
     l = order2index(m, nlm)
     ! Love_scaling has the same as coef_rhoE.
-    CS%Love_scaling(l+n-m) = (3.0 / real(2*n+1)) * coef_rhoE * (1.0 + KDat(n+1) - HDat(n+1))
+    CS%Love_scaling(l+n-m) = (3.0 / real(2*n+1)) * coef_rhoE * (1.0 + KDat(n) - HDat(n))
   enddo ; enddo
 end subroutine calc_love_scaling
 

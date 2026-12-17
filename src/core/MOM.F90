@@ -7,7 +7,7 @@ module MOM
 
 ! Infrastructure modules
 use MOM_array_transform,      only : rotate_array, rotate_vector
-use MOM_debugging,            only : MOM_debugging_init, hchksum, uvchksum, totalTandS
+use MOM_debugging,            only : MOM_debugging_init, hchksum, uvchksum, qchksum, totalTandS
 use MOM_debugging,            only : check_redundant, query_debugging_checks
 use MOM_checksum_packages,    only : MOM_thermo_chksum, MOM_state_chksum
 use MOM_checksum_packages,    only : MOM_accel_chksum, MOM_surface_chksum
@@ -118,7 +118,7 @@ use MOM_obsolete_diagnostics,  only : register_obsolete_diagnostics
 use MOM_open_boundary,         only : ocean_OBC_type, open_boundary_end
 use MOM_open_boundary,         only : register_temp_salt_segments, update_segment_tracer_reservoirs
 use MOM_open_boundary,         only : read_OBC_dynamics_data, read_OBC_tracer_data
-use MOM_open_boundary,         only : initialize_OBC_segment_reservoirs
+use MOM_open_boundary,         only : initialize_OBC_tracer_reservoirs
 use MOM_open_boundary,         only : setup_OBC_tracer_reservoirs
 use MOM_open_boundary,         only : setup_OBC_thickness_reservoirs
 use MOM_open_boundary,         only : open_boundary_register_restarts, remap_OBC_fields
@@ -127,6 +127,8 @@ use MOM_open_boundary,         only : update_OBC_dynamics_data, update_OBC_trace
 use MOM_open_boundary,         only : rotate_OBC_config
 use MOM_open_boundary,         only : open_boundary_halo_update, write_OBC_info, chksum_OBC_segments
 use MOM_open_boundary,         only : segment_thickness_reservoir_init
+use MOM_open_boundary,         only : fill_temp_salt_segments, fill_thickness_segments
+use MOM_open_boundary,         only : open_boundary_test_extern_h
 use MOM_open_boundary,         only : copy_OBC_radiation_coefs
 use MOM_open_boundary,         only : copy_OBC_tracer_reservoirs, copy_OBC_thickness_reservoirs
 use MOM_porous_barriers,       only : porous_widths_layer, porous_widths_interface, porous_barriers_init
@@ -136,7 +138,7 @@ use MOM_set_visc,              only : set_visc_register_restarts, remap_vertvisc
 use MOM_set_visc,              only : set_visc_init, set_visc_end
 use MOM_shared_initialization, only : write_ocean_geometry_file
 use MOM_sponge,                only : init_sponge_diags, sponge_CS
-use MOM_state_initialization,  only : MOM_initialize_state, MOM_initialize_OBCs
+use MOM_state_initialization,  only : MOM_initialize_state, initialize_user_OBCs
 use MOM_stoch_eos,             only : MOM_stoch_eos_init, MOM_stoch_eos_run, MOM_stoch_eos_CS
 use MOM_stoch_eos,             only : stoch_EOS_register_restarts, post_stoch_EOS_diags, mom_calc_varT
 use MOM_sum_output,            only : write_energy, accumulate_net_input
@@ -321,8 +323,6 @@ type, public :: MOM_control_struct ; private
                                      !! after any calls to thickness_diffuse.
   logical :: thickness_diffuse       !< If true, diffuse interface height w/ a diffusivity KHTH.
   logical :: thickness_diffuse_first !< If true, diffuse thickness before dynamics.
-  logical :: interface_filter_dt_bug !< If true, uses the wrong time interval in
-                                     !! calls to interface_filter and thickness_diffuse.
   logical :: mixedlayer_restrat      !< If true, use submesoscale mixed layer restratifying scheme.
   logical :: useMEKE                 !< If true, call the MEKE parameterization.
   logical :: use_stochastic_EOS      !< If true, use the stochastic EOS parameterizations.
@@ -361,6 +361,9 @@ type, public :: MOM_control_struct ; private
   logical :: p_surf_prev_set    !< If true, p_surf_prev has been properly set from
                                 !! a previous time-step or the ocean restart file.
                                 !! This is only valid when interp_p_surf is true.
+  logical :: nonblocking_p_surf_bug !< If true, recover a bug in which the non-blocking halo
+                                    !! update of the surface pressure is not completed before the
+                                    !! halo points of forces%p_surf are copied into tv%p_surf.
   real, dimension(:,:), pointer :: &
     p_surf_prev  => NULL(), &   !< surface pressure [R L2 T-2 ~> Pa] at end  previous call to step_MOM
     p_surf_begin => NULL(), &   !< surface pressure [R L2 T-2 ~> Pa] at start of step_MOM_dyn_...
@@ -743,11 +746,20 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
 
     !---------- Initiate group halo pass of the forcing fields
     call cpu_clock_begin(id_clock_pass)
-    ! Halo updates for surface pressure need to be completed before calling calc_resoln_function
-    ! among other routines if the surface pressure is used in the equation of state.
-    nonblocking_p_surf_update = G%nonblocking_updates .and. &
-        .not.(associated(CS%tv%p_surf) .and. associated(forces%p_surf) .and. &
-              allocated(CS%tv%SpV_avg) .and. associated(CS%tv%T))
+    ! Halo updates for surface pressure need to be completed before the halo points of
+    ! forces%p_surf are copied into CS%tv%p_surf below, and before calling
+    ! calc_resoln_function among other routines if the surface pressure is used in the
+    ! equation of state.
+    if (CS%nonblocking_p_surf_bug) then
+      ! Recover a bug in which the halo update is only completed when SpV_avg is in use, so that
+      ! the halo points of CS%tv%p_surf are copied before the update has completed otherwise.
+      nonblocking_p_surf_update = G%nonblocking_updates .and. &
+          .not.(associated(CS%tv%p_surf) .and. associated(forces%p_surf) .and. &
+                allocated(CS%tv%SpV_avg) .and. associated(CS%tv%T))
+    else
+      nonblocking_p_surf_update = G%nonblocking_updates .and. &
+          .not.(associated(CS%tv%p_surf) .and. associated(forces%p_surf))
+    endif
     if (.not.associated(forces%taux) .or. .not.associated(forces%tauy)) &
          call MOM_error(FATAL,'step_MOM:forces%taux,tauy not associated')
     call create_group_pass(pass_tau_ustar_psurf, forces%taux, forces%tauy, G%Domain)
@@ -953,15 +965,9 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
         enddo ; enddo ; enddo
       endif
 
-      if (CS%interface_filter_dt_bug) then
-        dt_tradv_here = dt_therm
-        if (do_thermo .and. do_dyn .and. .not.thermo_does_span_coupling) &
-          dt_tradv_here = dt*min(ntstep, n_max-n+1)
-      else
-        dt_tradv_here = dt_tr_adv
-        if (do_thermo .and. do_dyn .and. .not.tradv_does_span_coupling) &
-          dt_tradv_here = dt*min(ntstep, n_max-n+1)
-      endif
+      dt_tradv_here = dt_tr_adv
+      if (do_thermo .and. do_dyn .and. .not.tradv_does_span_coupling) &
+        dt_tradv_here = dt*min(ntstep, n_max-n+1)
 
       ! Indicate whether the bottom boundary layer properties need to be
       ! recalculated, and if so for how long an interval they are valid.
@@ -1439,13 +1445,8 @@ subroutine step_MOM_dynamics(forces, p_surf_begin, p_surf_end, dt, dt_tr_adv, &
       if (allocated(CS%tv%SpV_avg)) call pass_var(CS%tv%SpV_avg, G%Domain, clock=id_clock_pass)
       CS%tv%valid_SpV_halo = min(G%Domain%nihalo, G%Domain%njhalo)
       call cpu_clock_begin(id_clock_int_filter)
-      if (CS%interface_filter_dt_bug) then
-        call interface_filter(h, CS%uhtr, CS%vhtr, CS%tv, dt_tr_adv, G, GV, US, &
-                              CS%CDp, CS%interface_filter_CSp)
-      else
-        call interface_filter(h, CS%uhtr, CS%vhtr, CS%tv, dt, G, GV, US, &
-                              CS%CDp, CS%interface_filter_CSp)
-      endif
+      call interface_filter(h, CS%uhtr, CS%vhtr, CS%tv, dt, G, GV, US, &
+                            CS%CDp, CS%interface_filter_CSp)
       call cpu_clock_end(id_clock_int_filter)
       call pass_var(h, G%Domain, clock=id_clock_pass, halo=CS%dyn_h_stencil)
       if (showCallTree) call callTree_waypoint("finished interface_filter (step_MOM)")
@@ -2421,6 +2422,12 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   logical :: calc_dtbt         ! Indicates whether the dynamically adjusted barotropic
                                ! time step needs to be updated before it is used.
   logical :: debug_truncations ! If true, turn on diagnostics useful for debugging truncations.
+  logical :: obc_debug_test    ! If true, call open_boundary_test_extern_h.
+  logical :: OBC_t_init_from_interior ! If true, OBC external T/S take interior values at initialization
+                               ! for both new simulation and restart.  This flag retains the behaviors
+                               ! for OBC_TEMP_SALT_NEEDED_BUG=True and user OBC cases, which is a bug.
+  logical :: OBC_tres_init_bug ! If true, OBC T/S reservoirs use interior values on a new run
+                               ! without DIABATIC_FIRST.
   integer :: first_direction   ! An integer that indicates which direction is to be
                                ! updated first in directionally split parts of the
                                ! calculation.
@@ -2433,7 +2440,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   logical :: semi_Boussinesq   ! If true, this run is partially non-Boussinesq
   logical :: use_KPP           ! If true, diabatic is using KPP vertical mixing
   logical :: MLE_use_PBL_MLD   ! If true, use stored boundary layer depths for submesoscale restratification.
-  logical :: OBC_reservoir_init_bug
   logical :: OBC_bgc_time_ref_bug  ! If true, use the start of the current run (not the overall
                                ! start time) as the reference for OBC BGC tracer update schedule.
   integer :: nkml, nkbl, verbosity, write_geom, number_of_OBC_segments
@@ -2631,6 +2637,10 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   call get_param(param_file, "MOM", "DEBUG_OBCS", CS%debug_OBCs, &
                  "If true, write out verbose debugging data about OBCs.", &
                  default=.false., debuggingParam=.true., do_not_log=(number_of_OBC_segments<=0))
+  call get_param(param_file, "MOM", "OBC_DEBUGGING_TESTS", obc_debug_test, &
+                 "If true, do additional calls resetting values to help verify the correctness "//&
+                 "of the open boundary condition code.", default=.false., do_not_log=.true., &
+                 old_name="DEBUG_OBC", debuggingParam=.true.)
   call get_param(param_file, "MOM", "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
                  "If true, the defaults for certain recently added bug-fix flags are set to "//&
                  "recreate the bugs so that the code can be moved forward without changing "//&
@@ -2687,16 +2697,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
                  "If true, do thickness diffusion or interface height smoothing before dynamics.  "//&
                  "This is only used if THICKNESSDIFFUSE or APPLY_INTERFACE_FILTER is true.", &
                  default=.false., do_not_log=.not.(CS%thickness_diffuse.or.CS%interface_filter))
-  CS%interface_filter_dt_bug = .false.
-  if ((.not.CS%thickness_diffuse_first .and. CS%interface_filter) .or. &
-      (CS%thickness_diffuse_first .and. (CS%thickness_diffuse .or. CS%interface_filter) &
-          .and. (CS%dt_tr_adv /= CS%dt_therm))) then
-    call get_param(param_file, "MOM", "INTERFACE_FILTER_DT_BUG", CS%interface_filter_dt_bug, &
-                   "If true, uses the wrong time interval in calls to interface_filter "//&
-                   "and thickness_diffuse.  Has no effect when THICKNESSDIFFUSE_FIRST is "//&
-                   "true and DT_TRACER_ADVECT = DT_THERMO or when THICKNESSDIFFUSE_FIRST "//&
-                   "is false and APPLY_INTERFACE_FILTER is false. ", default=.false.)
-  endif
 
   if (bulkmixedlayer) then
     CS%Hmix = -1.0 ; CS%Hmix_UV = -1.0
@@ -2775,6 +2775,14 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
                  "density.  (1 Pa = 1e4 dbar, so 2e7 is commonly used.) "//&
                  "This is only used if USE_EOS and ENABLE_THERMODYNAMICS are true.", &
                  units="Pa", default=2.0e7, scale=US%Pa_to_RL2_T2)
+
+  call get_param(param_file, "MOM", "NONBLOCKING_P_SURF_BUG", CS%nonblocking_p_surf_bug, &
+                 "If true, recover a bug in which the non-blocking halo update of the surface "//&
+                 "pressure is not completed before the halo points of forces%p_surf are copied "//&
+                 "into tv%p_surf, so that those halo points hold the surface pressure from the "//&
+                 "previous coupling step, or zeros on the first step after a restart.  This is "//&
+                 "only used if NONBLOCKING_UPDATES and USE_PSURF_IN_EOS are true", &
+                 default=enable_bugs, do_not_log=.not.use_p_surf_in_EOS)
 
   if (bulkmixedlayer) then
     call get_param(param_file, "MOM", "NKML", nkml, &
@@ -3320,12 +3328,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       CS%tv%S => S_in
 
       if (associated(CS%OBC)) then
-        ! Log this parameter in MOM_initialize_state
-        call get_param(param_file, "MOM", "OBC_RESERVOIR_INIT_BUG", OBC_reservoir_init_bug, &
-                   "If true, set the OBC tracer reservoirs at the startup of a new run from the "//&
-                   "interior tracer concentrations regardless of properties that may be explicitly "//&
-                   "specified for the reservoir concentrations.", default=enable_bugs, do_not_log=.true.)
-        if (OBC_reservoir_init_bug .and. (allocated(CS%OBC%tres_x) .or. allocated(CS%OBC%tres_y))) &
+        if (CS%OBC%reservoir_init_bug .and. (allocated(CS%OBC%tres_x) .or. allocated(CS%OBC%tres_y))) &
           call MOM_error(FATAL, "OBC_RESERVOIR_INIT_BUG can not be set to true with grid rotation.")
       endif
     endif
@@ -3401,11 +3404,11 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       call MOM_initialize_state(CS%u, CS%v, CS%h, CS%tv, Time, G, GV, US, &
           param_file, dirs, restart_CSp, CS%ALE_CSp, CS%tracer_Reg, &
           CS%sponge_CSp, CS%ALE_sponge_CSp, CS%oda_incupd_CSp, CS%OBC, Time_in, &
-          frac_shelf_h=CS%frac_shelf_h, mass_shelf=CS%mass_shelf, OBC_for_bug=CS%OBC)
+          frac_shelf_h=CS%frac_shelf_h, mass_shelf=CS%mass_shelf)
     else
       call MOM_initialize_state(CS%u, CS%v, CS%h, CS%tv, Time, G, GV, US, &
           param_file, dirs, restart_CSp, CS%ALE_CSp, CS%tracer_Reg, &
-          CS%sponge_CSp, CS%ALE_sponge_CSp, CS%oda_incupd_CSp, CS%OBC, Time_in, OBC_for_bug=CS%OBC)
+          CS%sponge_CSp, CS%ALE_sponge_CSp, CS%oda_incupd_CSp, CS%OBC, Time_in)
     endif
 
     ! Reset the first direction if it was found in a restart file.
@@ -3423,21 +3426,55 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   endif
 
   if (associated(CS%OBC)) then
-    call MOM_initialize_OBCs(CS%h, CS%tv, CS%OBC, Time, G, GV, US, param_file, restart_CSp, CS%tracer_Reg)
+    ! Set h outside the OBCs to a silly value before any segment field is set from h.
+    if (obc_debug_test) call open_boundary_test_extern_h(G, GV, CS%OBC, CS%h)
 
-    if (use_temperature) then
-      call pass_var(CS%tv%T, G%Domain, complete=.false.)
-      call pass_var(CS%tv%S, G%Domain, complete=.true.)
-    endif
+    ! Read and calculate segment dynamic fields. Needed for
+    ! (a) continuity calls in initialize_dyn_*
+    ! (b) segment%dz used for subsequent read_OBC_tracer_data call
+    ! (c) One-time dynamic update when OBC_VALUE_UPDATE_BUG=True
+    !   Calculate tv%SpV_avg for dz used in read_OBC_*_data
     call calc_derived_thermo(CS%tv, CS%h, G, GV, US)
-
-    ! Call this during initialization to fill boundary arrays from fixed values
+    !   OBC file -> segment%field()%buffer_dst
     call read_OBC_dynamics_data(G, GV, US, CS%OBC, CS%tv, CS%h, Time)
+    !   segment%field()%buffer_dst -> segment%normal_trans etc
     call update_OBC_dynamics_data(G, GV, US, CS%OBC, CS%h, Time)
-    ! BGC data is not read/updated at initialization since OBC%update_OBC_seg_data is false.
-    call read_OBC_tracer_data(G, GV, US, CS%OBC, Time, include_bgc=.false.)
-    call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
-    call initialize_OBC_segment_reservoirs(GV, CS%OBC)
+    !   h -> %h and %h_res
+    if (CS%OBC%use_h_res) &
+      call fill_thickness_segments(G, GV, US, CS%OBC, CS%h)
+
+    ! T/S reservoirs (and in some cases, external data) are initialized by interior data.
+    ! OBC_RESERVOIR_INIT_BUG means T/S reservoirs of a new run take interior values.
+    ! Not applied when DIABATIC_FIRST=true.
+    OBC_tres_init_bug = CS%OBC%reservoir_init_bug .and. (.not. CS%diabatic_first) .and. new_sim
+    !   Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or a global user config,
+    !   in which case they take interior values instead.  This is likely a bug or at least should be discouraged.
+    OBC_t_init_from_interior = CS%OBC%ts_needed_bug .or. CS%OBC%user_BCs_set_globally
+    if (use_temperature) then
+      if (OBC_t_init_from_interior) &
+        ! Interior T/S -> segment%tr_Reg%Tr()%t
+        call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.false.)
+      if (OBC_t_init_from_interior .or. OBC_tres_init_bug) &
+        ! Interior T/S -> segment%tr_Reg%Tr()%tres
+        call fill_temp_salt_segments(G, GV, US, CS%OBC, CS%tv, to_res=.true.)
+    endif
+
+    ! T/S reservoirs are initialized by external data.
+    ! OBC file -> segment%field()%buffer_dst -> segment%tr_Reg%Tr()%tres
+    ! Note BGC data is deliberately not read/updated at initialization since OBC%update_OBC_seg_data is false.
+    if (.not. OBC_tres_init_bug) then
+      ! OBC file -> segment%field()%buffer_dst
+      call read_OBC_tracer_data(G, GV, US, CS%OBC, Time, include_bgc=.false.)
+      ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%tres
+      call initialize_OBC_tracer_reservoirs(CS%OBC)
+    endif
+
+    ! Set OBC tracer external data for the time invariant VALUE mode
+    if (.not. CS%OBC%any_needs_IO_for_data) &
+      ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%t
+      call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
+
+    call initialize_user_OBCs(CS%tv, CS%OBC, G, GV, US, param_file, CS%tracer_Reg)
   endif
 
   if (use_ice_shelf .and. CS%debug) then
@@ -3636,7 +3673,6 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   if (CS%interface_filter) &
     call interface_filter_init(Time, G, GV, US, param_file, diag, CS%CDp, CS%interface_filter_CSp)
 
-  new_sim = is_new_run(restart_CSp)
   if (use_temperature) then
     CS%use_stochastic_EOS = MOM_stoch_eos_init(Time, G, GV, US, param_file, diag, CS%stoch_eos_CS, restart_CSp)
   else
@@ -3870,10 +3906,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     call setup_OBC_thickness_reservoirs(G, GV, CS%OBC, restart_CSp)
     call open_boundary_halo_update(G, CS%OBC)
     call copy_OBC_radiation_coefs(CS%OBC)
-    if (.not. (CS%OBC%reservoir_init_bug .and. new_sim .and. CS%diabatic_first)) &
-      ! The if-guard is needed to preserve old answers with OBC_RESERVOIR_INIT_BUG=True, in which case
-      ! segment T/S reservoir %tres and global restart arrays OBC%tres_x/y have diverged at this point.
-      call copy_OBC_tracer_reservoirs(CS%OBC)
+    ! The old code skipped this copy on a new run with OBC_RESERVOIR_INIT_BUG and DIABATIC_FIRST.
+    ! %tres and OBC%tres_x/y now agree here, so the if-guard can be removed.
+    call copy_OBC_tracer_reservoirs(CS%OBC)
     call copy_OBC_thickness_reservoirs(CS%OBC, G, GV)
   endif
 

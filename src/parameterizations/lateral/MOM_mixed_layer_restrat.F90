@@ -71,6 +71,15 @@ type, public :: mixedlayer_restrat_CS ; private
                                    !! the mixed-layer [nondim].
   real    :: MLE_MLD_stretch       !< A scaling coefficient for stretching/shrinking the MLD used in
                                    !! the MLE scheme [nondim]. This simply multiplies MLD wherever used.
+  integer :: answer_date           !< The vintage of the order of arithmetic and expressions in the
+                                   !! mixed layer restrat calculations.  Values below 20240201 recover
+                                   !! the answers from the end of 2023, while higher values use the new
+                                   !! cuberoot function in the Bodner code to avoid needing to undo
+                                   !! dimensional rescaling.  Values above 20261231 set the eddy growth
+                                   !! timescale by calling growth_time().
+  logical :: use_growth_time       !< If true, use the growth_time() function to set the mixing timescale
+                                   !! with the Fox-Kemper or Bodner parameterizations.  This is set based
+                                   !! on the values of Kv_restrat and the answer date.
 
   ! The following parameters are used in the Bodner et al., 2023, parameterization
   logical :: use_Bodner = .false.  !< If true, use the Bodner et al., 2023, parameterization.
@@ -93,11 +102,9 @@ type, public :: mixedlayer_restrat_CS ; private
   real    :: MLD_growing_Tfilt     !< The time-scale for a running-mean filter applied to the time-filtered
                                    !! MLD, when the latter is deeper than the running mean [T ~> s].
                                    !! A value of 0 instantaneously sets the running mean to the current value of MLD.
-  integer :: answer_date           !< The vintage of the order of arithmetic and expressions in the
-                                   !! mixed layer restrat calculations.  Values below 20240201 recover
-                                   !! the answers from the end of 2023, while higher values use the new
-                                   !! cuberoot function in the Bodner code to avoid needing to undo
-                                   !! dimensional rescaling.
+  logical :: bodner_hmin_bug       !< If true, recover a bug where layer thicknesses in the Bodner
+                                   !! et al. mixed layer restratification are not clamped at a minimum value
+                                   !! of GV%Angstrom_H and can therefore go negative.
 
   ! The following parameters are used in the Zhang et al., 2023, parameterization
   logical :: use_Zhang23 = .false. !< If true, use the Zhang et al., 2023, parameterization.
@@ -562,13 +569,13 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
     ! momentum mixing rate: pi^2*visc/h_ml^2
     h_vel = 0.5*((htot_fast(i,j) + htot_fast(i+1,j)) + h_neglect)
 
-    ! NOTE: growth_time changes answers on some systems, see below.
-    ! timescale = growth_time(u_star, h_vel, absf, h_neglect, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
-
-    mom_mixrate = vonKar_x_pi2*u_star**2 / &
-                  (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
-    timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
-    timescale = timescale * CS%ml_restrat_coef
+    if (CS%use_growth_time) then
+      timescale = growth_time(u_star, h_vel, absf, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
+    else
+      mom_mixrate = vonKar_x_pi2*u_star**2 / (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
+      timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
+      timescale = timescale * CS%ml_restrat_coef
+    endif
 
     if (res_upscale) timescale = timescale * res_scaling_fac
     uDml(I) = timescale * G%dyCu(I,j)*G%IdxCu_OBCmask(I,j) * &
@@ -577,13 +584,13 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
     ! As above but using the slow filtered MLD
     h_vel = 0.5*((htot_slow(i,j) + htot_slow(i+1,j)) + h_neglect)
 
-    ! NOTE: growth_time changes answers on some systems, see below.
-    ! timescale = growth_time(u_star, h_vel, absf, h_neglect, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef2)
-
-    mom_mixrate = vonKar_x_pi2*u_star**2 / &
-                  (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
-    timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
-    timescale = timescale * CS%ml_restrat_coef2
+    if (CS%use_growth_time) then
+      timescale = growth_time(u_star, h_vel, absf, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef2)
+    else
+      mom_mixrate = vonKar_x_pi2*u_star**2 / (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
+      timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
+      timescale = timescale * CS%ml_restrat_coef2
+    endif
 
     if (res_upscale) timescale = timescale * res_scaling_fac
     uDml_slow(I) = timescale * G%dyCu(I,j)*G%IdxCu_OBCmask(I,j) * &
@@ -652,13 +659,13 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
     ! momentum mixing rate: pi^2*visc/h_ml^2
     h_vel = 0.5*((htot_fast(i,j) + htot_fast(i,j+1)) + h_neglect)
 
-    ! NOTE: growth_time changes answers on some systems, see below.
-    ! timescale = growth_time(u_star, h_vel, absf, h_neglect, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
-
-    mom_mixrate = vonKar_x_pi2*u_star**2 / &
-                  (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
-    timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
-    timescale = timescale * CS%ml_restrat_coef
+    if (CS%use_growth_time) then
+      timescale = growth_time(u_star, h_vel, absf, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
+    else
+      mom_mixrate = vonKar_x_pi2*u_star**2 / (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
+      timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
+      timescale = timescale * CS%ml_restrat_coef
+    endif
 
     if (res_upscale) timescale = timescale * res_scaling_fac
     vDml(i) = timescale * G%dxCv(i,J)*G%IdyCv_OBCmask(i,J) * &
@@ -667,13 +674,13 @@ subroutine mixedlayer_restrat_OM4(h, uhtr, vhtr, tv, forces, dt, h_MLD, VarMix, 
     ! As above but using the slow filtered MLD
     h_vel = 0.5*((htot_slow(i,j) + htot_slow(i,j+1)) + h_neglect)
 
-    ! NOTE: growth_time changes answers on some systems, see below.
-    ! timescale = growth_time(u_star, h_vel, absf, h_neglect, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef2)
-
-    mom_mixrate = vonKar_x_pi2*u_star**2 / &
-                  (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
-    timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
-    timescale = timescale * CS%ml_restrat_coef2
+    if (CS%use_growth_time) then
+      timescale = growth_time(u_star, h_vel, absf, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef2)
+    else
+      mom_mixrate = vonKar_x_pi2*u_star**2 / (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
+      timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
+      timescale = timescale * CS%ml_restrat_coef2
+    endif
 
     if (res_upscale) timescale = timescale * res_scaling_fac
     vDml_slow(i) = timescale * G%dxCv(i,J)*G%IdyCv_OBCmask(i,J) * &
@@ -881,6 +888,7 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
   real :: grd_b           ! The vertically average gradient of buoyancy [L H-1 T-2 ~> s-2 or m3 kg-1 s-2]
   real :: psi_mag         ! Magnitude of stream function [L2 H T-1 ~> m3 s-1 or kg s-1]
   real :: h_neglect       ! tiny thickness usually lost in roundoff so can be neglected [H ~> m or kg m-2]
+  real :: h_min           ! The minimum layer thickness [H ~> m or kg m-2].  h_min could be 0.
   real :: I4dt            ! 1/(4 dt) [T-1 ~> s-1]
   real :: Ihtot           ! Inverses of the total mixed layer thickness [H-1 ~> m-1 or m2 kg-1]
   real :: hAtVel          ! Thickness at the velocity points [H ~> m or kg m-2]
@@ -910,6 +918,7 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
     g_Rho0 = GV%H_to_Z * GV%g_Earth / GV%Rho0
   endif
   h_neglect = GV%H_subroundoff
+  h_min = GV%Angstrom_H
 
   covTS(:) = 0.0 ! Might be in tv% in the future. Not implemented for the time being.
   varS(:) = 0.0  ! Ditto.
@@ -1235,6 +1244,9 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
   do j=js,je ; do k=1,nz ; do i=is,ie
     h(i,j,k) = h(i,j,k) - dt*G%IareaT(i,j) * &
         ((uhml(I,j,k) - uhml(I-1,j,k)) + (vhml(i,J,k) - vhml(i,J-1,k)))
+    if (.not. CS%bodner_hmin_bug) then
+      if (h(i,j,k) < h_min) h(i,j,k) = h_min
+    endif
   enddo ; enddo ; enddo
   !$OMP end parallel
 
@@ -1985,17 +1997,16 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
 
     absf = 0.5*(abs(G%CoriolisBu(I,J-1)) + abs(G%CoriolisBu(I,J)))
 
-    ! NOTE: growth_time changes answers on some systems, see below.
-    ! timescale = growth_time(u_star, h_vel, absf, h_neglect, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
-
-    ! peak ML visc: u_star * von_Karman * (h_ml*u_star)/(absf*h_ml + 4.0*u_star)
-    ! momentum mixing rate: pi^2*visc/h_ml^2
-    mom_mixrate = vonKar_x_pi2*u_star**2 / &
-                  (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
-    timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
-
-    timescale = timescale * CS%ml_restrat_coef
-!      timescale = timescale*(2?)*(L_def/L_MLI) * min(EKE/MKE,1.0 + (G%dyCv(i,j)/L_def)**2)
+    if (CS%use_growth_time) then
+      timescale = growth_time(u_star, h_vel, absf, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
+    else
+      ! peak ML visc: u_star * von_Karman * (h_ml*u_star)/(absf*h_ml + 4.0*u_star)
+      ! momentum mixing rate: pi^2*visc/h_ml^2
+      mom_mixrate = vonKar_x_pi2*u_star**2 / (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
+      timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
+      timescale = timescale * CS%ml_restrat_coef
+      ! timescale = timescale*(2?)*(L_def/L_MLI) * min(EKE/MKE,1.0 + (G%dyCv(i,j)/L_def)**2)
+    endif
 
     uDml(I) = timescale * G%dyCu(I,j)*G%IdxCu_OBCmask(I,j) * &
         (Rml_av(i+1,j)-Rml_av(i,j)) * (h_vel**2)
@@ -2036,17 +2047,16 @@ subroutine mixedlayer_restrat_BML(h, uhtr, vhtr, tv, forces, dt, G, GV, US, CS)
 
     absf = 0.5*(abs(G%CoriolisBu(I-1,J)) + abs(G%CoriolisBu(I,J)))
 
-    ! NOTE: growth_time changes answers on some systems, see below.
-    ! timescale = growth_time(u_star, h_vel, absf, h_neglect, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
-
-    ! peak ML visc: u_star * von_Karman * (h_ml*u_star)/(absf*h_ml + 4.0*u_star)
-    ! momentum mixing rate: pi^2*visc/h_ml^2
-    mom_mixrate = vonKar_x_pi2*u_star**2 / &
-                  (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
-    timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
-
-    timescale = timescale * CS%ml_restrat_coef
-!     timescale = timescale*(2?)*(L_def/L_MLI) * min(EKE/MKE,1.0 + (G%dyCv(i,j)/L_def)**2)
+    if (CS%use_growth_time) then
+      timescale = growth_time(u_star, h_vel, absf, CS%vonKar, CS%Kv_restrat, CS%ml_restrat_coef)
+    else
+      ! peak ML visc: u_star * von_Karman * (h_ml*u_star)/(absf*h_ml + 4.0*u_star)
+      ! momentum mixing rate: pi^2*visc/h_ml^2
+      mom_mixrate = vonKar_x_pi2*u_star**2 / (absf*h_vel**2 + 4.0*(h_vel+h_neglect)*u_star)
+      timescale = 0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2)
+      timescale = timescale * CS%ml_restrat_coef
+      ! timescale = timescale*(2?)*(L_def/L_MLI) * min(EKE/MKE,1.0 + (G%dyCv(i,j)/L_def)**2)
+    endif
 
     vDml(i) = timescale * G%dxCv(i,J)*G%IdyCv_OBCmask(i,J) * &
         (Rml_av(i,j+1)-Rml_av(i,j)) * (h_vel**2)
@@ -2184,17 +2194,12 @@ subroutine detect_mld(h, tv, MLD_fast, G, GV, CS)
   enddo ! j-loop
 end subroutine detect_mld
 
-! NOTE: This function appears to change answers on some platforms, so it is
-! currently unused in the model, but we intend to introduce it in the future.
-
 !> Return the growth timescale for the submesoscale mixed layer eddies in [T ~> s]
-real function growth_time(u_star, hBL, absf, h_neg, vonKar, Kv_rest, restrat_coef)
+real function growth_time(u_star, hBL, absf, vonKar, Kv_rest, restrat_coef)
   real, intent(in) :: u_star   !< Surface friction velocity in thickness-based units [H T-1 ~> m s-1 or kg m-2 s-1]
   real, intent(in) :: hBL      !< Boundary layer thickness including at least a negligible
                                !! value to keep it positive definite [H ~> m or kg m-2]
   real, intent(in) :: absf     !< Absolute value of the Coriolis parameter [T-1 ~> s-1]
-  real, intent(in) :: h_neg    !< A tiny thickness that is usually lost in roundoff so can be
-                               !! neglected [H ~> m or kg m-2]
   real, intent(in) :: Kv_rest  !< The background laminar vertical viscosity used for restratification,
                                !! rescaled into thickness-based units [H2 T-1 ~> m2 s-1 or kg2 m-4 s-1]
   real, intent(in) :: vonKar   !< The von Karman constant, used to scale the turbulent limits
@@ -2202,7 +2207,10 @@ real function growth_time(u_star, hBL, absf, h_neg, vonKar, Kv_rest, restrat_coe
   real, intent(in) :: restrat_coef !< An overall scaling factor for the restratification timescale [nondim]
 
   ! Local variables
-  real :: mom_mixrate  ! rate at which momentum is homogenized within mixed layer [T-1 ~> s-1]
+  real :: mixrate_num  ! The numerator in the expression for the momentum mixing
+                       ! rate [H2 T-2 ~> m2 s-2 or kg2 m-4 s-2]
+  real :: mixrate_den  ! The denominator in the expression for the momentum mixing
+                       ! rate [H2 T-1 ~> m2 s-1 or kg2 m-4 s-1]
   real :: Kv_eff       ! An effective overall viscosity in thickness-based units [H2 T-1 ~> m2 s-1 or kg2 m-4 s-1]
   real :: pi2          ! A scaling constant that is approximately pi^2 [nondim]
 
@@ -2211,9 +2219,14 @@ real function growth_time(u_star, hBL, absf, h_neg, vonKar, Kv_rest, restrat_coe
   pi2 = 9.8696  ! Approximately pi^2.  This is more accurate than the overall uncertainty of the
                 ! scheme, with a value that is chosen to reproduce previous answers.
   if (Kv_rest <= 0.0) then
-    ! This case reproduces the previous answers, but the extra h_neg is otherwise unnecessary.
-    mom_mixrate = (pi2*vonKar)*u_star**2 / (absf*hBL**2 + 4.0*(hBL + h_neg)*u_star)
-    growth_time = restrat_coef * (0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2))
+    mixrate_num = (pi2*vonKar)*u_star**2
+    mixrate_den = (absf*hBL**2 + 4.0*hBL*u_star)
+    ! The following two lines would give the previous answers:
+    ! mom_mixrate = (mixrate_num / mixrate_den)  !  [T-1 ~> s-1]
+    ! growth_time = restrat_coef * (0.0625 * (absf + 2.0*mom_mixrate) / (absf**2 + mom_mixrate**2))
+    ! These two expressions are combined below:
+    growth_time = restrat_coef * (0.0625 * mixrate_den * (((absf*mixrate_den) + 2.0*mixrate_num) / &
+                                                          ((absf*mixrate_den)**2 + mixrate_num**2)))
   else
     ! Set the mixing rate to the sum of a turbulent mixing rate and a laminar viscous rate.
     ! mom_mixrate = pi2*vonKar*u_star**2 / (absf*hBL**2 + 4.0*hBL*u_star) + pi2*Kv_rest / hBL**2
@@ -2309,6 +2322,8 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
   real :: omega            ! The Earth's rotation rate [T-1 ~> s-1].
   real :: ustar_min_dflt   ! The default value for RESTRAT_USTAR_MIN [Z T-1 ~> m s-1]
   integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags
+  logical :: enable_bugs   ! If true, the defaults for recently added bug-fix flags are set to
+                           ! recreate the bugs, or if false bugs are only used if actively selected.
   ! This include declares and sets the variable "version".
   character(len=200) :: inputdir   ! The directory where NetCDF input files
   character(len=240) :: mle_fl_filename ! A file from which chl_a concentrations are to be read.
@@ -2352,6 +2367,8 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
   call get_param(param_file, mdl, "DEFAULT_ANSWER_DATE", default_answer_date, &
       "This sets the default value for the various _ANSWER_DATE parameters.", &
       default=99991231, do_not_log=.true.)
+  call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
+      default=.true., do_not_log=.true.)  ! This is logged from MOM.F90.
   call get_param(param_file, mdl, "INPUTDIR", inputdir, default=".")
   call get_param(param_file, mdl, "STOCH_EOS", stoch_eos, &
                  default=.false., do_not_log=.true.)
@@ -2377,6 +2394,15 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
   endif
 
   call openParameterBlock(param_file,'MLE') ! Prepend MLE% to all parameters
+
+  call get_param(param_file, mdl, "ML_RESTRAT_ANSWER_DATE", CS%answer_date, &
+             "The vintage of the order of arithmetic and expressions in the mixed layer "//&
+             "restrat calculations.  Values below 20240201 recover the answers from the end "//&
+             "of 2023, while higher values use the new cuberoot function in the Bodner code "//&
+             "to avoid needing to undo dimensional rescaling.  Values above 20261231 set "//&
+             "the eddy growth timescale by calling growth_time().", &
+             default=min(default_answer_date,20261231), do_not_log=CS%use_Zhang23)
+             !### Set the default based on default_answer_date alone.
   if (CS%use_Bodner) then
     call get_param(param_file, mdl, "CR", CS%Cr, &
              "The efficiency coefficient in eq 27 of Bodner et al., 2023.", &
@@ -2411,13 +2437,10 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
              "BLD, when the latter is shallower than the running mean. A value of 0 "//&
              "instantaneously sets the running mean to the current value filtered BLD.", &
              units="s", default=0., scale=US%s_to_T)
-    call get_param(param_file, mdl, "ML_RESTRAT_ANSWER_DATE", CS%answer_date, &
-             "The vintage of the order of arithmetic and expressions in the mixed layer "//&
-             "restrat calculations.  Values below 20240201 recover the answers from the end "//&
-             "of 2023, while higher values use the new cuberoot function in the Bodner code "//&
-             "to avoid needing to undo dimensional rescaling.", &
-             default=default_answer_date, &
-             do_not_log=.not.(CS%use_Bodner.and.(GV%Boussinesq.or.GV%semi_Boussinesq)))
+    call get_param(param_file, mdl, "BODNER_HMIN_BUG", CS%bodner_hmin_bug, &
+             "If true, recover a bug where layer thicknesses in the Bodner et al. mixed "//&
+             "layer restratification are not clamped at a minimum value and can therefore "//&
+             "go negative.", default=enable_bugs)
     call get_param(param_file, mdl, "MIN_WSTAR2", CS%min_wstar2, &
              "The minimum lower bound to apply to the vertical momentum flux, w'u', "//&
              "in the Bodner et al., restratification parameterization. This avoids "//&
@@ -2549,14 +2572,12 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
     ! This coefficient is used in both layered and ALE versions of Fox-Kemper but
     ! not Bodner or Zhang23.
     call get_param(param_file, mdl, "FOX_KEMPER_ML_RESTRAT_COEF", CS%ml_restrat_coef, &
-             "A nondimensional coefficient that is proportional to "//&
-             "the ratio of the deformation radius to the dominant "//&
-             "lengthscale of the submesoscale mixed layer "//&
-             "instabilities, times the minimum of the ratio of the "//&
-             "mesoscale eddy kinetic energy to the large-scale "//&
-             "geostrophic kinetic energy or 1 plus the square of the "//&
-             "grid spacing over the deformation radius, as detailed "//&
-             "by Fox-Kemper et al. (2011)", units="nondim", default=0.0)
+             "A nondimensional coefficient that is proportional to the ratio of the deformation "//&
+             "radius to the dominant lengthscale of the submesoscale mixed layer instabilities, "//&
+             "times the minimum of the ratio of the mesoscale eddy kinetic energy to the "//&
+             "large-scale geostrophic kinetic energy or 1 plus the square of the grid spacing "//&
+             "over the deformation radius, as detailed by Fox-Kemper et al. (2011)", &
+             units="nondim", default=0.0)
     call get_param(param_file, mdl, 'VON_KARMAN_CONST', CS%vonKar, &
                    'The value the von Karman constant as used for mixed layer viscosity.', &
                    units='nondim', default=0.41)
@@ -2612,14 +2633,14 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
              "is instantaneously set to the current MLD.", units="s", default=0., scale=US%s_to_T)
       if (.not. CS%MLE_use_PBL_MLD) then
         call get_param(param_file, mdl, "MLE_DENSITY_DIFF", CS%MLE_density_diff, &
-             "Density difference used to detect the mixed-layer "//&
-             "depth used for the mixed-layer eddy parameterization "//&
-             "by Fox-Kemper et al. (2011)", units="kg/m3", default=0.03, scale=US%kg_m3_to_R)
+             "Density difference used to detect the mixed-layer depth used for the mixed-layer "//&
+             "eddy parameterization by Fox-Kemper et al. (2011)", &
+             units="kg/m3", default=0.03, scale=US%kg_m3_to_R)
       endif
       call get_param(param_file, mdl, "MLE_TAIL_DH", CS%MLE_tail_dh, &
-             "Fraction by which to extend the mixed-layer restratification "//&
-             "depth used for a smoother stream function at the base of "//&
-             "the mixed-layer.", units="nondim", default=0.0)
+             "Fraction by which to extend the mixed-layer restratification depth used for "//&
+             "a smoother stream function at the base of the mixed-layer.", &
+             units="nondim", default=0.0)
       call get_param(param_file, mdl, "MLE_MLD_STRETCH", CS%MLE_MLD_stretch, &
              "A scaling coefficient for stretching/shrinking the MLD "//&
              "used in the MLE scheme. This simply multiplies MLD wherever used.",&
@@ -2641,14 +2662,16 @@ logical function mixedlayer_restrat_init(Time, G, GV, US, param_file, diag, CS, 
                  units="m s-1", default=US%Z_to_m*US%s_to_T*ustar_min_dflt, scale=GV%m_to_H*US%T_to_s)
   elseif (CS%Bodner_detect_MLD) then
     call get_param(param_file, mdl, "MLE_DENSITY_DIFF", CS%MLE_density_diff, &
-           "Density difference used to detect the mixed-layer "//&
-           "depth used for the mixed-layer eddy parameterization "//&
-           "by Fox-Kemper et al. (2010)", units="kg/m3", default=0.03, scale=US%kg_m3_to_R)
+           "Density difference used to detect the mixed-layer depth used for "//&
+           "the mixed-layer eddy parameterization by Fox-Kemper et al. (2010)", &
+           units="kg/m3", default=0.03, scale=US%kg_m3_to_R)
     call get_param(param_file, mdl, "MLE_MLD_STRETCH", CS%MLE_MLD_stretch, &
            "A scaling coefficient for stretching/shrinking the MLD "//&
            "used in the MLE scheme. This simply multiplies MLD wherever used.",&
            units="nondim", default=1.0)
   endif
+
+  CS%use_growth_time = ((CS%Kv_restrat > 0.0) .or. (CS%answer_date > 20261231))
 
   CS%diag => diag
 

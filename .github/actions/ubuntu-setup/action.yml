@@ -13,6 +13,14 @@ runs:
       shell: bash
       run: |
         echo "::group::Install linux packages"
+        # These dependencies use Ubuntu repositories; avoid failures from the
+        # unused Microsoft feed.
+        for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+          [ -f "$source" ] || continue
+          if grep -qF 'packages.microsoft.com' "$source"; then
+            sudo rm -- "$source"
+          fi
+        done
         sudo apt-get update
         sudo apt-get install netcdf-bin
         sudo apt-get install libnetcdf-dev

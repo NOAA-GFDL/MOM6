@@ -37,6 +37,8 @@ type, public :: VarMix_CS
                                   !! deformation radius is well resolved.
   logical :: Resoln_scaled_Kh     !< If true, scale away the Laplacian viscosity
                                   !! when the deformation radius is well resolved.
+  logical :: Resoln_scaled_div_damp !< If true, scale away the divergence damping viscosity
+                                  !! when the deformation radius is well resolved.
   logical :: Resoln_scaled_KhTh   !< If true, scale away the thickness diffusivity
                                   !! when the deformation radius is well resolved.
   logical :: Depth_scaled_KhTh    !< If true, KHTH is scaled away when the depth is
@@ -1552,6 +1554,7 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
   real :: wave_speed_tol      ! The fractional tolerance for finding the wave speeds [nondim]
   logical :: Resoln_scaled_MEKE_visc ! If true, the viscosity contribution from MEKE is
                                   ! scaled by the resolution function.
+  logical :: div_damp         ! If true, divergence damping is used in MOM_hor_visc.
   logical :: better_speed_est ! If true, use a more robust estimate of the first
                               ! mode wave speed as the starting point for iterations.
   real :: Stanley_coeff    ! Coefficient relating the temperature gradient and sub-gridscale
@@ -1619,6 +1622,13 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
                  "If true, the viscosity contribution from MEKE is scaled by "//&
                  "the resolution function.", default=.false., do_not_log=.true.) ! Logged elsewhere.
   if (.not.use_MEKE) Resoln_scaled_MEKE_visc = .false.
+  call get_param(param_file, mdl, "DIV_DAMP", div_damp, &
+                 default=.false., do_not_log=.true.) ! Logged in MOM_hor_visc.
+  call get_param(param_file, mdl, "RESOLN_SCALED_DIV_DAMP", CS%Resoln_scaled_div_damp, &
+                 "If true, the divergence damping viscosity is scaled away when the first "//&
+                 "baroclinic deformation radius is well resolved.", &
+                 default=CS%Resoln_scaled_Kh, do_not_log=.not.div_damp)
+  if (.not.div_damp) CS%Resoln_scaled_div_damp = .false.
   call get_param(param_file, mdl, "RESOLN_USE_EBT", CS%Resoln_use_ebt, &
                  "If true, uses the equivalent barotropic wave speed instead "//&
                  "of first baroclinic wave for calculating the resolution function.",&
@@ -1701,7 +1711,7 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
                  "If false, use only interior data for thickness weighting in lateral mixing "//&
                  "coefficient calculations and to calculate stratification and other fields at "//&
                  "open boundary condition faces.", &
-                 default=enable_bugs, do_not_log=(number_of_OBC_segments<=0))
+                 default=.false., do_not_log=(number_of_OBC_segments<=0))
   CS%OBC_friendly = .not. MIXING_COEFS_OBC_BUG
   call get_param(param_file, mdl, "RESOLN_FUNCTION_OBC_BUG", CS%res_fn_OBC_bug, &
                  "If false, use only interior data for calculating the resolution functions at "//&
@@ -1714,7 +1724,7 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
     call get_param(param_file, mdl, "RESOLN_N2_FILTER_DEPTH", N2_filter_depth, &
                  "The depth below which N2 is monotonized to avoid stratification "//&
                  "artifacts from altering the equivalent barotropic mode structure.  "//&
-                 "This monotonzization is disabled if this parameter is negative.", &
+                 "This monotonization is disabled if this parameter is negative.", &
                  units="m", default=-1.0, scale=GV%m_to_H)
     allocate(CS%ebt_struct(isd:ied,jsd:jed,GV%ke), source=0.0)
   endif
@@ -1722,15 +1732,14 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
   use_SQG = CS%BS_use_sqg_struct .or. CS%khth_use_sqg_struct .or. CS%khtr_use_sqg_struct .or. &
             CS%kdgl90_use_sqg_struct
   call get_param(param_file, mdl, "SQG_EXPO", CS%sqg_expo, &
-                 "Nondimensional exponent coeffecient of the SQG mode that is used for the "//&
-                 "vertical struture of diffusivities.", &
+                 "Nondimensional exponent coefficient of the SQG mode that is used for the "//&
+                 "vertical structure of diffusivities.", &
                  units="nondim", default=1.0, do_not_log=.not.use_SQG)
   call get_param(param_file, mdl, "INTERPOLATED_SQG_STRUCTURE", CS%interpolated_sqg_struct, &
                  "If true, interpolate properties to velocity points and then interpolate the "//&
                  "buoyancy frequencies and layer thicknesses back to tracer points when "//&
                  "calculating the SQG vertical structure.", &
-                 default=.true., do_not_log=.not.use_SQG)
-                 !### Consider changing the default for INTERPOLATED_SQG_STRUCTURE to false.
+                 default=.false., do_not_log=.not.use_SQG)
 
   if ((CS%BS_EBT_power>0.) .and. CS%BS_use_sqg_struct) call MOM_error(FATAL, &
     "calc_resoln_function: BS_EBT_POWER>0. and BS_USE_SQG=True cannot be set together")
@@ -1813,7 +1822,7 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
                      units="nondim", default=2)
       call get_param(param_file, mdl, "MIN_DZ_FOR_SLOPE_N2", CS%h_min_N2, &
                      "The minimum vertical distance to use in the denominator of the "//&
-                     "bouyancy frequency used in the slope calculation.", &
+                     "buoyancy frequency used in the slope calculation.", &
                      units="m", default=1.0, scale=GV%m_to_H, do_not_log=CS%use_stored_slopes)
 
       call get_param(param_file, mdl, "FULL_DEPTH_EADY_GROWTH_RATE", CS%full_depth_Eady_growth_rate, &
@@ -1912,7 +1921,8 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
 
   oneOrTwo = 1.0
   CS%Resoln_scaling_used = CS%Resoln_scaled_Kh .or. CS%Resoln_scaled_KhTh .or. &
-                           CS%Resoln_scaled_KhTr .or. Resoln_scaled_MEKE_visc
+                           CS%Resoln_scaled_KhTr .or. Resoln_scaled_MEKE_visc .or. &
+                           CS%Resoln_scaled_div_damp
   if (CS%Resoln_scaling_used) then
     CS%calculate_Rd_dx = .true.
     CS%calculate_res_fns = .true.

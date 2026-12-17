@@ -5,7 +5,8 @@
 !> 1D reconstructions using the Piecewise Constant Method (PCM)
 module Recon1d_PCM
 
-use Recon1d_type, only : Recon1d, testing
+use numerical_testing_type, only : testing
+use Recon1d_type, only : Recon1d
 
 implicit none ; private
 
@@ -71,6 +72,8 @@ subroutine init(this, n, h_neglect, check)
   this%n = n
 
   allocate( this%u_mean(n) )
+
+  this%is_initialized = .true.
 
 end subroutine init
 

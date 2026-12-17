@@ -11,12 +11,12 @@
 !! cell (i.e. extrapolates from the interior).
 module Recon1d_EMPLM_CWK
 
-use Recon1d_type, only : testing
+use numerical_testing_type, only : testing
 use Recon1d_MPLM_CWK, only : MPLM_CWK
 
 implicit none ; private
 
-public EMPLM_CWK, testing
+public EMPLM_CWK
 
 !> PLM reconstruction following Colella and Woodward, 1984
 !!
@@ -28,7 +28,7 @@ public EMPLM_CWK, testing
 !! - average()              -> recon1d_mplm_cwk -> recon1d_plm_cw.average()
 !! - f()                    -> recon1d_mplm_cwk -> recon1d_plm_cw.f()
 !! - dfdx()                 -> recon1d_mplm_cwk -> recon1d_plm_cw.dfdx()
-!! - check_reconstruction() -> recon1d_mplm_cwk.check_reconstruction()
+!! - check_reconstruction() -> recon1d_plm.check_reconstruction()
 !! - unit_tests()              *locally defined
 !! - destroy()              -> recon1d_mplm_cwk -> recon1d_plm_cw.destroy()
 !! - remap_to_sub_grid()    -> recon1d_type.remap_to_sub_grid()
@@ -41,10 +41,19 @@ contains
   procedure :: reconstruct => reconstruct
   !> Implementation of unit tests for the EMPLM_CWK reconstruction
   procedure :: unit_tests => unit_tests
+  !> The fewest cells in a column that EMPLM_CWK can be used for, which is three
+  procedure, nopass :: min_cells => three_cells
 
 end type EMPLM_CWK
 
 contains
+
+!> Returns 3, the fewest cells that EMPLM_CWK can be used for
+integer function three_cells()
+
+  three_cells = 3
+
+end function three_cells
 
 !> Calculate a 1D PLM reconstructions based on h(:) and u(:)
 subroutine reconstruct(this, h, u)
