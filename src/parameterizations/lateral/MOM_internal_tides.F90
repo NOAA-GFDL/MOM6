@@ -219,6 +219,7 @@ type, public :: int_tide_CS ; private
                         !! for mode 5 [H Z2 T-2 ~> m3 s-2 or J m-2]
 
   real, allocatable, dimension(:) :: frequency  !< The frequency of each band [T-1 ~> s-1].
+  real, allocatable, dimension(:) :: I_freq2    !< The frequency squared inverted [T2 ~> s2]
   real :: Int_tide_decay_scale  !< vertical decay scale for St Laurent profile [Z ~> m]
   real :: Int_tide_decay_scale_slope  !< vertical decay scale for St Laurent profile on slopes [Z ~> m]
 
@@ -345,7 +346,6 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
   real :: En_restart_factor ! A multiplicative factor of the form 2**En_restart_power [nondim]
   real :: I_En_restart_factor ! The inverse of the restart mult factor [nondim]
   real :: freq2    ! The frequency squared [T-2 ~> s-2]
-  real :: I_freq2  ! The frequency squared inverted [T2 ~> s2]
   real :: PE_term  ! total potential energy of profile [R Z ~> kg m-2]
   real :: KE_term  ! total kinetic energy of profile [R Z ~> kg m-2]
   real :: U_mag    ! rescaled magnitude of horizontal profile [L Z T-1 ~> m2 s-1]
@@ -787,11 +787,6 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
     do m=1,CS%nMode ; do fr=1,CS%Nfreq
 
       freq2 = CS%frequency(fr)**2
-      if (freq2 > 0.0) then
-        I_freq2 = 1.0 / freq2
-      else
-        I_freq2 = 0.0
-      endif
 
       ! compute near-bottom and max horizontal baroclinic velocity values at each point
       do j=js,je ; do i=is,ie
@@ -802,13 +797,13 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
           I_Kmag2 = (cn(i,j,m)**2) / (freq2 - f2_h(i,j))
           ! Back-calculate amplitude from energy equation
           ! Units here are [R Z ~> kg m-2]
-          KE_term = 0.25*GV%H_to_RZ*( (((freq2 + f2_h(i,j))*I_freq2*I_Kmag2)*US%L_to_Z**2*CS%int_U2(i,j,m)) + &
+          KE_term = 0.25*GV%H_to_RZ*( (((freq2 + f2_h(i,j))*CS%I_freq2(fr)*I_Kmag2)*US%L_to_Z**2*CS%int_U2(i,j,m)) + &
                                    CS%int_w2(i,j,m) )
-          PE_term = 0.25*GV%H_to_RZ*( CS%int_N2w2(i,j,m) * I_freq2 )
+          PE_term = 0.25*GV%H_to_RZ*( CS%int_N2w2(i,j,m) * CS%I_freq2(fr) )
 
           if (KE_term + PE_term > 0.0) then
             W0_sq = GV%H_to_RZ * tot_En_mode(i,j,fr,m) / (KE_term + PE_term)
-            U_mag = sqrt(W0_sq * ((freq2 + f2_h(i,j)) * I_freq2) * (0.5*I_Kmag2))
+            U_mag = sqrt(W0_sq * ((freq2 + f2_h(i,j)) * CS%I_freq2(fr)) * (0.5*I_Kmag2))
             ! scaled maximum tidal velocity
             Umax(i,j,fr,m) = U_mag * abs(CS%u_struct_max(i,j,m))
             ! scaled bottom tidal velocity
@@ -3684,6 +3679,7 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
 
   ! Allocate and populate frequency array (each a multiple of first for now)
   allocate(CS%frequency(num_freq))
+  allocate(CS%I_freq2(num_freq))
 
 
   call get_param(param_file, mdl, "DEBUG", CS%debug, &
@@ -3698,6 +3694,8 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
     period = US%s_to_T*extract_real(periods, " ,", fr, 0.)
     if (period == 0.) call MOM_error(FATAL, "MOM_internal_tides: invalid tidal period")
     CS%frequency(fr) = 8.0*atan(1.0)/period
+    if (CS%frequency(fr) == 0.) call MOM_error(FATAL, "MOM_internal_tides: invalid tidal frquency")
+    CS%I_freq2(fr) = 1.0 / (CS%frequency(fr)**2)
   enddo
 
   ! Read all relevant parameters and write them to the model log.
