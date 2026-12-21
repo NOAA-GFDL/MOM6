@@ -309,7 +309,7 @@ subroutine vertFPmix(ui, vi, uold, vold, hbl_h, h, forces, dt, lpost, Cemp_NL, G
       if ( (G%mask2dCv(i,J) > 0.5) ) then
         ! h to v-pts
         tmp_v  = max( 1.0 ,(G%mask2dT(i,j) + G%mask2dT(i,j+1)))
-        hbl_v(i,J) = (G%mask2dT(i,j) * hbl_h(i,J) + G%mask2dT(i,j+1) * hbl_h(i,j+1)) / tmp_v
+        hbl_v(i,J) = (G%mask2dT(i,j) * hbl_h(i,j) + G%mask2dT(i,j+1) * hbl_h(i,j+1)) / tmp_v
         depth = 0.
         Gat1  = 0.
         do k=1, nz
@@ -591,20 +591,25 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
                            ! is applied with direct_stress [H ~> m or kg m-2].
   real :: I_Hmix           ! The inverse of Hmix [H-1 ~> m-1 or m2 kg-1].
   real :: Idt              ! The inverse of the time step [T-1 ~> s-1].
-  real :: dt_Rho0          ! The time step divided by the mean density [T H Z-1 R-1 ~> s m3 kg-1 or s].
+  real :: dt_Rho0          ! The timestep divided by the mean density in Boussinesq mode, or just
+                           ! the timestep times rescaling factors in non-Boussinesq mode
+                           ! [T H Z-1 R-1 ~> s m3 kg-1 or s].
   real :: h_neglect        ! A thickness that is so small it is usually lost
                            ! in roundoff and can be neglected [H ~> m or kg m-2].
 
-  real :: stress           !   The surface stress times the time step, divided
-                           ! by the density [H L T-1 ~> m2 s-1 or kg m-1 s-1].
+  real :: stress           ! The surface stress times the timestep, and in Boussinesq mode divided
+                           ! by the reference density [H L T-1 ~> m2 s-1 or kg m-1 s-1].
   real :: accel_underflow  ! An acceleration magnitude that is so small that values that are less
                            ! than this are diagnosed as 0 [L T-2 ~> m s-2].
   real :: zDS, h_a         ! Temporary thickness variables used with direct_stress [H ~> m or kg m-2]
   real :: hfr              ! Temporary ratio of thicknesses used with direct_stress [nondim]
   real :: stress_mask      ! The mask that is applied to the surface wind stress [nondim]
-  real :: surface_stress(SZIB_(G), SZJB_(G))
-    ! The same as stress, unless the wind stress is applied as a body force
-    ! [H L T-1 ~> m2 s-1 or kg m-1 s-1].
+  real :: stress_x(SZIB_(G),SZJ_(G))
+    ! The zonal surface stress that is applied within the tridiagonal solver times the timestep
+    ! and in Boussinesq mode divided by the reference density [H L T-1 ~> m2 s-1 or kg m-1 s-1]
+  real :: stress_y(SZI_(G),SZJB_(G))
+    ! The meridional surface stress that is applied within the tridiagonal solver times the timestep
+    ! and in Boussinesq mode divided by the reference density [H L T-1 ~> m2 s-1 or kg m-1 s-1]
   real, allocatable, dimension(:,:,:) :: KE_term ! A term in the kinetic energy budget
                                                  ! [H L2 T-3 ~> m3 s-3 or W m-2]
   real, allocatable, dimension(:,:,:) :: KE_u ! The area integral of a KE term in a layer at u-points
@@ -694,7 +699,7 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   ! the wind stress is applied as a stress boundary condition.
   if (CS%direct_stress) then
     do j=G%jsc,G%jec ; do I=Isq,Ieq
-      surface_stress(I,j) = 0.0
+      stress_x(I,j) = 0.0
       stress_mask = G%OBCmaskCu(I,j) ; if (CS%OBC_stress_bug) stress_mask = G%mask2dCu(I,j)
       if (stress_mask > 0.) then
         zDS = 0.0
@@ -703,18 +708,18 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
           h_a = 0.5 * (h(i,j,k) + h(i+1,j,k)) + h_neglect
           hfr = 1.0 ; if ((zDS+h_a) > Hmix) hfr = (Hmix - zDS) / h_a
           u(I,j,k) = u(I,j,k) + I_Hmix * hfr * stress
-          if (associated(ADp%du_dt_str)) ADp%du_dt_str(i,J,k) = (I_Hmix * hfr * stress) * Idt
+          if (associated(ADp%du_dt_str)) ADp%du_dt_str(I,j,k) = (I_Hmix * hfr * stress) * Idt
           zDS = zDS + h_a ; if (zDS >= Hmix) exit
         enddo
       endif
     enddo ; enddo
   elseif (CS%OBC_stress_bug) then
     do j=G%jsc,G%jec ; do I=Isq,Ieq
-      surface_stress(I,j) = dt_Rho0 * (G%mask2dCu(I,j)*forces%taux(I,j))
+      stress_x(I,j) = dt_Rho0 * (G%mask2dCu(I,j)*forces%taux(I,j))
     enddo ; enddo
   else
     do j=G%jsc,G%jec ; do I=Isq,Ieq
-      surface_stress(I,j) = dt_Rho0 * (G%OBCmaskCu(I,j)*forces%taux(I,j))
+      stress_x(I,j) = dt_Rho0 * (G%OBCmaskCu(I,j)*forces%taux(I,j))
     enddo ; enddo
   endif
 
@@ -751,10 +756,10 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     b_denom_1 = CS%h_u(I,j,1) + dt * (Ray + CS%a_u(I,j,1))
     b1 = 1. / (b_denom_1 + dt * CS%a_u(I,j,2))
     d1 = b_denom_1 * b1
-    u(I,j,1) = b1 * (CS%h_u(I,j,1) * u(I,j,1) + surface_stress(I,j))
+    u(I,j,1) = b1 * (CS%h_u(I,j,1) * u(I,j,1) + stress_x(I,j))
 
     if (associated(ADp%du_dt_str)) then
-      ADp%du_dt_str(I,j,1) = b1 * (CS%h_u(I,j,1) * ADp%du_dt_str(I,j,1) + surface_stress(I,j) * Idt)
+      ADp%du_dt_str(I,j,1) = b1 * (CS%h_u(I,j,1) * ADp%du_dt_str(I,j,1) + stress_x(I,j) * Idt)
     endif
 
     do k=2,nz
@@ -921,13 +926,13 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
   ! the wind stress is applied as a stress boundary condition.
   if (CS%direct_stress) then
     do J=Jsq,Jeq ; do i=is,ie
-      surface_stress(i,J) = 0.0
+      stress_y(i,J) = 0.0
       stress_mask = G%OBCmaskCv(i,J) ; if (CS%OBC_stress_bug) stress_mask = G%mask2dCv(i,J)
       if (stress_mask > 0.) then
         zDS = 0.0
         stress = dt_Rho0 * forces%tauy(i,J)
         do k=1,nz
-          h_a = 0.5 * (h(i,J,k) + h(i,J+1,k)) + h_neglect
+          h_a = 0.5 * (h(i,j,k) + h(i,j+1,k)) + h_neglect
           hfr = 1.0 ; if ((zDS+h_a) > Hmix) hfr = (Hmix - zDS) / h_a
           v(i,J,k) = v(i,J,k) + I_Hmix * hfr * stress
           if (associated(ADp%dv_dt_str)) ADp%dv_dt_str(i,J,k) = (I_Hmix * hfr * stress) * Idt
@@ -937,11 +942,11 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     enddo ; enddo
   elseif (CS%OBC_stress_bug) then
     do J=Jsq,Jeq ; do i=is,ie
-      surface_stress(i,J) = dt_Rho0 * (G%mask2dCv(i,J) * forces%tauy(i,J))
+      stress_y(i,J) = dt_Rho0 * (G%mask2dCv(i,J) * forces%tauy(i,J))
     enddo ; enddo
   else
     do J=Jsq,Jeq ; do i=is,ie
-      surface_stress(i,J) = dt_Rho0 * (G%OBCmaskCv(i,J) * forces%tauy(i,J))
+      stress_y(i,J) = dt_Rho0 * (G%OBCmaskCv(i,J) * forces%tauy(i,J))
     enddo ; enddo
   endif
 
@@ -952,10 +957,10 @@ subroutine vertvisc(u, v, h, forces, visc, dt, OBC, ADp, CDp, G, GV, US, CS, &
     b_denom_1 = CS%h_v(i,J,1) + dt * (Ray + CS%a_v(i,J,1))
     b1 = 1.0 / (b_denom_1 + dt*CS%a_v(i,J,2))
     d1 = b_denom_1 * b1
-    v(i,J,1) = b1 * (CS%h_v(i,J,1) * v(i,J,1) + surface_stress(i,J))
+    v(i,J,1) = b1 * (CS%h_v(i,J,1) * v(i,J,1) + stress_y(i,J))
 
     if (associated(ADp%dv_dt_str)) then
-      ADp%dv_dt_str(i,J,1) = b1 * (CS%h_v(i,J,1) * ADp%dv_dt_str(i,J,1) + surface_stress(i,J) * Idt)
+      ADp%dv_dt_str(i,J,1) = b1 * (CS%h_v(i,J,1) * ADp%dv_dt_str(i,J,1) + stress_y(i,J) * Idt)
     endif
 
     do k=2,nz
@@ -2589,10 +2594,13 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
   ! Local variables
   real :: CFL              ! The local CFL number [nondim]
   real :: H_report         ! A thickness below which not to report truncations [H ~> m or kg m-2]
-  real :: vel_report(SZIB_(G),SZJB_(G))   ! The velocity to report [L T-1 ~> m s-1]
+  real :: u_report(SZIB_(G),SZJ_(G))   ! The u-velocity to report [L T-1 ~> m s-1]
+  real :: v_report(SZI_(G),SZJB_(G))   ! The v-velocity to report [L T-1 ~> m s-1]
   real :: u_old(SZIB_(G),SZJ_(G),SZK_(GV)) ! The previous u-velocity [L T-1 ~> m s-1]
   real :: v_old(SZI_(G),SZJB_(G),SZK_(GV)) ! The previous v-velocity [L T-1 ~> m s-1]
-  logical :: trunc_any, dowrite(SZIB_(G),SZJB_(G))
+  logical :: trunc_any
+  logical :: write_u(SZIB_(G),SZJ_(G))  ! True where there are truncated u-velocities to be reported
+  logical :: write_v(SZI_(G),SZJB_(G))  ! True where there are truncated v-velocities to be reported
   logical :: do_any_write
   integer :: i, j, k, is, ie, js, je, Isq, Ieq, Jsq, Jeq, nz
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
@@ -2605,8 +2613,8 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
     trunc_any = .false.
 
     do j=js,je ; do I=Isq,Ieq
-      dowrite(I,j) = .false.
-      vel_report(I,j) = 3.0e8 * US%m_s_to_L_T
+      write_u(I,j) = .false.
+      u_report(I,j) = 3.0e8 * US%m_s_to_L_T
     enddo ; enddo
 
     do k=1,nz ; do j=js,je ; do I=Isq,Ieq
@@ -2618,13 +2626,13 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
       endif
       if (CFL > CS%CFL_trunc) trunc_any = .true.
       if (CFL > CS%CFL_report) then
-        dowrite(I,j) = .true.
+        write_u(I,j) = .true.
         do_any_write = .true.
-        vel_report(I,j) = min(vel_report(I,j), abs(u(I,j,k)))
+        u_report(I,j) = min(u_report(I,j), abs(u(I,j,k)))
       endif
     enddo ; enddo ; enddo
 
-    do j=js,je ; do I=Isq,Ieq ; if (dowrite(I,j)) then
+    do j=js,je ; do I=Isq,Ieq ; if (write_u(I,j)) then
       u_old(I,j,:) = u(I,j,:)
     endif ; enddo ; enddo
 
@@ -2643,10 +2651,10 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
     endif
 
     if (do_any_write) then
-      do j=js,je ; do I=Isq,Ieq ; if (dowrite(I,j)) then
+      do j=js,je ; do I=Isq,Ieq ; if (write_u(I,j)) then
         ! Call a diagnostic reporting subroutines are called if unphysically large values are found.
         call write_u_accel(I, j, u_old, h, ADp, CDp, dt, G, GV, US, CS%PointAccel_CSp, &
-                           vel_report(I,j), forces%taux(I,j), a=CS%a_u, hv=CS%h_u)
+                           u_report(I,j), forces%taux(I,j), a=CS%a_u, hv=CS%h_u)
       endif ; enddo ; enddo
     endif
   else  ! Do not report accelerations leading to large velocities.
@@ -2670,8 +2678,8 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
 
 
     do J=Jsq,Jeq ; do i=is,ie
-      dowrite(i,J) = .false.
-      vel_report(i,J) = 3.0e8 * US%m_s_to_L_T
+      write_v(i,J) = .false.
+      v_report(i,J) = 3.0e8 * US%m_s_to_L_T
     enddo ; enddo
 
     do k=1,nz ; do J=Jsq,Jeq ; do i=is,ie
@@ -2683,13 +2691,13 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
       endif
       if (CFL > CS%CFL_trunc) trunc_any = .true.
       if (CFL > CS%CFL_report) then
-        dowrite(i,J) = .true.
+        write_v(i,J) = .true.
         do_any_write = .true.
-        vel_report(i,J) = min(vel_report(i,J), abs(v(i,J,k)))
+        v_report(i,J) = min(v_report(i,J), abs(v(i,J,k)))
       endif
     enddo ; enddo ; enddo
 
-    do J=Jsq,Jeq ; do i=is,ie ; if (dowrite(i,J)) then
+    do J=Jsq,Jeq ; do i=is,ie ; if (write_v(i,J)) then
       v_old(i,J,:) = v(i,J,:)
     endif ; enddo ; enddo
 
@@ -2708,10 +2716,10 @@ subroutine vertvisc_limit_vel(u, v, h, ADp, CDp, forces, visc, dt, G, GV, US, CS
     endif
 
     if (do_any_write) then
-      do J=Jsq,Jeq ; do i=is,ie ; if (dowrite(i,J)) then
+      do J=Jsq,Jeq ; do i=is,ie ; if (write_v(i,J)) then
         ! Call a diagnostic reporting subroutines are called if unphysically large values are found.
         call write_v_accel(i, J, v_old, h, ADp, CDp, dt, G, GV, US, CS%PointAccel_CSp, &
-                           vel_report(i,J), forces%tauy(i,J), a=CS%a_v, hv=CS%h_v)
+                           v_report(i,J), forces%tauy(i,J), a=CS%a_v, hv=CS%h_v)
       endif ; enddo ; enddo
     endif
   else  ! Do not report accelerations leading to large velocities.
