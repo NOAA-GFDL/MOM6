@@ -1424,6 +1424,8 @@ subroutine itidal_lowmode_loss(G, GV, US, CS, Nb, Rho_bot, Ub, En, TKE_loss_fixe
   integer :: j, i, m, fr, a, is, ie, js, je, halo
   real    :: En_tot          ! energy for a given mode, frequency
                              ! and point summed over angles [H Z2 T-2 ~> m3 s-2 or J m-2]
+  real    :: I_En_tot        ! inverse of energy for a given mode, frequency
+                             ! and point summed over angles [H-1 Z-2 T2 ~> m-3 s2 or J-1 m2]
   real    :: TKE_loss_tot    ! dissipation for a given mode, frequency
                              ! and point summed over angles [H Z2 T-3 ~> m3 s-3 or W m-2]
   real    :: frac_per_sector ! fraction of energy in each wedge [nondim]
@@ -1474,8 +1476,9 @@ subroutine itidal_lowmode_loss(G, GV, US, CS, Nb, Rho_bot, Ub, En, TKE_loss_fixe
     ! Update energy remaining (this is a pseudo implicit calc)
     ! (E(t+1)-E(t))/dt = -TKE_loss(E(t+1)/E(t)), which goes to zero as E(t+1) goes to zero
     if (En_tot > 0.0) then
+      I_En_tot = 1.0 / En_tot
       do a=1,CS%nAngle
-        frac_per_sector = En(i,j,a,fr,m)/En_tot
+        frac_per_sector = En(i,j,a,fr,m) * I_En_tot
         TKE_loss(i,j,a,fr,m) = frac_per_sector*TKE_loss_tot           ! [H Z2 T-3 ~> m3 s-3 or W m-2]
         loss_rate = TKE_loss(i,j,a,fr,m) / (En(i,j,a,fr,m) + En_negl) ! [T-1 ~> s-1]
         En_b = En(i,j,a,fr,m)
@@ -1575,12 +1578,15 @@ subroutine get_lowmode_diffusivity(G, GV, h, tv, US, h_bot, k_bot, j, N2_lay, N2
   ! local variables
   real :: TKE_loss          ! temp variable to pass value of internal tides TKE loss [H Z2 T-3 ~> m3 s-3 or W m-2]
   real :: renorm_N          ! renormalization for N profile [H T-1 ~> m s-1 or kg m-2 s-1]
+  real :: I_renorm_N        ! inverse of renormalization for N profile [H-1 T ~> m-1 s or kg-1 m2 s]
   real :: renorm_N2         ! renormalization for N2 profile [H T-2 ~> m s-2 or kg m-2 s-2]
+  real :: I_renorm_N2       ! inverse of renormalization for N2 profile [H-1 T2 ~> m-1 s2 or kg-1 m2 s2]
   real :: tmp_StLau         ! tmp var for renormalization for StLaurent profile [nondim]
   real :: tmp_StLau_slope   ! tmp var for renormalization for StLaurent profile [nondim]
   real :: renorm_StLau      ! renormalization for StLaurent profile [nondim]
   real :: renorm_StLau_slope! renormalization for StLaurent profile [nondim]
   real :: htot              ! total depth of water column [H ~> m or kg m-2]
+  real :: I_htot            ! inverse of total depth of water column [H-1 ~> m-1 or kg-1 m2]
   real :: htmp              ! local value of thickness in layers [H ~> m or kg m-2]
   real :: h_d               ! expomential decay length scale [H ~> m or kg m-2]
   real :: h_s               ! expomential decay length scale on the slope [H ~> m or kg m-2]
@@ -1628,8 +1634,8 @@ subroutine get_lowmode_diffusivity(G, GV, h, tv, US, h_bot, k_bot, j, N2_lay, N2
 
   h_d = CS%Int_tide_decay_scale
   h_s = CS%Int_tide_decay_scale_slope
-  I_h_d = 1 / h_d
-  I_h_s = 1 / h_s
+  I_h_d = 1.0 / h_d
+  I_h_s = 1.0 / h_s
 
   hmin = 1.0e-6*GV%m_to_H
   threshold_renorm_N2 = 1.0e-13 * GV%m_to_H * US%T_to_s**2
@@ -1678,6 +1684,24 @@ subroutine get_lowmode_diffusivity(G, GV, h, tv, US, h_bot, k_bot, j, N2_lay, N2
       htot = htot + h(i,j,k)
     enddo
 
+    if (renorm_N > 0.) then
+      I_renorm_N = 1.0 / renorm_N
+    else
+      I_renorm_N = 0.
+    endif
+
+    if (renorm_N2 > 0.) then
+      I_renorm_N2 = 1.0 / renorm_N2
+    else
+      I_renorm_N2 = 0.
+    endif
+
+    if (htot > 0.) then
+      I_htot = 1.0 / htot
+    else
+      I_htot = 0.
+    endif
+
     profile_N2(:) = 0.0
     profile_N(:) = 0.0
     profile_BBL(:) = 0.0
@@ -1706,16 +1730,16 @@ subroutine get_lowmode_diffusivity(G, GV, h, tv, US, h_bot, k_bot, j, N2_lay, N2
       if (G%mask2dT(i,j) > 0.0) then
         ! N - profile
         if (renorm_N > threshold_renorm_N) then
-           profile_N(k) = sqrt(max(N2_lay(i,k), 0.)) / renorm_N
+           profile_N(k) = sqrt(max(N2_lay(i,k), 0.)) * I_renorm_N
         else
-           profile_N(k) = 1 / htot
+           profile_N(k) = 1 * I_htot
         endif
 
         ! N2 - profile
         if (renorm_N2 > threshold_renorm_N2) then
-           profile_N2(k) = max(N2_lay(i,k), 0.) / renorm_N2
+           profile_N2(k) = max(N2_lay(i,k), 0.) * I_renorm_N2
         else
-           profile_N2(k) = 1 / htot
+           profile_N2(k) = 1 * I_htot
         endif
 
         ! slope intensified (St Laurent GRL 2002) - profile
