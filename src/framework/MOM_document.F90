@@ -619,30 +619,26 @@ function time_string(time)
 
 end function time_string
 
-!> This function returns a string with a real formatted like '(G)'
+!> This function returns a string with a real formatted like '(G)', using the
+!! shortest of the formats it tries that reads back as exactly the same value, so that a
+!! logged value (e.g. in MOM_parameter_doc.all) reproduces the value that was used.
 function real_string(val)
   real, intent(in)  :: val !< The value being written into a string in arbitrary units [arbitrary]
   character(len=32) :: real_string
 ! This function returns a string with a real formatted like '(G)'
   integer :: len, ind
+  integer :: ndec ! The number of digits after the decimal point
+  character(len=10) :: fmt ! The format used to write val in fixed-point notation
 
   if ((abs(val) < 1.0e4) .and. (abs(val) >= 1.0e-3)) then
-    write(real_string, '(F30.11)') val
-    if (.not.testFormattedFloatIsReal(real_string, val)) then
-      write(real_string, '(F30.12)') val
-      if (.not.testFormattedFloatIsReal(real_string, val)) then
-        write(real_string, '(F30.13)') val
-        if (.not.testFormattedFloatIsReal(real_string, val)) then
-          write(real_string, '(F30.14)') val
-          if (.not.testFormattedFloatIsReal(real_string, val)) then
-            write(real_string, '(F30.15)') val
-            if (.not.testFormattedFloatIsReal(real_string, val)) then
-              write(real_string, '(F30.16)') val
-            endif
-          endif
-        endif
-      endif
-    endif
+    ! Add digits until the string reproduces val.  With 19 digits after the decimal point
+    ! there are at least 17 significant digits for abs(val) >= 1e-3, which is always enough
+    ! to recover a 64-bit real exactly.
+    do ndec=11,19
+      write(fmt, '("(F30.",I2,")")') ndec
+      write(real_string, fmt) val
+      if (testFormattedFloatIsReal(real_string, val)) exit
+    enddo
     do
       len = len_trim(real_string)
       if ((len<2) .or. (real_string(len-1:len) == ".0") .or. &
@@ -667,6 +663,15 @@ function real_string(val)
             real_string = real_string(1:ind-1)//"E"//real_string(ind:)
         endif
       endif
+      if (.not.testFormattedFloatIsReal(real_string, val)) then
+        ! 17 significant digits are always enough to recover a 64-bit real exactly.
+        write(real_string(1:32), '(ES26.16E4)') val
+        if (scan(real_string, "eE") == 0) then  ! Fix a bug with a missing E in PGI formatting
+          ind = scan(real_string, "-+", back=.true.)
+          if (ind > index(real_string, ".") ) &  ! Avoid changing a leading sign.
+            real_string = real_string(1:ind-1)//"E"//real_string(ind:)
+        endif
+      endif
       ! Remove a leading 0 from the exponent, if it is there.
       ind = max(index(real_string, "E+0"), index(real_string, "E-0"))
       if (ind > 0) real_string = real_string(1:ind+1)//real_string(ind+3:)
@@ -674,6 +679,9 @@ function real_string(val)
       write(real_string(1:32), '(ES23.14)') val
       if (.not.testFormattedFloatIsReal(real_string, val)) &
         write(real_string(1:32), '(ES23.15)') val
+      ! 17 significant digits are always enough to recover a 64-bit real exactly.
+      if (.not.testFormattedFloatIsReal(real_string, val)) &
+        write(real_string(1:32), '(ES24.16)') val
     endif
     do  ! Remove extra trailing 0s before the exponent.
       ind = index(real_string, "0E")
