@@ -3593,13 +3593,16 @@ subroutine initialize_int_tide_energy_from_file(G, GV, US, param_file, CS, just_
   ! Local variables
   character(len=40)  :: mdl = "initialize_int_tide_energy_from_file" ! This subroutine's name.
   character(len=200) :: filename, energy_file, inputdir ! Strings for file and directory paths.
-  character(len=64)  :: energy_var(5) ! Variable names for modes 1..5 in the input file.
+  character(len=64), allocatable :: energy_var(:) ! Variable names for each mode in the input file.
+  character(len=32)  :: param_name   ! Run-time parameter name for a mode's IC variable.
+  character(len=32)  :: default_var  ! Default variable name for a mode in the input file.
+  character(len=16)  :: mode_str     ! Vertical mode index formatted as a string.
   real :: HZ2_T2_to_MKS ! Conversion factor from internal energy density units to file units
                         ! [m3 s-2 T2 H-1 Z-2 ~> 1] or [J m-2 T2 H-1 Z-2 ~> 1].
   real :: MKS_to_HZ2_T2 ! Conversion factor from file energy density units to internal units
                         ! [H Z2 T-2 m-3 s2 ~> 1] or [H Z2 T-2 J-1 m2 ~> 1].
   logical :: debug      ! If true, write debugging checksums.
-  integer :: is, ie, js, je
+  integer :: is, ie, js, je, m
 
   if (.not.associated(CS)) call MOM_error(FATAL, &
       "initialize_int_tide_energy_from_file: called with an unassociated control structure.")
@@ -3621,41 +3624,24 @@ subroutine initialize_int_tide_energy_from_file(G, GV, US, param_file, CS, just_
   endif
   if (.not.just_read) call log_param(param_file, mdl, "INPUTDIR/INTERNAL_TIDE_ENERGY_FILE", filename)
 
+  allocate(energy_var(CS%nMode))
   energy_var(:) = ""
-  if (CS%nMode >= 1) then
-    call get_param(param_file, mdl, "IW_ENERGY_MODE1_IC_VAR", energy_var(1), &
-                   "The initial condition variable for mode 1 internal wave energy density "//&
-                   "in INTERNAL_TIDE_ENERGY_FILE.", default="IW_energy_mode1", &
-                   do_not_log=just_read)
-  endif
-  if (CS%nMode >= 2) then
-    call get_param(param_file, mdl, "IW_ENERGY_MODE2_IC_VAR", energy_var(2), &
-                   "The initial condition variable for mode 2 internal wave energy density "//&
-                   "in INTERNAL_TIDE_ENERGY_FILE.", default="IW_energy_mode2", &
-                   do_not_log=just_read)
-  endif
-  if (CS%nMode >= 3) then
-    call get_param(param_file, mdl, "IW_ENERGY_MODE3_IC_VAR", energy_var(3), &
-                   "The initial condition variable for mode 3 internal wave energy density "//&
-                   "in INTERNAL_TIDE_ENERGY_FILE.", default="IW_energy_mode3", &
-                   do_not_log=just_read)
-  endif
-  if (CS%nMode >= 4) then
-    call get_param(param_file, mdl, "IW_ENERGY_MODE4_IC_VAR", energy_var(4), &
-                   "The initial condition variable for mode 4 internal wave energy density "//&
-                   "in INTERNAL_TIDE_ENERGY_FILE.", default="IW_energy_mode4", &
-                   do_not_log=just_read)
-  endif
-  if (CS%nMode >= 5) then
-    call get_param(param_file, mdl, "IW_ENERGY_MODE5_IC_VAR", energy_var(5), &
-                   "The initial condition variable for mode 5 internal wave energy density "//&
-                   "in INTERNAL_TIDE_ENERGY_FILE.", default="IW_energy_mode5", &
-                   do_not_log=just_read)
-  endif
+  do m=1,CS%nMode
+    write(mode_str, '(I0)') m
+    param_name = "IW_ENERGY_MODE"//trim(mode_str)//"_IC_VAR"
+    default_var = "IW_energy_mode"//trim(mode_str)
+    call get_param(param_file, mdl, trim(param_name), energy_var(m), &
+                   "The initial condition variable for mode "//trim(mode_str)//&
+                   " internal wave energy density in INTERNAL_TIDE_ENERGY_FILE.", &
+                   default=trim(default_var), do_not_log=just_read)
+  enddo
 
   call get_param(param_file, mdl, "DEBUG", debug, default=.false., do_not_log=.true.)
 
-  if (just_read) return ! All run-time parameters have been read, so return.
+  if (just_read) then
+    deallocate(energy_var)
+    return ! All run-time parameters have been read, so return.
+  endif
 
   if (.not.file_exists(filename, G%Domain)) call MOM_error(FATAL, &
       "initialize_int_tide_energy_from_file: Unable to open "//trim(filename))
@@ -3670,6 +3656,7 @@ subroutine initialize_int_tide_energy_from_file(G, GV, US, param_file, CS, just_
   if (CS%nMode >= 4) call read_mode_energy(CS%En_restart_mode4, 4, energy_var(4))
   if (CS%nMode >= 5) call read_mode_energy(CS%En_restart_mode5, 5, energy_var(5))
 
+  deallocate(energy_var)
   call do_group_pass(CS%pass_En, G%Domain)
 
   call callTree_leave(trim(mdl)//"()")

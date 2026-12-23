@@ -347,23 +347,8 @@ logical function send_data_infra_3d(diag_field_id, field, is_in, ie_in, js_in, j
   character(len=*),          optional, intent(out) :: err_msg !< A log indicating the status of the post upon
                                                            !! returning to the calling routine
 
-  if (present(rmask) .and. present(weight)) then
-    send_data_infra_3d = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                       ks_in=ks_in, mask=mask, rmask=rmask, ie_in=ie_in, je_in=je_in, &
-                                       ke_in=ke_in, weight=weight, err_msg=err_msg)
-  elseif (present(rmask)) then
-    send_data_infra_3d = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                       ks_in=ks_in, mask=mask, rmask=rmask, ie_in=ie_in, je_in=je_in, &
-                                       ke_in=ke_in, err_msg=err_msg)
-  elseif (present(weight)) then
-    send_data_infra_3d = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                       ks_in=ks_in, mask=mask, ie_in=ie_in, je_in=je_in, &
-                                       ke_in=ke_in, weight=weight, err_msg=err_msg)
-  else
-    send_data_infra_3d = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                       ks_in=ks_in, mask=mask, ie_in=ie_in, je_in=je_in, &
-                                       ke_in=ke_in, err_msg=err_msg)
-  endif
+  send_data_infra_3d = send_data_fms(diag_field_id, field, time, is_in, js_in, ks_in, mask, &
+                               rmask, ie_in, je_in, ke_in, weight, err_msg)
 
 end function send_data_infra_3d
 
@@ -387,22 +372,8 @@ logical function send_data_infra_2d_r8(diag_field_id, field, is_in, ie_in, js_in
   character(len=*),        optional, intent(out) :: err_msg !< A log indicating the status of the post upon
                                                          !! returning to the calling routine
 
-  if (present(rmask) .and. present(weight)) then
-    send_data_infra_2d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          mask=mask, rmask=rmask, ie_in=ie_in, je_in=je_in, &
-                                          weight=weight, err_msg=err_msg)
-  elseif (present(rmask)) then
-    send_data_infra_2d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          mask=mask, rmask=rmask, ie_in=ie_in, je_in=je_in, &
-                                          err_msg=err_msg)
-  elseif (present(weight)) then
-    send_data_infra_2d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          mask=mask, ie_in=ie_in, je_in=je_in, &
-                                          weight=weight, err_msg=err_msg)
-  else
-    send_data_infra_2d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          mask=mask, ie_in=ie_in, je_in=je_in, err_msg=err_msg)
-  endif
+  send_data_infra_2d_r8 = send_data_fms(diag_field_id, field, time, is_in, js_in, mask, &
+                                   rmask, ie_in, je_in, weight, err_msg)
 
 end function send_data_infra_2d_r8
 
@@ -426,23 +397,8 @@ logical function send_data_infra_3d_r8(diag_field_id, field, is_in, ie_in, js_in
   character(len=*),          optional, intent(out) :: err_msg !< A log indicating the status of the post upon
                                                            !! returning to the calling routine
 
-  if (present(rmask) .and. present(weight)) then
-    send_data_infra_3d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          ks_in=ks_in, mask=mask, rmask=rmask, ie_in=ie_in, je_in=je_in, &
-                                          ke_in=ke_in, weight=weight, err_msg=err_msg)
-  elseif (present(rmask)) then
-    send_data_infra_3d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          ks_in=ks_in, mask=mask, rmask=rmask, ie_in=ie_in, je_in=je_in, &
-                                          ke_in=ke_in, err_msg=err_msg)
-  elseif (present(weight)) then
-    send_data_infra_3d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          ks_in=ks_in, mask=mask, ie_in=ie_in, je_in=je_in, &
-                                          ke_in=ke_in, weight=weight, err_msg=err_msg)
-  else
-    send_data_infra_3d_r8 = send_data_fms(diag_field_id, field, time=time, is_in=is_in, js_in=js_in, &
-                                          ks_in=ks_in, mask=mask, ie_in=ie_in, je_in=je_in, &
-                                          ke_in=ke_in, err_msg=err_msg)
-  endif
+  send_data_infra_3d_r8 = send_data_fms(diag_field_id, field, time, is_in, js_in, ks_in, mask, rmask, &
+                                ie_in, je_in, ke_in, weight, err_msg)
 
 end function send_data_infra_3d_r8
 #endif
