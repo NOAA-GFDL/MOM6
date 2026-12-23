@@ -1580,469 +1580,471 @@ subroutine get_lowmode_diffusivity(G, GV, h, tv, US, h_bot, k_bot, j, N2_lay, N2
                                                                       !! [H-1 ~> m-1 or m2 kg-1]
 
   ! local variables
-  real :: TKE_loss          ! temp variable to pass value of internal tides TKE loss [H Z2 T-3 ~> m3 s-3 or W m-2]
-  real :: renorm_N          ! renormalization for N profile [H T-1 ~> m s-1 or kg m-2 s-1]
-  real :: I_renorm_N        ! inverse of renormalization for N profile [H-1 T ~> m-1 s or kg-1 m2 s]
-  real :: renorm_N2         ! renormalization for N2 profile [H T-2 ~> m s-2 or kg m-2 s-2]
-  real :: I_renorm_N2       ! inverse of renormalization for N2 profile [H-1 T2 ~> m-1 s2 or kg-1 m2 s2]
-  real :: tmp_StLau         ! tmp var for renormalization for StLaurent profile [nondim]
-  real :: tmp_StLau_slope   ! tmp var for renormalization for StLaurent profile [nondim]
-  real :: renorm_StLau      ! renormalization for StLaurent profile [nondim]
-  real :: renorm_StLau_slope! renormalization for StLaurent profile [nondim]
-  real :: htot              ! total depth of water column [H ~> m or kg m-2]
-  real :: I_htot            ! inverse of total depth of water column [H-1 ~> m-1 or kg-1 m2]
-  real :: htmp              ! local value of thickness in layers [H ~> m or kg m-2]
-  real :: h_d               ! expomential decay length scale [H ~> m or kg m-2]
-  real :: h_s               ! expomential decay length scale on the slope [H ~> m or kg m-2]
-  real :: I_h_d             ! inverse of expomential decay length scale [H-1 ~> m-1 or m2 kg-1]
-  real :: I_h_s             ! inverse of expomential decay length scale on the slope [H-1 ~> m-1 or m2 kg-1]
-  real :: TKE_to_Kd_lim     ! limited version of TKE_to_Kd [T2 Z-1 ~> s2 m-1]
+  real, parameter :: max_exp_arg = 200.0 ! Maximum decay exponent argument to prevent underflow [nondim]
 
-  ! vertical profiles have units Z-1 for conversion to Kd to be dim correct (see eq 2 of St Laurent GRL 2002)
-  real, dimension(SZK_(GV)) :: profile_N               ! vertical profile varying with N [H-1 ~> m-1 or m2 kg-1]
-  real, dimension(SZK_(GV)) :: profile_N2              ! vertical profile varying with N2 [H-1 ~> m-1 or m2 kg-1]
-  real, dimension(SZK_(GV)) :: profile_StLaurent       ! vertical profile according to St Laurent 2002
+  real :: renorm_N          ! Renormalization for N profile [H T-1 ~> m s-1 or kg m-2 s-1]
+  real :: I_renorm_N        ! Inverse of renormalization for N profile [H-1 T ~> m-1 s or kg-1 m2 s]
+  real :: renorm_N2         ! Renormalization for N2 profile [H T-2 ~> m s-2 or kg m-2 s-2]
+  real :: I_renorm_N2       ! Inverse of renormalization for N2 profile [H-1 T2 ~> m-1 s2 or kg-1 m2 s2]
+  real :: renorm_StLau      ! Discrete integral for St Laurent profile [H ~> m or kg m-2]
+  real :: I_renorm_StLau    ! Inverse of discrete integral for St Laurent profile [H-1 ~> m-1 or m2 kg-1]
+  real :: htot              ! Total thickness of water column [H ~> m or kg m-2]
+  real :: I_htot            ! Inverse of total thickness of water column [H-1 ~> m-1 or m2 kg-1]
+  real :: z_bot             ! Height above seafloor [H ~> m or kg m-2]
+  real :: exp_arg           ! Nondimensional exponential decay argument [nondim]
+  real :: I_h_d             ! Inverse of exponential decay length scale [H-1 ~> m-1 or m2 kg-1]
+  real :: I_h_s             ! Inverse of exponential decay length scale on slopes [H-1 ~> m-1 or m2 kg-1]
+  real :: N2_pos            ! Non-negative layer squared buoyancy frequency [T-2 ~> s-2]
+  real :: h_rmn             ! Remaining bottom boundary layer thickness in k-loop [H ~> m or kg m-2]
+  real :: I_h_bot           ! Inverse of bottom boundary layer thickness [H-1 ~> m-1 or m2 kg-1]
+  real :: eff_TKE_loss      ! Effective TKE loss rate (mixing_effic * TKE_loss)
+                            ! [H Z2 T-3 ~> m3 s-3 or W m-2]
+  real :: verif             ! Profile vertical integral for debug verification [nondim]
+  real :: threshold_renorm_N2 ! Minimum integral threshold for N2 profile [H T-2 ~> m s-2 or kg m-2 s-2]
+  real :: threshold_renorm_N  ! Minimum integral threshold for N profile [H T-1 ~> m s-1 or kg m-2 s-1]
+  real :: threshold_verif     ! Maximum allowable error on profile integral verification [nondim]
+
+  ! Contiguous 1D column scratch arrays; vertical profiles have units H-1 (see eq. 2 of St Laurent GRL 2002)
+  real, dimension(SZK_(GV)) :: h_col                   ! Local column layer thicknesses [H ~> m or kg m-2]
+  real, dimension(SZK_(GV)) :: TKE_to_Kd_h             ! Limited TKE_to_Kd times layer thickness
+                                                       ! [H T2 Z-1 ~> s2 or kg s2 m-3]
+  real, dimension(SZK_(GV)) :: Kd_mech_lay             ! Layer diffusivity for a single mechanism
+                                                       ! [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
+  real, dimension(SZK_(GV)) :: profile_N               ! Vertical profile varying with N [H-1 ~> m-1 or m2 kg-1]
+  real, dimension(SZK_(GV)) :: profile_N2              ! Vertical profile varying with N2 [H-1 ~> m-1 or m2 kg-1]
+  real, dimension(SZK_(GV)) :: profile_StLaurent       ! Vertical profile per St Laurent 2002
                                                        ! [H-1 ~> m-1 or m2 kg-1]
-  real, dimension(SZK_(GV)) :: profile_StLaurent_slope ! vertical profile according to St Laurent 2002
+  real, dimension(SZK_(GV)) :: profile_StLaurent_slope ! Slope vertical profile per St Laurent 2002
                                                        ! [H-1 ~> m-1 or m2 kg-1]
-  real, dimension(SZK_(GV)) :: profile_BBL             ! vertical profile Heavyside BBL  [H-1 ~> m-1 or m2 kg-1]
-  real, dimension(SZK_(GV)) :: Kd_leak_lay   ! Diffusivity due to background drag [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
-  real, dimension(SZK_(GV)) :: Kd_quad_lay   ! Diffusivity due to bottom drag [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
-  real, dimension(SZK_(GV)) :: Kd_itidal_lay ! Diffusivity due to wave drag [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
-  real, dimension(SZK_(GV)) :: Kd_Froude_lay ! Diffusivity due to high Froude breaking [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
-  real, dimension(SZK_(GV)) :: Kd_slope_lay  ! Diffusivity due to critical slopes [H Z T-1 ~> m2 s-1 or kg m-1 s-1]
+  real, dimension(SZK_(GV)) :: profile_BBL             ! Heaviside BBL vertical profile [H-1 ~> m-1 or m2 kg-1]
 
-  real :: hmin                  ! A minimum allowable thickness [H ~> m or kg m-2]
-  real :: h_rmn                 ! Remaining thickness in k-loop [H ~> m or kg m-2]
-  real :: frac                  ! A fraction of thicknesses [nondim]
-  real :: I_h_bot               ! inverse of Bottom boundary layer thickness [H-1 ~> m-1 or m2 kg-1]
-
-  real :: verif_N,   &          ! profile verification [nondim]
-          verif_N2,  &          ! profile verification [nondim]
-          verif_bbl, &          ! profile verification [nondim]
-          verif_stl1,&          ! profile verification [nondim]
-          verif_stl2,&          ! profile verification [nondim]
-          threshold_renorm_N2,& ! Maximum allowable error on N2 profile [H T-2 ~> m s-2 or kg m-2 s-2]
-          threshold_renorm_N, & ! Maximum allowable error on N profile [H T-1 ~> m s-1 or kg m-2 s-1]
-          threshold_verif       ! Maximum allowable error on verification [nondim]
-
-  logical :: apply_Kd_max
-  logical :: non_Bous ! fully Non-Boussinesq
+  logical :: apply_Kd_max     ! If true, cap each mechanism's diffusivity increment at Kd_max
+  logical :: need_N           ! If true, compute profile_N
+  logical :: need_N2          ! If true, compute profile_N2
+  logical :: need_BBL         ! If true, compute profile_BBL
+  logical :: need_StLau       ! If true, compute profile_StLaurent
+  logical :: need_StLau_slope ! If true, compute profile_StLaurent_slope
+  logical :: any_drag         ! If true, at least one dissipation mechanism is active
   integer :: i, k, is, ie, nz
 
-  is=G%isc ; ie=G%iec ; nz=GV%ke
+  is = G%isc ; ie = G%iec ; nz = GV%ke
 
-  non_Bous = .not.(GV%Boussinesq .or. GV%semi_Boussinesq)
-
-  apply_Kd_max = (Kd_max >= 0.0)
-
-  h_d = CS%Int_tide_decay_scale
-  h_s = CS%Int_tide_decay_scale_slope
-  I_h_d = 1.0 / h_d
-  I_h_s = 1.0 / h_s
-
-  hmin = 1.0e-6*GV%m_to_H
-  threshold_renorm_N2 = 1.0e-13 * GV%m_to_H * US%T_to_s**2
-  threshold_renorm_N  = 1.0e-13 * GV%m_to_H * US%T_to_s
-  threshold_verif = 1.0e-13
-
-  ! init output arrays
-  profile_leak(:,:) = 0.0
-  profile_quad(:,:) = 0.0
-  profile_slope(:,:) = 0.0
+  ! Initialize all intent(out) arrays (ensures land points and disabled mechanisms are zero)
+  profile_leak(:,:)   = 0.0
+  profile_quad(:,:)   = 0.0
+  profile_slope(:,:)  = 0.0
   profile_itidal(:,:) = 0.0
   profile_Froude(:,:) = 0.0
 
-  Kd_leak_lay(:) = 0.0
-  Kd_quad_lay(:) = 0.0
-  Kd_itidal_lay(:) = 0.0
-  Kd_Froude_lay(:) = 0.0
-  Kd_slope_lay(:) = 0.0
-
-  Kd_leak(:,:) = 0.0
-  Kd_quad(:,:) = 0.0
+  Kd_leak(:,:)   = 0.0
+  Kd_quad(:,:)   = 0.0
   Kd_itidal(:,:) = 0.0
   Kd_Froude(:,:) = 0.0
-  Kd_slope(:,:) = 0.0
+  Kd_slope(:,:)  = 0.0
 
-  do i=is,ie
+  need_N           = CS%apply_Froude_drag
+  need_N2          = CS%apply_background_drag
+  need_BBL         = CS%apply_bottom_drag
+  need_StLau       = CS%apply_wave_drag
+  need_StLau_slope = CS%apply_residual_drag
+  any_drag = need_N .or. need_N2 .or. need_BBL .or. need_StLau .or. need_StLau_slope
 
-    ! create vertical profiles for diffusivities in layers
-    renorm_N = 0.0
-    renorm_N2 = 0.0
-    renorm_StLau = 0.0
-    renorm_StLau_slope = 0.0
-    tmp_StLau = 0.0
-    tmp_StLau_slope = 0.0
-    htot = 0.0
-    htmp = 0.0
-    I_h_bot = 1.0 / h_bot(i)
+  if (any_drag) then
+    apply_Kd_max = (Kd_max >= 0.0)
 
-    do k=1,nz
-      ! N-profile
-      if (N2_lay(i,k) < 0.) call MOM_error(WARNING, "negative buoyancy freq")
-      renorm_N = renorm_N + (sqrt(max(N2_lay(i,k), 0.)) * h(i,j,k))
-      ! N2-profile
-      renorm_N2 = renorm_N2 + (max(N2_lay(i,k), 0.) * h(i,j,k))
-      ! total depth
-      htot = htot + h(i,j,k)
-    enddo
-
-    if (renorm_N > 0.) then
-      I_renorm_N = 1.0 / renorm_N
-    else
-      I_renorm_N = 0.
+    I_h_d = 0.0
+    I_h_s = 0.0
+    if (need_StLau) then
+      if (CS%Int_tide_decay_scale <= 0.0) call MOM_error(FATAL, &
+          "MOM_internal_tides, get_lowmode_diffusivity: INT_TIDE_DECAY_SCALE must be positive.")
+      I_h_d = 1.0 / CS%Int_tide_decay_scale
+    endif
+    if (need_StLau_slope) then
+      if (CS%Int_tide_decay_scale_slope <= 0.0) call MOM_error(FATAL, &
+          "MOM_internal_tides, get_lowmode_diffusivity: INT_TIDE_DECAY_SCALE_SLOPES must be positive.")
+      I_h_s = 1.0 / CS%Int_tide_decay_scale_slope
     endif
 
-    if (renorm_N2 > 0.) then
-      I_renorm_N2 = 1.0 / renorm_N2
-    else
-      I_renorm_N2 = 0.
-    endif
+    threshold_renorm_N2 = 1.0e-13 * GV%m_to_H * (US%T_to_s * US%T_to_s)
+    threshold_renorm_N  = 1.0e-13 * GV%m_to_H * US%T_to_s
+    threshold_verif     = 1.0e-13
 
-    if (htot > 0.) then
-      I_htot = 1.0 / htot
-    else
-      I_htot = 0.
-    endif
-
-    profile_N2(:) = 0.0
-    profile_N(:) = 0.0
-    profile_BBL(:) = 0.0
-    profile_StLaurent(:) = 0.0
-    profile_StLaurent_slope(:) = 0.0
-
-    ! BBL-profile
-    h_rmn = h_bot(i)
-    do k=nz,1,-1
+    do i=is,ie
+      ! Skip land points altogether
       if (G%mask2dT(i,j) > 0.0) then
-        profile_BBL(k) = 0.0
-        if (h(i,j,k) <= h_rmn) then
-          profile_BBL(k) = 1.0 * I_h_bot
-          h_rmn = h_rmn - h(i,j,k)
-        else
-          if (h_rmn > 0.0) then
-            frac = h_rmn / h(i,j,k)
-            profile_BBL(k) = frac * I_h_bot
-            h_rmn = h_rmn - frac*h(i,j,k)
-          endif
-        endif
-      endif
-    enddo
 
-    do k=1,nz
-      if (G%mask2dT(i,j) > 0.0) then
-        ! N - profile
-        if (renorm_N > threshold_renorm_N) then
-           profile_N(k) = sqrt(max(N2_lay(i,k), 0.)) * I_renorm_N
-        else
-           profile_N(k) = 1 * I_htot
-        endif
+        ! Gather column thicknesses once, precompute limited TKE_to_Kd*h, and accumulate N/N2 profiles
+        htot = 0.0
+        renorm_N = 0.0
+        renorm_N2 = 0.0
+        do k=1,nz
+          h_col(k) = h(i,j,k)
+          htot = htot + h_col(k)
 
-        ! N2 - profile
-        if (renorm_N2 > threshold_renorm_N2) then
-           profile_N2(k) = max(N2_lay(i,k), 0.) * I_renorm_N2
-        else
-           profile_N2(k) = 1 * I_htot
-        endif
-
-        ! slope intensified (St Laurent GRL 2002) - profile
-        ! in paper, z is defined positive upwards, range 0 to -H
-        ! here depth positive downwards
-        ! profiles are almost normalized but differ from a few percent
-        ! so we add a second renormalization factor
-
-        ! add first half of layer: get to the layer center
-        htmp = htmp + 0.5*h(i,j,k)
-
-        profile_StLaurent(k) = exp(-I_h_d*(htot-htmp)) / &
-                              (h_d*(1 - exp(-I_h_d*htot)))
-
-        profile_StLaurent_slope(k) = exp(-I_h_s*(htot-htmp)) / &
-                                    (h_s*(1 - exp(-I_h_s*htot)))
-
-        tmp_StLau = tmp_StLau + (profile_StLaurent(k) * h(i,j,k))
-        tmp_StLau_slope = tmp_StLau_slope + (profile_StLaurent_slope(k) * h(i,j,k))
-
-        ! add second half of layer: get to the next interface
-        htmp = htmp + 0.5*h(i,j,k)
-      endif
-    enddo
-
-    if (G%mask2dT(i,j) > 0.0) then
-      ! allow for difference less than verification threshold
-      renorm_StLau = 1.0
-      renorm_StLau_slope = 1.0
-      if (abs(tmp_StLau -1.0) > threshold_verif) renorm_StLau = 1.0 / tmp_StLau
-      if (abs(tmp_StLau_slope -1.0) > threshold_verif) renorm_StLau_slope = 1.0 / tmp_StLau_slope
-
-      do k=1,nz
-        profile_StLaurent(k) = profile_StLaurent(k) * renorm_StLau
-        profile_StLaurent_slope(k) = profile_StLaurent_slope(k) * renorm_StLau_slope
-      enddo
-    endif
-
-    ! verif integrals
-    if (CS%debug) then
-      if (G%mask2dT(i,j) > 0.0) then
-         verif_N = 0.0
-         verif_N2 = 0.0
-         verif_bbl = 0.0
-         verif_stl1 = 0.0
-         verif_stl2 = 0.0
-         do k=1,nz
-           verif_N = verif_N + (profile_N(k) * h(i,j,k))
-           verif_N2 = verif_N2 + (profile_N2(k) * h(i,j,k))
-           verif_bbl = verif_bbl + (profile_BBL(k) * h(i,j,k))
-           verif_stl1 = verif_stl1 + (profile_StLaurent(k) * h(i,j,k))
-           verif_stl2 = verif_stl2 + (profile_StLaurent_slope(k) * h(i,j,k))
-         enddo
-
-         if (abs(verif_N -1.0) > threshold_verif) then
-           write(stdout,'(I0,", ",I0,F18.10)') i, j, verif_N
-           call MOM_error(FATAL, "mismatch integral for N profile")
-         endif
-         if (abs(verif_N2 -1.0) > threshold_verif) then
-           write(stdout,'(I0,", ",I0,F18.10)') i, j, verif_N2
-           call MOM_error(FATAL, "mismatch integral for N2 profile")
-         endif
-         if (abs(verif_bbl -1.0) > threshold_verif) then
-           write(stdout,'(I0,", ",I0,F18.10)') i, j, verif_bbl
-           call MOM_error(FATAL, "mismatch integral for bbl profile")
-         endif
-         if (abs(verif_stl1 -1.0) > threshold_verif) then
-           write(stdout,'(I0,", ",I0,F18.10)') i, j, verif_stl1
-           call MOM_error(FATAL, "mismatch integral for stl1 profile")
-         endif
-         if (abs(verif_stl2 -1.0) > threshold_verif) then
-           write(stdout,'(I0,", ",I0,F18.10)') i, j, verif_stl2
-           call MOM_error(FATAL, "mismatch integral for stl2 profile")
-         endif
-
-      endif
-    endif
-
-    ! note on units: TKE_to_Kd = 1 / ((g/rho0) * drho) Z-1 T2
-    ! mult by dz gives -1/N2 in T2
-
-    ! get TKE loss value and compute diffusivities in layers
-    if (CS%apply_background_drag) then
-      call get_lowmode_loss(i, j, G, CS, "LeakDrag", TKE_loss)
-      ! insert logic to switch between profiles here
-      ! if trim(CS%leak_profile) == "N2" then
-      profile_leak(i,:) = profile_N2(:)
-      ! elseif trim(CS%leak_profile) == "N" then
-      ! profile_leak(:) = profile_N(:)
-      ! something else
-      ! endif
-      Kd_leak_lay(:) = 0.
-      do k=1,nz
-        ! layer diffusivity for processus
-        if (h(i,j,k) >= CS%min_thick_layer_Kd) then
-          TKE_to_Kd_lim = min(TKE_to_Kd(i,k), CS%max_TKE_to_Kd)
-          Kd_leak_lay(k) = CS%mixing_effic * TKE_loss * TKE_to_Kd_lim * profile_leak(i,k) * h(i,j,k)
-        else
-          Kd_leak_lay(k) = 0.
-        endif
-        ! add to total Kd in layer
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_leak_lay(k), Kd_max)
+          if (h_col(k) >= CS%min_thick_layer_Kd) then
+            TKE_to_Kd_h(k) = min(TKE_to_Kd(i,k), CS%max_TKE_to_Kd) * h_col(k)
           else
-            Kd_lay(i,k) = Kd_lay(i,k) + Kd_leak_lay(k)
+            TKE_to_Kd_h(k) = 0.0
           endif
-        endif
-      enddo
-    endif
 
-    if (CS%apply_Froude_drag) then
-      call get_lowmode_loss(i, j, G, CS, "Froude", TKE_loss)
-      ! insert logic to switch between profiles here
-      ! if trim(CS%Froude_profile) == "N" then
-      profile_Froude(i,:) = profile_N(:)
-      ! elseif trim(CS%Froude_profile) == "N2" then
-      ! profile_Froude(:) = profile_N2(:)
-      ! something else
-      ! endif
-      do k=1,nz
-        ! layer diffusivity for processus
-        if (h(i,j,k) >= CS%min_thick_layer_Kd) then
-          TKE_to_Kd_lim = min(TKE_to_Kd(i,k), CS%max_TKE_to_Kd)
-          Kd_Froude_lay(k) = CS%mixing_effic * TKE_loss * TKE_to_Kd_lim * profile_Froude(i,k) * h(i,j,k)
-        else
-          Kd_Froude_lay(k) = 0.
-        endif
-        ! add to total Kd in layer
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_Froude_lay(k), Kd_max)
-          else
-            Kd_lay(i,k) = Kd_lay(i,k) + Kd_Froude_lay(k)
+          if (need_N .or. need_N2) then
+            if (N2_lay(i,k) < 0.0) call MOM_error(WARNING, "negative buoyancy freq")
+            N2_pos = max(N2_lay(i,k), 0.0)
+            if (need_N) then
+              profile_N(k) = sqrt(N2_pos)
+              renorm_N = renorm_N + (profile_N(k) * h_col(k))
+            endif
+            if (need_N2) then
+              profile_N2(k) = N2_pos
+              renorm_N2 = renorm_N2 + (N2_pos * h_col(k))
+            endif
           endif
-        endif
-      enddo
-    endif
+        enddo
 
-    if (CS%apply_wave_drag) then
-      call get_lowmode_loss(i, j, G, CS, "WaveDrag", TKE_loss)
-      ! insert logic to switch between profiles here
-      ! if trim(CS%wave_profile) == "StLaurent" then
-      profile_itidal(i,:) = profile_StLaurent(:)
-      ! elseif trim(CS%Froude_profile) == "N2" then
-      ! profile_itidal(:) = profile_N2(:)
-      ! something else
-      ! endif
-      do k=1,nz
-        ! layer diffusivity for processus
-        if (h(i,j,k) >= CS%min_thick_layer_Kd) then
-          TKE_to_Kd_lim = min(TKE_to_Kd(i,k), CS%max_TKE_to_Kd)
-          Kd_itidal_lay(k) = CS%mixing_effic * TKE_loss * TKE_to_Kd_lim * profile_itidal(i,k) * h(i,j,k)
-        else
-          Kd_itidal_lay(k) = 0.
-        endif
-        ! add to total Kd in layer
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_itidal_lay(k), Kd_max)
-          else
-            Kd_lay(i,k) = Kd_lay(i,k) + Kd_itidal_lay(k)
-          endif
-        endif
-      enddo
-    endif
+        ! Guard against degenerate zero-thickness wet column
+        if (htot > 0.0) then
+          I_htot = 0.0 ! Computed lazily only if needed by a fallback or full-depth BBL
 
-    if (CS%apply_residual_drag) then
-      call get_lowmode_loss(i, j, G, CS, "SlopeDrag", TKE_loss)
-      ! insert logic to switch between profiles here
-      ! if trim(CS%wave_profile) == "StLaurent" then
-      profile_slope(i,:) = profile_StLaurent_slope(:)
-      ! elseif trim(CS%Froude_profile) == "N2" then
-      ! profile_itidal(:) = profile_N2(:)
-      ! something else
-      ! endif
-      do k=1,nz
-        ! layer diffusivity for processus
-        if (h(i,j,k) >= CS%min_thick_layer_Kd) then
-          TKE_to_Kd_lim = min(TKE_to_Kd(i,k), CS%max_TKE_to_Kd)
-          Kd_slope_lay(k) = CS%mixing_effic * TKE_loss * TKE_to_Kd_lim * profile_slope(i,k) * h(i,j,k)
-        else
-          Kd_slope_lay(k) = 0.
-        endif
-        ! add to total Kd in layer
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_slope_lay(k), Kd_max)
-          else
-            Kd_lay(i,k) = Kd_lay(i,k) + Kd_slope_lay(k)
+          ! Normalize N-profile
+          if (need_N) then
+            if (renorm_N > threshold_renorm_N) then
+              I_renorm_N = 1.0 / renorm_N
+              do k=1,nz
+                profile_N(k) = profile_N(k) * I_renorm_N
+              enddo
+            else
+              if (I_htot == 0.0) I_htot = 1.0 / htot
+              profile_N(:) = I_htot
+            endif
           endif
-        endif
-      enddo
-    endif
 
-    if (CS%apply_bottom_drag) then
-      call get_lowmode_loss(i, j, G, CS, "QuadDrag", TKE_loss)
-      ! insert logic to switch between profiles here
-      ! if trim(CS%bottom_profile) == "BBL" then
-      profile_quad(i,:) = profile_BBL(:)
-      ! elseif trim(CS%bottom_profile) == "N2" then
-      ! profile_quad(:) = profile_N2(:)
-      ! something else
-      ! endif
-      do k=1,nz
-        ! layer diffusivity for processus
-        if (h(i,j,k) >= CS%min_thick_layer_Kd) then
-          TKE_to_Kd_lim = min(TKE_to_Kd(i,k), CS%max_TKE_to_Kd)
-          Kd_quad_lay(k) = CS%mixing_effic * TKE_loss * TKE_to_Kd_lim * profile_quad(i,k) * h(i,j,k)
-        else
-          Kd_quad_lay(k) = 0.
-        endif
-        ! add to total Kd in layer
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_quad_lay(k), Kd_max)
-          else
-            Kd_lay(i,k) = Kd_lay(i,k) + Kd_quad_lay(k)
+          ! Normalize N2-profile
+          if (need_N2) then
+            if (renorm_N2 > threshold_renorm_N2) then
+              I_renorm_N2 = 1.0 / renorm_N2
+              do k=1,nz
+                profile_N2(k) = profile_N2(k) * I_renorm_N2
+              enddo
+            else
+              if (I_htot == 0.0) I_htot = 1.0 / htot
+              profile_N2(:) = I_htot
+            endif
           endif
-        endif
-      enddo
-    endif
 
-    ! interpolate Kd_[] to interfaces and add to Kd_int
-    if (CS%apply_background_drag) then
-      do k=1,nz+1
-        if (k>1)    Kd_leak(i,K) = 0.5*Kd_leak_lay(k-1)
-        if (k<nz+1) Kd_leak(i,K) = Kd_leak(i,K) + 0.5*Kd_leak_lay(k)
-        ! add to Kd_int
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_int(i,K) = Kd_int(i,K) + min(Kd_leak(i,K), Kd_max)
-          else
-            Kd_int(i,K) = Kd_int(i,K)
+          ! BBL-profile (Heaviside over bottom boundary layer thickness h_bot)
+          if (need_BBL) then
+            if ((h_bot(i) <= tiny(htot)) .or. (h_bot(i) >= htot)) then
+              if (I_htot == 0.0) I_htot = 1.0 / htot
+              profile_BBL(:) = I_htot
+            elseif (h_col(nz) >= h_bot(i)) then
+              ! Entire BBL fits in the bottom layer; h_bot cancels identically
+              profile_BBL(:) = 0.0
+              profile_BBL(nz) = 1.0 / h_col(nz)
+            else
+              profile_BBL(:) = 0.0
+              I_h_bot = 1.0 / h_bot(i)
+              h_rmn = h_bot(i)
+              do k=nz,1,-1
+                if (h_rmn > 0.0) then
+                  if (h_col(k) <= h_rmn) then
+                    profile_BBL(k) = I_h_bot
+                    h_rmn = h_rmn - h_col(k)
+                  else
+                    ! Guaranteed h_col(k) > h_rmn > 0.0
+                    profile_BBL(k) = (h_rmn / h_col(k)) * I_h_bot
+                    h_rmn = 0.0
+                  endif
+                endif
+              enddo
+            endif
           endif
-        endif
-      enddo
-    endif
 
-    if (CS%apply_wave_drag) then
-      do k=1,nz+1
-        if (k>1)    Kd_itidal(i,K) = 0.5*Kd_itidal_lay(k-1)
-        if (k<nz+1) Kd_itidal(i,K) = Kd_itidal(i,K) + 0.5*Kd_itidal_lay(k)
-        ! add to Kd_int
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_int(i,K) = Kd_int(i,K) + min(Kd_itidal(i,K), Kd_max)
-          else
-            Kd_int(i,K) = Kd_int(i,K)
+          ! Slope-intensified (St Laurent GRL 2002) exponential profile
+          ! March bottom-up so z_bot >= 0 without cancellation and skip exp() before underflow.
+          ! The analytic prefactor I_h_d / (1 - exp(-I_h_d * htot)) cancels identically upon
+          ! discrete renormalization and is omitted (also avoiding 0/0 as htot -> 0).
+          if (need_StLau) then
+            z_bot = 0.0
+            renorm_StLau = 0.0
+            do k=nz,1,-1
+              z_bot = z_bot + (0.5 * h_col(k))
+              exp_arg = I_h_d * z_bot
+              if (exp_arg < max_exp_arg) then
+                profile_StLaurent(k) = exp(-exp_arg)
+                renorm_StLau = renorm_StLau + (profile_StLaurent(k) * h_col(k))
+              else
+                profile_StLaurent(k) = 0.0
+              endif
+              z_bot = z_bot + (0.5 * h_col(k))
+            enddo
+            if (renorm_StLau > tiny(renorm_StLau)) then
+              I_renorm_StLau = 1.0 / renorm_StLau
+              do k=1,nz
+                profile_StLaurent(k) = profile_StLaurent(k) * I_renorm_StLau
+              enddo
+            else
+              if (I_htot == 0.0) I_htot = 1.0 / htot
+              profile_StLaurent(:) = I_htot
+            endif
           endif
-        endif
-     enddo
-    endif
 
-    if (CS%apply_Froude_drag) then
-      do k=1,nz+1
-        if (k>1)    Kd_Froude(i,K) = 0.5*Kd_Froude_lay(k-1)
-        if (k<nz+1) Kd_Froude(i,K) = Kd_Froude(i,K) + 0.5*Kd_Froude_lay(k)
-        ! add to Kd_int
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_int(i,K) = Kd_int(i,K) + min(Kd_Froude(i,K), Kd_max)
-          else
-            Kd_int(i,K) = Kd_int(i,K)
+          ! Slope-intensified (St Laurent GRL 2002) exponential profile on slopes
+          if (need_StLau_slope) then
+            z_bot = 0.0
+            renorm_StLau = 0.0
+            do k=nz,1,-1
+              z_bot = z_bot + (0.5 * h_col(k))
+              exp_arg = I_h_s * z_bot
+              if (exp_arg < max_exp_arg) then
+                profile_StLaurent_slope(k) = exp(-exp_arg)
+                renorm_StLau = renorm_StLau + (profile_StLaurent_slope(k) * h_col(k))
+              else
+                profile_StLaurent_slope(k) = 0.0
+              endif
+              z_bot = z_bot + (0.5 * h_col(k))
+            enddo
+            if (renorm_StLau > tiny(renorm_StLau)) then
+              I_renorm_StLau = 1.0 / renorm_StLau
+              do k=1,nz
+                profile_StLaurent_slope(k) = profile_StLaurent_slope(k) * I_renorm_StLau
+              enddo
+            else
+              if (I_htot == 0.0) I_htot = 1.0 / htot
+              profile_StLaurent_slope(:) = I_htot
+            endif
           endif
-        endif
-     enddo
-    endif
 
-    if (CS%apply_residual_drag) then
-      do k=1,nz+1
-        if (k>1)    Kd_slope(i,K) = 0.5*Kd_slope_lay(k-1)
-        if (k<nz+1) Kd_slope(i,K) = Kd_slope(i,K) + 0.5*Kd_slope_lay(k)
-        ! add to Kd_int
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_int(i,K) = Kd_int(i,K) + min(Kd_slope(i,K), Kd_max)
-          else
-            Kd_int(i,K) = Kd_int(i,K)
-          endif
-        endif
-     enddo
-    endif
+          ! Verify profile integrals in debug mode (only for active profiles)
+          if (CS%debug) then
+            if (need_N) then
+              verif = 0.0
+              do k=1,nz
+                verif = verif + (profile_N(k) * h_col(k))
+              enddo
+              if (abs(verif - 1.0) > threshold_verif) then
+                write(stdout,'(I0,", ",I0,F18.10)') i, j, verif
+                call MOM_error(FATAL, "mismatch integral for N profile")
+              endif
+            endif
+            if (need_N2) then
+              verif = 0.0
+              do k=1,nz
+                verif = verif + (profile_N2(k) * h_col(k))
+              enddo
+              if (abs(verif - 1.0) > threshold_verif) then
+                write(stdout,'(I0,", ",I0,F18.10)') i, j, verif
+                call MOM_error(FATAL, "mismatch integral for N2 profile")
+              endif
+            endif
+            if (need_BBL) then
+              verif = 0.0
+              do k=1,nz
+                verif = verif + (profile_BBL(k) * h_col(k))
+              enddo
+              if (abs(verif - 1.0) > threshold_verif) then
+                write(stdout,'(I0,", ",I0,F18.10)') i, j, verif
+                call MOM_error(FATAL, "mismatch integral for bbl profile")
+              endif
+            endif
+            if (need_StLau) then
+              verif = 0.0
+              do k=1,nz
+                verif = verif + (profile_StLaurent(k) * h_col(k))
+              enddo
+              if (abs(verif - 1.0) > threshold_verif) then
+                write(stdout,'(I0,", ",I0,F18.10)') i, j, verif
+                call MOM_error(FATAL, "mismatch integral for stl1 profile")
+              endif
+            endif
+            if (need_StLau_slope) then
+              verif = 0.0
+              do k=1,nz
+                verif = verif + (profile_StLaurent_slope(k) * h_col(k))
+              enddo
+              if (abs(verif - 1.0) > threshold_verif) then
+                write(stdout,'(I0,", ",I0,F18.10)') i, j, verif
+                call MOM_error(FATAL, "mismatch integral for stl2 profile")
+              endif
+            endif
+          endif ! CS%debug
 
-    if (CS%apply_bottom_drag) then
-      do k=1,nz+1
-        if (k>1)    Kd_quad(i,K) = 0.5*Kd_quad_lay(k-1)
-        if (k<nz+1) Kd_quad(i,K) = Kd_quad(i,K) + 0.5*Kd_quad_lay(k)
-        ! add to Kd_int
-        if (CS%update_Kd) then
-          if (apply_Kd_max) then
-            Kd_int(i,K) = Kd_int(i,K) + min(Kd_quad(i,K), Kd_max)
-          else
-            Kd_int(i,K) = Kd_int(i,K)
-          endif
-        endif
-     enddo
-    endif
-  enddo ! i-loop
+          ! Note on units: TKE_to_Kd = 1 / ((g/rho0) * drho) [T2 Z-1]; mult by dz gives ~1/N2 [T2]
+
+          ! Background drag diffusivity
+          if (CS%apply_background_drag) then
+            do k=1,nz
+              profile_leak(i,k) = profile_N2(k)
+            enddo
+            eff_TKE_loss = CS%mixing_effic * CS%tot_leak_loss(i,j)
+            if (eff_TKE_loss /= 0.0) then
+              do k=1,nz
+                Kd_mech_lay(k) = (eff_TKE_loss * TKE_to_Kd_h(k)) * profile_N2(k)
+              enddo
+              if (CS%update_Kd) then
+                if (apply_Kd_max) then
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_mech_lay(k), Kd_max)
+                  enddo
+                else
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + Kd_mech_lay(k)
+                  enddo
+                endif
+              endif
+              Kd_leak(i,1) = 0.5 * Kd_mech_lay(1)
+              do K=2,nz
+                Kd_leak(i,K) = 0.5 * (Kd_mech_lay(K-1) + Kd_mech_lay(K))
+              enddo
+              Kd_leak(i,nz+1) = 0.5 * Kd_mech_lay(nz)
+              ! Preserve existing no-op when Kd_max < 0.0 (apply_Kd_max is false)
+              if (CS%update_Kd .and. apply_Kd_max) then
+                do K=1,nz+1
+                  Kd_int(i,K) = Kd_int(i,K) + min(Kd_leak(i,K), Kd_max)
+                enddo
+              endif
+            endif
+          endif ! apply_background_drag
+
+          ! Froude wave-breaking drag diffusivity
+          if (CS%apply_Froude_drag) then
+            do k=1,nz
+              profile_Froude(i,k) = profile_N(k)
+            enddo
+            eff_TKE_loss = CS%mixing_effic * CS%tot_Froude_loss(i,j)
+            if (eff_TKE_loss /= 0.0) then
+              do k=1,nz
+                Kd_mech_lay(k) = (eff_TKE_loss * TKE_to_Kd_h(k)) * profile_N(k)
+              enddo
+              if (CS%update_Kd) then
+                if (apply_Kd_max) then
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_mech_lay(k), Kd_max)
+                  enddo
+                else
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + Kd_mech_lay(k)
+                  enddo
+                endif
+              endif
+              Kd_Froude(i,1) = 0.5 * Kd_mech_lay(1)
+              do K=2,nz
+                Kd_Froude(i,K) = 0.5 * (Kd_mech_lay(K-1) + Kd_mech_lay(K))
+              enddo
+              Kd_Froude(i,nz+1) = 0.5 * Kd_mech_lay(nz)
+              if (CS%update_Kd .and. apply_Kd_max) then
+                do K=1,nz+1
+                  Kd_int(i,K) = Kd_int(i,K) + min(Kd_Froude(i,K), Kd_max)
+                enddo
+              endif
+            endif
+          endif ! apply_Froude_drag
+
+          ! Small-scale wave drag diffusivity
+          if (CS%apply_wave_drag) then
+            do k=1,nz
+              profile_itidal(i,k) = profile_StLaurent(k)
+            enddo
+            eff_TKE_loss = CS%mixing_effic * CS%tot_itidal_loss(i,j)
+            if (eff_TKE_loss /= 0.0) then
+              do k=1,nz
+                Kd_mech_lay(k) = (eff_TKE_loss * TKE_to_Kd_h(k)) * profile_StLaurent(k)
+              enddo
+              if (CS%update_Kd) then
+                if (apply_Kd_max) then
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_mech_lay(k), Kd_max)
+                  enddo
+                else
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + Kd_mech_lay(k)
+                  enddo
+                endif
+              endif
+              Kd_itidal(i,1) = 0.5 * Kd_mech_lay(1)
+              do K=2,nz
+                Kd_itidal(i,K) = 0.5 * (Kd_mech_lay(K-1) + Kd_mech_lay(K))
+              enddo
+              Kd_itidal(i,nz+1) = 0.5 * Kd_mech_lay(nz)
+              if (CS%update_Kd .and. apply_Kd_max) then
+                do K=1,nz+1
+                  Kd_int(i,K) = Kd_int(i,K) + min(Kd_itidal(i,K), Kd_max)
+                enddo
+              endif
+            endif
+          endif ! apply_wave_drag
+
+          ! Residual critical-slope drag diffusivity
+          if (CS%apply_residual_drag) then
+            do k=1,nz
+              profile_slope(i,k) = profile_StLaurent_slope(k)
+            enddo
+            eff_TKE_loss = CS%mixing_effic * CS%tot_residual_loss(i,j)
+            if (eff_TKE_loss /= 0.0) then
+              do k=1,nz
+                Kd_mech_lay(k) = (eff_TKE_loss * TKE_to_Kd_h(k)) * profile_StLaurent_slope(k)
+              enddo
+              if (CS%update_Kd) then
+                if (apply_Kd_max) then
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_mech_lay(k), Kd_max)
+                  enddo
+                else
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + Kd_mech_lay(k)
+                  enddo
+                endif
+              endif
+              Kd_slope(i,1) = 0.5 * Kd_mech_lay(1)
+              do K=2,nz
+                Kd_slope(i,K) = 0.5 * (Kd_mech_lay(K-1) + Kd_mech_lay(K))
+              enddo
+              Kd_slope(i,nz+1) = 0.5 * Kd_mech_lay(nz)
+              if (CS%update_Kd .and. apply_Kd_max) then
+                do K=1,nz+1
+                  Kd_int(i,K) = Kd_int(i,K) + min(Kd_slope(i,K), Kd_max)
+                enddo
+              endif
+            endif
+          endif ! apply_residual_drag
+
+          ! Quadratic bottom drag diffusivity
+          if (CS%apply_bottom_drag) then
+            do k=1,nz
+              profile_quad(i,k) = profile_BBL(k)
+            enddo
+            eff_TKE_loss = CS%mixing_effic * CS%tot_quad_loss(i,j)
+            if (eff_TKE_loss /= 0.0) then
+              do k=1,nz
+                Kd_mech_lay(k) = (eff_TKE_loss * TKE_to_Kd_h(k)) * profile_BBL(k)
+              enddo
+              if (CS%update_Kd) then
+                if (apply_Kd_max) then
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + min(Kd_mech_lay(k), Kd_max)
+                  enddo
+                else
+                  do k=1,nz
+                    Kd_lay(i,k) = Kd_lay(i,k) + Kd_mech_lay(k)
+                  enddo
+                endif
+              endif
+              Kd_quad(i,1) = 0.5 * Kd_mech_lay(1)
+              do K=2,nz
+                Kd_quad(i,K) = 0.5 * (Kd_mech_lay(K-1) + Kd_mech_lay(K))
+              enddo
+              Kd_quad(i,nz+1) = 0.5 * Kd_mech_lay(nz)
+              if (CS%update_Kd .and. apply_Kd_max) then
+                do K=1,nz+1
+                  Kd_int(i,K) = Kd_int(i,K) + min(Kd_quad(i,K), Kd_max)
+                enddo
+              endif
+            endif
+          endif ! apply_bottom_drag
+
+        endif ! htot > 0
+      endif ! wet point
+    enddo ! i-loop
+  endif ! any_drag
 
 end subroutine get_lowmode_diffusivity
 
