@@ -43,6 +43,7 @@ public initialize_user_OBCs, update_OBC_data
 
 !> The control structure for the MOM_boundary_update module
 type, public :: update_OBC_CS ; private
+  character(len=200) :: case_config = "none" !< The value of OBC_USER_CONFIG in lowercase
   logical :: use_Kelvin = .false.       !< If true, use the Kelvin wave open boundary.
   logical :: use_tidal_bay = .false.    !< If true, use the tidal_bay open boundary.
   logical :: use_shelfwave = .false.    !< If true, use the shelfwave open boundary.
@@ -82,7 +83,6 @@ subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
   logical :: debug
   logical :: enable_bugs  ! If true, the defaults for recently added bug-fix flags are set to
                           ! recreate the bugs, or if false bugs are only used if actively selected.
-  character(len=200) :: config
   character(len=40)  :: mdl = "MOM_boundary_update" ! This module's name.
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
@@ -111,16 +111,9 @@ subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
   call get_param(param_file, mdl, "USE_DYED_CHANNEL_OBC", CS%use_dyed_channel, &
                  "If true, use the dyed channel open boundary.", &
                  default=.false.)
-  call get_param(param_file, mdl, "OBC_USER_CONFIG", config, &
-               "A string that sets how the user code is invoked to set open boundary data: \n"//&
-               "   DOME - specified inflow on northern boundary\n"//&
-               "   dyed_channel - supercritical with dye on the inflow boundary\n"//&
-               "   dyed_obcs - circle_obcs with dyes on the open boundaries\n"//&
-               "   Kelvin - barotropic Kelvin wave forcing on the western boundary\n"//&
-               "   shelfwave - Flather with shelf wave forcing on western boundary\n"//&
-               "   supercritical - now only needed here for the allocations\n"//&
-               "   tidal_bay - Flather with tidal forcing on eastern boundary\n"//&
-               "   USER - user specified", default="none", do_not_log=.true.)
+  call get_param(param_file, mdl, "OBC_USER_CONFIG", CS%case_config, default="none", &
+                 do_not_log=.true.)  ! This is logged from open_boundary_config.
+  CS%case_config = lowercase(CS%case_config)
   call get_param(param_file, mdl, "DEBUG", debug, &
                  "If true, write out verbose debugging data.", &
                  default=.false., debuggingParam=.true.)
@@ -132,12 +125,8 @@ subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
                  "when DEBUG_OBCS is true.", &
                  default=0, debuggingParam=.true., do_not_log=.not.CS%debug_OBCs)
 
-  if (trim(config) == "DOME") then
+  if (trim(CS%case_config) == "dome") then
     call register_DOME_OBC(param_file, US, OBC, tr_Reg)
-!  elseif (trim(config) == "tidal_bay") then
-!  elseif (trim(config) == "Kelvin") then
-!  elseif (trim(config) == "shelfwave") then
-!  elseif (trim(config) == "dyed_channel") then
   endif
 
   if (CS%use_tidal_bay) CS%use_tidal_bay = &
@@ -172,24 +161,16 @@ subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
   call callTree_enter('initialize_user_OBCs()')
 
   ! This controls user code for setting open boundary data
-  call get_param(PF, mdl, "OBC_USER_CONFIG", config, &
-                 "A string that sets how the user code is invoked to set open boundary data: \n"//&
-                 " \t DOME          - specified inflow on northern boundary\n"//&
-                 " \t dyed_channel  - supercritical with dye on the inflow boundary\n"//&
-                 " \t dyed_obcs     - circle_obcs with dyes on the open boundaries\n"//&
-                 " \t Kelvin        - barotropic Kelvin wave forcing on the western boundary\n"//&
-                 " \t shelfwave     - Flather with shelf wave forcing on western boundary\n"//&
-                 " \t supercritical - now only needed here for the allocations\n"//&
-                 " \t tidal_bay     - Flather with tidal forcing on eastern boundary\n"//&
-                 " \t USER          - user specified", default="none")
-  if (trim(config) == "DOME") then
+  call get_param(PF, mdl, "OBC_USER_CONFIG", config, default="none", do_not_log=.true.)
+  config = lowercase(config)
+  if (trim(config) == "dome") then
     call DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tracer_Reg)
   elseif (trim(config) == "dyed_channel") then
     call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
     OBC%update_OBC = .true.
   elseif (trim(config) == "dyed_obcs") then
     call dyed_obcs_set_OBC_data(OBC, G, GV, PF, tracer_Reg)
-  elseif (trim(config) == "Kelvin") then
+  elseif (trim(config) == "kelvin") then
     OBC%update_OBC = .true.
   elseif (trim(config) == "shelfwave") then
     OBC%update_OBC = .true.
@@ -197,7 +178,7 @@ subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
     call supercritical_set_OBC_data(OBC, G, GV, US, PF)
   elseif (trim(config) == "tidal_bay") then
     OBC%update_OBC = .true.
-  elseif (trim(config) == "USER") then
+  elseif (trim(config) == "user") then
     call user_set_OBC_data(OBC, tv, G, GV, PF, tracer_Reg)
   elseif (.not. trim(config) == "none") then
     call MOM_error(FATAL, "The open boundary conditions specified by "//&
