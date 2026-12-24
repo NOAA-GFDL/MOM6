@@ -568,6 +568,10 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   config = lowercase(config)
   if (.not. any(user_configs == trim(config))) &
     call MOM_error(FATAL, "open_boundary_config: Unrecognized OBC_USER_CONFIG = "//trim(config))
+  call check_case_switch(param_file, "USE_TIDAL_BAY_OBC", "tidal_bay", config)
+  call check_case_switch(param_file, "USE_KELVIN_WAVE_OBC", "kelvin", config)
+  call check_case_switch(param_file, "USE_SHELFWAVE_OBC", "shelfwave", config)
+  call check_case_switch(param_file, "USE_DYED_CHANNEL_OBC", "dyed_channel", config)
   if (config /= "none" .and. config /= "dyed_obcs") OBC%user_BCs_set_globally = .true.
 
   ! Configuration for OBC relative vorticity.
@@ -983,6 +987,32 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   endif
 
 end subroutine open_boundary_config
+
+!> Check a deprecated USE_*_OBC switch, which is only allowed if it agrees with OBC_USER_CONFIG.
+subroutine check_case_switch(param_file, switch, case_name, case_config)
+  type(param_file_type), intent(in) :: param_file  !< Parameter file handle
+  character(len=*),      intent(in) :: switch      !< The name of the switch
+  character(len=*),      intent(in) :: case_name   !< The case of the switch, in lowercase
+  character(len=*),      intent(in) :: case_config !< The value of OBC_USER_CONFIG in lowercase
+
+  ! Local variables
+  logical :: use_case ! The value of the switch
+  logical :: is_set   ! True if the switch is in the parameter file
+
+  use_case = .false.
+  call read_param(param_file, switch, use_case, set=is_set)
+  if (.not.is_set) return
+
+  if (use_case .neqv. (trim(case_config) == trim(case_name))) then
+    call MOM_error(FATAL, "open_boundary_config: "//trim(switch)//" is inconsistent with "//&
+                   "OBC_USER_CONFIG = "//trim(case_config)//". Remove "//trim(switch)//&
+                   " and select the case with OBC_USER_CONFIG only.")
+  else
+    call MOM_error(WARNING, "open_boundary_config: "//trim(switch)//" is deprecated and can be "//&
+                   "removed. The case is selected by OBC_USER_CONFIG.")
+  endif
+
+end subroutine check_case_switch
 
 !> Setup vertical remapping for open boundaries
 subroutine open_boundary_setup_vert(GV, US, OBC)
