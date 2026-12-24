@@ -524,6 +524,9 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   character(len=15) :: segment_param_str ! The run-time parameter name for each segment
   character(len=1024) :: segment_str      ! The contents (rhs) for parameter "segment_param_str"
   character(len=200) :: config ! A string to temporarily store a few runtime parameters
+  character(len=16), parameter :: user_configs(9) = [character(len=16) :: "none", "dome", &
+      "dyed_channel", "dyed_obcs", "kelvin", "shelfwave", "supercritical", "tidal_bay", "user"]
+      ! The valid values of OBC_USER_CONFIG, in lowercase
   real               :: Lscale_in, Lscale_out ! parameters controlling tracer values at the boundaries [L ~> m]
   integer :: default_answer_date  ! The default setting for the various ANSWER_DATE flags.
   logical :: enable_bugs     ! If true, the defaults for recently added bug-fix flags are set to
@@ -548,11 +551,21 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   allocate(OBC)
   OBC%number_of_segments = num_of_segs
   call get_param(param_file, mdl, "OBC_USER_CONFIG", config, &
-                 "A string that sets how the open boundary conditions are "//&
-                 " configured: \n", default="none", do_not_log=.true.)
+                 "A string that sets how the user code is invoked to set open boundary data: \n"//&
+                 " \t DOME          - specified inflow on northern boundary\n"//&
+                 " \t dyed_channel  - supercritical with dye on the inflow boundary\n"//&
+                 " \t dyed_obcs     - circle_obcs with dyes on the open boundaries\n"//&
+                 " \t Kelvin        - barotropic Kelvin wave forcing on the western boundary\n"//&
+                 " \t shelfwave     - Flather with shelf wave forcing on western boundary\n"//&
+                 " \t supercritical - now only needed here for the allocations\n"//&
+                 " \t tidal_bay     - Flather with tidal forcing on eastern boundary\n"//&
+                 " \t USER          - user specified", default="none")
   call get_param(param_file, mdl, "NK", OBC%ke, &
                  "The number of model layers", default=0, do_not_log=.true.)
 
+  config = lowercase(config)
+  if (.not. any(user_configs == trim(config))) &
+    call MOM_error(FATAL, "open_boundary_config: Unrecognized OBC_USER_CONFIG = "//trim(config))
   if (config /= "none" .and. config /= "dyed_obcs") OBC%user_BCs_set_globally = .true.
 
   ! Configuration for OBC relative vorticity.
