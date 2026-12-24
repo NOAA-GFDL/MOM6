@@ -713,6 +713,9 @@ subroutine open_boundary_config(G, US, param_file, OBC)
        "Number of tidal constituents being added to the open boundary.", &
        default=0)
   OBC%add_tide_constituents = (OBC%n_tide_constituents > 0)
+  if (OBC%add_tide_constituents .and. OBC%user_BCs_set_globally) &
+    call MOM_error(WARNING, "open_boundary_config: The tides requested by OBC_TIDE_N_CONSTITUENTS "//&
+                   "are ignored, because OBC_USER_CONFIG selects a case that sets its own flow.")
 
   call get_param(param_file, mdl, "DEBUG", debug, default=.false.)
   call get_param(param_file, mdl, "DEBUG_OBCS", OBC%debug, &
