@@ -3485,7 +3485,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%t
       call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
 
-    call initialize_user_OBCs(CS%tv, CS%OBC, G, GV, US, param_file, CS%tracer_Reg)
+    call initialize_user_OBCs(CS%tv, CS%OBC, CS%update_OBC_CSp, G, GV, US, param_file, CS%tracer_Reg)
   endif
 
   if (use_ice_shelf .and. CS%debug) then
