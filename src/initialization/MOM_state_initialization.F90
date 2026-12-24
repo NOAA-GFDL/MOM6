@@ -38,10 +38,9 @@ use MOM_verticalGrid, only : setVerticalGridAxes, verticalGrid_type
 use MOM_EOS, only : calculate_density, calculate_density_derivs, EOS_type, EOS_domain
 use MOM_EOS, only : convert_temp_salt_for_TEOS10
 use user_initialization, only : user_initialize_thickness, user_initialize_velocity
-use user_initialization, only : user_init_temperature_salinity, user_set_OBC_data
+use user_initialization, only : user_init_temperature_salinity
 use user_initialization, only : user_initialize_sponges
 use DOME_initialization, only : DOME_initialize_thickness
-use DOME_initialization, only : DOME_set_OBC_data
 use DOME_initialization, only : DOME_initialize_sponges
 use ISOMIP_initialization, only : ISOMIP_initialize_thickness
 use ISOMIP_initialization, only : ISOMIP_initialize_sponges
@@ -72,9 +71,6 @@ use Rossby_front_2d_initialization, only : Rossby_front_initialize_thickness
 use Rossby_front_2d_initialization, only : Rossby_front_initialize_temperature_salinity
 use Rossby_front_2d_initialization, only : Rossby_front_initialize_velocity
 use SCM_CVMix_tests, only: SCM_CVMix_tests_TS_init
-use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data
-use dyed_obcs_initialization, only : dyed_obcs_set_OBC_data
-use supercritical_initialization, only : supercritical_set_OBC_data
 use soliton_initialization, only : soliton_initialize_velocity
 use soliton_initialization, only : soliton_initialize_thickness
 use BFB_initialization, only : BFB_initialize_sponges_southonly
@@ -97,7 +93,7 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public MOM_initialize_state, initialize_user_OBCs
+public MOM_initialize_state
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -627,61 +623,6 @@ subroutine MOM_initialize_state(u, v, h, tv, Time, G, GV, US, PF, dirs, &
   call callTree_leave('MOM_initialize_state()')
 
 end subroutine MOM_initialize_state
-
-subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
-  type(ocean_grid_type),      intent(inout) :: G    !< The ocean's grid structure.
-  type(verticalGrid_type),    intent(in)    :: GV   !< The ocean's vertical grid structure.
-  type(unit_scale_type),      intent(in)    :: US   !< A dimensional unit scaling type
-  type(thermo_var_ptrs),      intent(inout) :: tv   !< A structure pointing to various thermodynamic
-                                                    !! variables
-  type(ocean_OBC_type),       pointer       :: OBC   !< The open boundary condition control structure.
-  type(param_file_type),      intent(in)    :: PF   !< A structure indicating the open file to parse
-                                                    !! for model parameter values.
-  type(tracer_registry_type), pointer       :: tracer_Reg !< A pointer to the tracer registry
-
-  ! Local variables
-  character(len=200) :: config
-
-  if (.not. associated(OBC)) return
-
-  call callTree_enter('initialize_user_OBCs()')
-
-  ! This controls user code for setting open boundary data
-  call get_param(PF, mdl, "OBC_USER_CONFIG", config, &
-                 "A string that sets how the user code is invoked to set open boundary data: \n"//&
-                 " \t DOME          - specified inflow on northern boundary\n"//&
-                 " \t dyed_channel  - supercritical with dye on the inflow boundary\n"//&
-                 " \t dyed_obcs     - circle_obcs with dyes on the open boundaries\n"//&
-                 " \t Kelvin        - barotropic Kelvin wave forcing on the western boundary\n"//&
-                 " \t shelfwave     - Flather with shelf wave forcing on western boundary\n"//&
-                 " \t supercritical - now only needed here for the allocations\n"//&
-                 " \t tidal_bay     - Flather with tidal forcing on eastern boundary\n"//&
-                 " \t USER          - user specified", default="none")
-  if (trim(config) == "DOME") then
-    call DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tracer_Reg)
-  elseif (trim(config) == "dyed_channel") then
-    call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
-    OBC%update_OBC = .true.
-  elseif (trim(config) == "dyed_obcs") then
-    call dyed_obcs_set_OBC_data(OBC, G, GV, PF, tracer_Reg)
-  elseif (trim(config) == "Kelvin") then
-    OBC%update_OBC = .true.
-  elseif (trim(config) == "shelfwave") then
-    OBC%update_OBC = .true.
-  elseif (lowercase(trim(config)) == "supercritical") then
-    call supercritical_set_OBC_data(OBC, G, GV, US, PF)
-  elseif (trim(config) == "tidal_bay") then
-    OBC%update_OBC = .true.
-  elseif (trim(config) == "USER") then
-    call user_set_OBC_data(OBC, tv, G, GV, PF, tracer_Reg)
-  elseif (.not. trim(config) == "none") then
-    call MOM_error(FATAL, "The open boundary conditions specified by "//&
-            "OBC_USER_CONFIG = "//trim(config)//" have not been fully implemented.")
-  endif
-
-  call callTree_leave('initialize_user_OBCs()')
-
-end subroutine initialize_user_OBCs
 
 !> Reads the layer thicknesses or interface heights from a file.
 subroutine initialize_thickness_from_file(h, depth_tot, G, GV, US, param_file, file_has_thickness, &

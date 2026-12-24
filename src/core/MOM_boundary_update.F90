@@ -8,17 +8,19 @@ module MOM_boundary_update
 use MOM_cpu_clock,             only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
 use MOM_diag_mediator,         only : time_type
 use MOM_error_handler,         only : MOM_mesg, MOM_error, FATAL, WARNING
+use MOM_error_handler,         only : callTree_enter, callTree_leave
 use MOM_file_parser,           only : get_param, log_version, param_file_type, log_param
 use MOM_grid,                  only : ocean_grid_type
 use MOM_dyn_horgrid,           only : dyn_horgrid_type
 use MOM_open_boundary,         only : ocean_obc_type, chksum_OBC_segments
 use MOM_open_boundary,         only : read_OBC_dynamics_data, read_OBC_tracer_data
 use MOM_open_boundary,         only : update_OBC_dynamics_data, update_OBC_tracer_data
+use MOM_string_functions,      only : lowercase
 use MOM_unit_scaling,          only : unit_scale_type
 use MOM_tracer_registry,       only : tracer_registry_type
 use MOM_variables,             only : thermo_var_ptrs
 use MOM_verticalGrid,          only : verticalGrid_type
-use DOME_initialization,       only : register_DOME_OBC
+use DOME_initialization,       only : DOME_set_OBC_data, register_DOME_OBC
 use tidal_bay_initialization,  only : tidal_bay_set_OBC_data, register_tidal_bay_OBC
 use tidal_bay_initialization,  only : tidal_bay_OBC_CS
 use Kelvin_initialization,     only : Kelvin_set_OBC_data, register_Kelvin_OBC
@@ -27,13 +29,17 @@ use shelfwave_initialization,  only : shelfwave_set_OBC_data, register_shelfwave
 use shelfwave_initialization,  only : shelfwave_OBC_end, shelfwave_OBC_CS
 use dyed_channel_initialization, only : dyed_channel_update_flow, register_dyed_channel_OBC
 use dyed_channel_initialization, only : dyed_channel_OBC_end, dyed_channel_OBC_CS
+use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data
+use dyed_obcs_initialization,  only : dyed_obcs_set_OBC_data
+use supercritical_initialization, only : supercritical_set_OBC_data
+use user_initialization,       only : user_set_OBC_data
 
 implicit none ; private
 
 #include <MOM_memory.h>
 
 public call_OBC_register, OBC_register_end
-public update_OBC_data
+public initialize_user_OBCs, update_OBC_data
 
 !> The control structure for the MOM_boundary_update module
 type, public :: update_OBC_CS ; private
@@ -144,6 +150,63 @@ subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
     register_dyed_channel_OBC(param_file, CS%dyed_channel_OBC_CSp, US)
 
 end subroutine call_OBC_register
+
+!> Set the initial open boundary data of the configuration selected by OBC_USER_CONFIG.
+subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
+  type(ocean_grid_type),      intent(inout) :: G    !< The ocean's grid structure.
+  type(verticalGrid_type),    intent(in)    :: GV   !< The ocean's vertical grid structure.
+  type(unit_scale_type),      intent(in)    :: US   !< A dimensional unit scaling type
+  type(thermo_var_ptrs),      intent(inout) :: tv   !< A structure pointing to various thermodynamic
+                                                    !! variables
+  type(ocean_OBC_type),       pointer       :: OBC   !< The open boundary condition control structure.
+  type(param_file_type),      intent(in)    :: PF   !< A structure indicating the open file to parse
+                                                    !! for model parameter values.
+  type(tracer_registry_type), pointer       :: tracer_Reg !< A pointer to the tracer registry
+
+  ! Local variables
+  character(len=200) :: config
+  character(len=40)  :: mdl = "MOM_boundary_update" ! This module's name.
+
+  if (.not. associated(OBC)) return
+
+  call callTree_enter('initialize_user_OBCs()')
+
+  ! This controls user code for setting open boundary data
+  call get_param(PF, mdl, "OBC_USER_CONFIG", config, &
+                 "A string that sets how the user code is invoked to set open boundary data: \n"//&
+                 " \t DOME          - specified inflow on northern boundary\n"//&
+                 " \t dyed_channel  - supercritical with dye on the inflow boundary\n"//&
+                 " \t dyed_obcs     - circle_obcs with dyes on the open boundaries\n"//&
+                 " \t Kelvin        - barotropic Kelvin wave forcing on the western boundary\n"//&
+                 " \t shelfwave     - Flather with shelf wave forcing on western boundary\n"//&
+                 " \t supercritical - now only needed here for the allocations\n"//&
+                 " \t tidal_bay     - Flather with tidal forcing on eastern boundary\n"//&
+                 " \t USER          - user specified", default="none")
+  if (trim(config) == "DOME") then
+    call DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tracer_Reg)
+  elseif (trim(config) == "dyed_channel") then
+    call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
+    OBC%update_OBC = .true.
+  elseif (trim(config) == "dyed_obcs") then
+    call dyed_obcs_set_OBC_data(OBC, G, GV, PF, tracer_Reg)
+  elseif (trim(config) == "Kelvin") then
+    OBC%update_OBC = .true.
+  elseif (trim(config) == "shelfwave") then
+    OBC%update_OBC = .true.
+  elseif (lowercase(trim(config)) == "supercritical") then
+    call supercritical_set_OBC_data(OBC, G, GV, US, PF)
+  elseif (trim(config) == "tidal_bay") then
+    OBC%update_OBC = .true.
+  elseif (trim(config) == "USER") then
+    call user_set_OBC_data(OBC, tv, G, GV, PF, tracer_Reg)
+  elseif (.not. trim(config) == "none") then
+    call MOM_error(FATAL, "The open boundary conditions specified by "//&
+            "OBC_USER_CONFIG = "//trim(config)//" have not been fully implemented.")
+  endif
+
+  call callTree_leave('initialize_user_OBCs()')
+
+end subroutine initialize_user_OBCs
 
 !> Calls appropriate routine to update the open boundary conditions.
 subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
