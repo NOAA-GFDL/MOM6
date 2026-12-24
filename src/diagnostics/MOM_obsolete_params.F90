@@ -9,6 +9,7 @@ module MOM_obsolete_params
 
 use MOM_error_handler, only : MOM_error, FATAL, WARNING, is_root_pe
 use MOM_file_parser, only : read_param, log_version, param_file_type
+use MOM_string_functions, only : lowercase
 
 implicit none ; private
 
@@ -29,6 +30,7 @@ subroutine find_obsolete_params(param_file)
   integer :: l_seg, nseg
   logical :: test_logic, split
   character(len=40)  :: temp_string
+  character(len=200) :: OBC_config ! The value of OBC_USER_CONFIG in lower case
 
   if (.not.is_root_pe()) return
 
@@ -58,6 +60,19 @@ subroutine find_obsolete_params(param_file)
     call obsolete_real(param_file, temp_string, &
          hint="Instead use OBC_SEGMENT_xxx_VELOCITY_NUDGING_TIMESCALES.")
   enddo
+
+  ! These switches duplicated OBC_USER_CONFIG.  They are only tolerated if they agree with it.
+  OBC_config = "none"
+  call read_param(param_file, "OBC_USER_CONFIG", OBC_config)
+  OBC_config = lowercase(OBC_config)
+  call obsolete_logical(param_file, "USE_TIDAL_BAY_OBC", warning_val=(trim(OBC_config)=="tidal_bay"), &
+       hint="Instead use only OBC_USER_CONFIG = tidal_bay.")
+  call obsolete_logical(param_file, "USE_KELVIN_WAVE_OBC", warning_val=(trim(OBC_config)=="kelvin"), &
+       hint="Instead use only OBC_USER_CONFIG = Kelvin.")
+  call obsolete_logical(param_file, "USE_SHELFWAVE_OBC", warning_val=(trim(OBC_config)=="shelfwave"), &
+       hint="Instead use only OBC_USER_CONFIG = shelfwave.")
+  call obsolete_logical(param_file, "USE_DYED_CHANNEL_OBC", warning_val=(trim(OBC_config)=="dyed_channel"), &
+       hint="Instead use only OBC_USER_CONFIG = dyed_channel.")
 
   call obsolete_logical(param_file, "CONVERT_THICKNESS_UNITS", .true.)
   call obsolete_logical(param_file, "MASK_MASSLESS_TRACERS", .false.)

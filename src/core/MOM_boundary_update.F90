@@ -39,10 +39,6 @@ public OBC_case_init, initialize_user_OBCs, update_OBC_data
 !> The control structure for the MOM_boundary_update module
 type, public :: update_OBC_CS ; private
   character(len=200) :: case_config = "none" !< The value of OBC_USER_CONFIG in lowercase
-  logical :: use_Kelvin = .false.       !< If true, use the Kelvin wave open boundary.
-  logical :: use_tidal_bay = .false.    !< If true, use the tidal_bay open boundary.
-  logical :: use_shelfwave = .false.    !< If true, use the shelfwave open boundary.
-  logical :: use_dyed_channel = .false. !< If true, use the dyed channel open boundary.
   logical :: debug_OBCs = .false.       !< If true, write verbose OBC values for debugging purposes.
   logical :: value_update_bug = .true.  !< If true, recover a bug that OBC segment data does not
                                         !! update if all segments use 'value' and none uses 'file'.
@@ -93,18 +89,6 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
   call get_param(param_file, mdl, "OBC_VALUE_UPDATE_BUG", CS%value_update_bug, &
                  "If true, recover a bug that OBC segment data does not update if all segments "//&
                  "use 'value' and none uses 'file'.", default=enable_bugs)
-  call get_param(param_file, mdl, "USE_TIDAL_BAY_OBC", CS%use_tidal_bay, &
-                 "If true, use the tidal_bay open boundary.", &
-                 default=.false.)
-  call get_param(param_file, mdl, "USE_KELVIN_WAVE_OBC", CS%use_Kelvin, &
-                 "If true, use the Kelvin wave open boundary.", &
-                 default=.false.)
-  call get_param(param_file, mdl, "USE_SHELFWAVE_OBC", CS%use_shelfwave, &
-                 "If true, use the shelfwave open boundary.", &
-                 default=.false.)
-  call get_param(param_file, mdl, "USE_DYED_CHANNEL_OBC", CS%use_dyed_channel, &
-                 "If true, use the dyed channel open boundary.", &
-                 default=.false.)
   call get_param(param_file, mdl, "OBC_USER_CONFIG", CS%case_config, default="none", &
                  do_not_log=.true.)  ! This is logged from open_boundary_config.
   CS%case_config = lowercase(CS%case_config)
@@ -119,18 +103,27 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
                  "when DEBUG_OBCS is true.", &
                  default=0, debuggingParam=.true., do_not_log=.not.CS%debug_OBCs)
 
-  if (trim(CS%case_config) == "dome") then
-    call DOME_OBC_init(param_file, US, OBC, tr_Reg)
-  endif
-
-  if (CS%use_tidal_bay) &
-    call tidal_bay_OBC_init(param_file, CS%tidal_bay_OBC, US)
-  if (CS%use_Kelvin) &
-    call Kelvin_OBC_init(param_file, CS%Kelvin_OBC, US)
-  if (CS%use_shelfwave) &
-    call shelfwave_OBC_init(param_file, CS%shelfwave_OBC, G, US)
-  if (CS%use_dyed_channel) &
-    call dyed_channel_OBC_init(param_file, CS%dyed_channel_OBC, US)
+  ! Set up the selected case, and set whether its data vary in time.  For "none" and "dyed_obcs",
+  ! OBC%update_OBC is set in initialize_segment_data.
+  select case (trim(CS%case_config))
+    case ("dome")
+      call DOME_OBC_init(param_file, US, OBC, tr_Reg)
+      OBC%update_OBC = .false.
+    case ("supercritical", "user")
+      OBC%update_OBC = .false.
+    case ("dyed_channel")
+      call dyed_channel_OBC_init(param_file, CS%dyed_channel_OBC, US)
+      OBC%update_OBC = .true.
+    case ("kelvin")
+      call Kelvin_OBC_init(param_file, CS%Kelvin_OBC, US)
+      OBC%update_OBC = .true.
+    case ("shelfwave")
+      call shelfwave_OBC_init(param_file, CS%shelfwave_OBC, G, US)
+      OBC%update_OBC = .true.
+    case ("tidal_bay")
+      call tidal_bay_OBC_init(param_file, CS%tidal_bay_OBC, US)
+      OBC%update_OBC = .true.
+  end select
 
 end subroutine OBC_case_init
 
@@ -161,22 +154,12 @@ subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
     call DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tracer_Reg)
   elseif (trim(config) == "dyed_channel") then
     call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
-    OBC%update_OBC = .true.
   elseif (trim(config) == "dyed_obcs") then
     call dyed_obcs_set_OBC_data(OBC, G, GV, PF, tracer_Reg)
-  elseif (trim(config) == "kelvin") then
-    OBC%update_OBC = .true.
-  elseif (trim(config) == "shelfwave") then
-    OBC%update_OBC = .true.
   elseif (lowercase(trim(config)) == "supercritical") then
     call supercritical_set_OBC_data(OBC, G, GV, US, PF)
-  elseif (trim(config) == "tidal_bay") then
-    OBC%update_OBC = .true.
   elseif (trim(config) == "user") then
     call user_set_OBC_data(OBC, tv, G, GV, PF, tracer_Reg)
-  elseif (.not. trim(config) == "none") then
-    call MOM_error(FATAL, "The open boundary conditions specified by "//&
-            "OBC_USER_CONFIG = "//trim(config)//" have not been fully implemented.")
   endif
 
   call callTree_leave('initialize_user_OBCs()')
@@ -194,14 +177,16 @@ subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
   type(update_OBC_CS),                       pointer       :: CS   !< Control structure for OBCs
   type(time_type),                           intent(in)    :: Time !< Model time
 
-  if (CS%use_tidal_bay) &
-      call tidal_bay_set_OBC_data(OBC, CS%tidal_bay_OBC, G, GV, US, h, Time)
-  if (CS%use_Kelvin)  &
-      call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC, G, GV, US, h, Time)
-  if (CS%use_shelfwave) &
-      call shelfwave_set_OBC_data(OBC, CS%shelfwave_OBC, G, GV, US, h, Time)
-  if (CS%use_dyed_channel) &
+  select case (trim(CS%case_config))
+    case ("dyed_channel")
       call dyed_channel_update_flow(OBC, CS%dyed_channel_OBC, G, GV, US, h, Time)
+    case ("kelvin")
+      call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC, G, GV, US, h, Time)
+    case ("shelfwave")
+      call shelfwave_set_OBC_data(OBC, CS%shelfwave_OBC, G, GV, US, h, Time)
+    case ("tidal_bay")
+      call tidal_bay_set_OBC_data(OBC, CS%tidal_bay_OBC, G, GV, US, h, Time)
+  end select
 
   if (.not. OBC%user_BCs_set_globally) then
     ! Update dynamics
