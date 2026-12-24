@@ -2,7 +2,7 @@
 ! See the LICENSE file for licensing information.
 ! SPDX-License-Identifier: Apache-2.0
 
-!> Dyed open boundary conditions; OBC_USER_CONFIG="dyed_obcs"
+!> Dyed open boundary conditions; OBC_USER_CONFIG="dyed_obcs" or "dyed_channel"
 module dyed_obcs_initialization
 
 use MOM_error_handler,   only : MOM_error, WARNING

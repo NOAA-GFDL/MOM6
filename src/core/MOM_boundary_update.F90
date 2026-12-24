@@ -28,10 +28,9 @@ use Kelvin_initialization,     only : Kelvin_OBC_CS, Kelvin_OBC_init, Kelvin_set
 use Kelvin_initialization,     only : Kelvin_OBC_end
 use shelfwave_initialization,  only : shelfwave_OBC_CS, shelfwave_OBC_init, shelfwave_set_OBC_data
 use shelfwave_initialization,  only : shelfwave_OBC_end
-use dyed_channel_initialization, only : dyed_channel_OBC_CS, dyed_channel_OBC_init
-use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data, dyed_channel_update_flow
-use dyed_channel_initialization, only : dyed_channel_OBC_end
 use dyed_obcs_initialization,  only : dyed_obcs_OBC_init
+use dyed_channel_initialization,  only : dyed_channel_OBC_CS, dyed_channel_OBC_init
+use dyed_channel_initialization,  only : dyed_channel_set_OBC_data, dyed_channel_OBC_end
 use supercritical_initialization, only : supercritical_OBC_CS, supercritical_OBC_init
 use supercritical_initialization, only : supercritical_set_OBC_data, supercritical_OBC_end
 use user_initialization,       only : user_set_OBC_data
@@ -125,6 +124,7 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
     case ("dyed_obcs")
       call dyed_obcs_OBC_init(param_file, GV, OBC, tr_Reg)
     case ("dyed_channel")
+      call dyed_obcs_OBC_init(param_file, GV, OBC, tr_Reg)  ! The dyes are the same as in dyed_obcs.
       call dyed_channel_OBC_init(param_file, CS%dyed_channel_OBC, US)
       OBC%update_OBC = .true.
     case ("kelvin")
@@ -166,8 +166,6 @@ subroutine initialize_user_OBCs(tv, OBC, CS, G, GV, US, PF, tracer_Reg)
   config = lowercase(config)
   if (trim(config) == "dome") then
     call DOME_set_OBC_data(OBC, CS%DOME_OBC, tv, G, GV, US)
-  elseif (trim(config) == "dyed_channel") then
-    call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
   elseif (lowercase(trim(config)) == "supercritical") then
     call supercritical_set_OBC_data(OBC, CS%supercritical_OBC, G, GV)
   elseif (trim(config) == "user") then
@@ -191,7 +189,7 @@ subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
 
   select case (trim(CS%case_config))
     case ("dyed_channel")
-      call dyed_channel_update_flow(OBC, CS%dyed_channel_OBC, G, GV, US, h, Time)
+      call dyed_channel_set_OBC_data(OBC, CS%dyed_channel_OBC, G, GV, US, h, Time)
     case ("kelvin")
       call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC, G, GV, US, h, Time)
     case ("shelfwave")
