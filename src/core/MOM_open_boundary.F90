@@ -58,10 +58,10 @@ public open_boundary_test_extern_uv
 public open_boundary_test_extern_h
 public open_boundary_zero_normal_flow
 public parse_segment_str
-public segment_tracer_registry_init
 public segment_tracer_registry_end
 public segment_thickness_reservoir_init
 public register_segment_tracer
+public get_segment_tracer_index
 public register_temp_salt_segments
 public register_obgc_segments
 public fill_temp_salt_segments
@@ -1416,7 +1416,7 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
         call MOM_error(FATAL, trim(routine_name) // ", " // trim(mesg))
       endif ; enddo
       segment%field(m)%name = rotated_field_name(bgc_input, turns)
-      segment%field(m)%tr_index = get_tracer_index(segment, trim(segment%field(m)%name))
+      segment%field(m)%tr_index = get_segment_tracer_index(segment, trim(segment%field(m)%name))
       call allocate_segment_field_data(segment%field(m), OBC, segment, US, &
                                        inputdir, filename, varname, suffix, 0.0, turns, GV%ke)
     enddo
@@ -4151,21 +4151,28 @@ function lookup_seg_field(OBC_seg, field)
 
 end function lookup_seg_field
 
-!> Return the tracer index from its name
-function get_tracer_index(OBC_seg, tr_name)
-  type(OBC_segment_type), pointer :: OBC_seg !< OBC segment
-  character(len=*), intent(in) :: tr_name   !< The field name
-  integer :: get_tracer_index, it
-  get_tracer_index = -1
-  it = 1
-  do while(allocated(OBC_seg%tr_Reg%Tr(it)%t))
-    if (trim(OBC_seg%tr_Reg%Tr(it)%name) == trim(tr_name)) then
-      get_tracer_index = it
-      exit
+!> Return the position of the named tracer in a segment's tracer registry, or -1 if that segment
+!! has no tracer with that name.  Note that this is the index into segment%tr_Reg%Tr, which is
+!! set by the order in which tracers are registered on the segment, and not the index into the
+!! global tracer registry, which is stored as segment%tr_Reg%Tr(m)%ntr_index.
+integer function get_segment_tracer_index(segment, tr_name)
+  type(OBC_segment_type), intent(in) :: segment !< Open boundary segment
+  character(len=*),       intent(in) :: tr_name !< The name of the tracer being sought
+
+  ! Local variables
+  integer :: m
+
+  get_segment_tracer_index = -1
+  if (.not. associated(segment%tr_Reg)) return
+
+  do m=1,segment%tr_Reg%ntseg
+    ! names are considered case insensitive.
+    if (uppercase(trim(segment%tr_Reg%Tr(m)%name)) == uppercase(trim(tr_name))) then
+      get_segment_tracer_index = m
+      return
     endif
-    it = it + 1
   enddo
-end function get_tracer_index
+end function get_segment_tracer_index
 
 !> Allocate segment data fields
 subroutine allocate_OBC_segment_data(OBC, segment)
@@ -5100,31 +5107,6 @@ subroutine update_OBC_ramp(Time, OBC, US, activate)
   call MOM_error(NOTE, "MOM_open_boundary: update_OBC_ramp set OBC ramp to "//trim(msg))
 end subroutine update_OBC_ramp
 
-!> Initialize the segment tracer registry.
-subroutine segment_tracer_registry_init(param_file, segment)
-  type(param_file_type),      intent(in)      :: param_file !< open file to parse for model parameters
-  type(OBC_segment_type), intent(inout)       :: segment    !<  the segment
-
-  integer, save :: init_calls = 0
-
-! This include declares and sets the variable "version".
-# include "version_variable.h"
-  character(len=40)  :: mdl = "segment_tracer_registry_init" ! This routine's name.
-  !character(len=256) :: mesg    ! Message for error messages.
-
-  if (.not.associated(segment%tr_Reg)) then
-    allocate(segment%tr_Reg)
-  else
-    return
-  endif
-
-  init_calls = init_calls + 1
-
-  ! Read all relevant parameters and write them to the model log.
-  if (init_calls == 1) call log_version(param_file, mdl, version, "")
-
-end subroutine segment_tracer_registry_init
-
 !> Initialize all the segment thickness reservoirs.
 subroutine segment_thickness_reservoir_init(GV, US, OBC, param_file)
   type(param_file_type),  intent(in)    :: param_file !< open file to parse for model parameters
@@ -5226,13 +5208,19 @@ subroutine register_segment_tracer(tr_ptr, ntr_index, param_file, GV, segment, O
     call MOM_error(FATAL, "register_segment_tracer: OBC_scalar and resrv_lfac_in/out are "// &
                           "mutually exclusive for tracer "//trim(tr_ptr%name))
 
-  call segment_tracer_registry_init(param_file, segment)
+  if (.not.associated(segment%tr_Reg)) allocate(segment%tr_Reg)
 
   if (segment%tr_Reg%ntseg>=MAX_FIELDS_) then
     write(mesg,'("Increase MAX_FIELDS_ in MOM_memory.h to at least ",I0," to allow for &
         &all the tracers being registered via register_segment_tracer.")') segment%tr_Reg%ntseg+1
     call MOM_error(FATAL, "MOM register_segment_tracer: "//mesg)
   endif
+
+  ! Check duplicate registrations
+  if (get_segment_tracer_index(segment, tr_ptr%name) > 0) &
+    call MOM_error(FATAL, "register_segment_tracer: tracer "// &
+                          trim(tr_ptr%name)//" is already registered on this segment.")
+
   segment%tr_Reg%ntseg = segment%tr_Reg%ntseg + 1
   ntseg     = segment%tr_Reg%ntseg
 
@@ -5464,7 +5452,7 @@ subroutine fill_obgc_segments(G, GV, OBC, tr_ptr, tr_name)
   do n=1,OBC%number_of_segments
     segment => OBC%segment(n)
     if (.not. segment%on_pe) cycle
-    nt = get_tracer_index(segment, tr_name)
+    nt = get_segment_tracer_index(segment, tr_name)
     if (nt < 0) then
       call MOM_error(FATAL, "fill_obgc_segments: Did not find tracer "// tr_name)
     endif
