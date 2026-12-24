@@ -8,18 +8,18 @@ module DOME_initialization
 
 use MOM_sponge, only : sponge_CS, set_up_sponge_field, initialize_sponge
 use MOM_dyn_horgrid, only : dyn_horgrid_type
-use MOM_error_handler, only : MOM_mesg, MOM_error, FATAL, WARNING, is_root_pe
+use MOM_error_handler, only : MOM_mesg, MOM_error, FATAL
 use MOM_file_parser, only : get_param, log_version, param_file_type
-use MOM_get_input, only : directories
 use MOM_grid, only : ocean_grid_type
-use MOM_open_boundary, only : ocean_OBC_type, OBC_NONE
-use MOM_open_boundary,   only : OBC_segment_type, register_segment_tracer
+use MOM_open_boundary, only : ocean_OBC_type, OBC_segment_type
+use MOM_open_boundary, only : register_segment_tracer, get_segment_tracer_index
 use MOM_tracer_registry, only : tracer_registry_type, tracer_type
 use MOM_tracer_registry, only : tracer_name_lookup
 use MOM_unit_scaling, only : unit_scale_type
 use MOM_variables, only : thermo_var_ptrs
 use MOM_verticalGrid, only : verticalGrid_type
 use MOM_EOS, only : calculate_density, calculate_density_derivs
+use DOME_tracer, only : NTR_DOME => ntr
 
 implicit none ; private
 
@@ -28,12 +28,29 @@ implicit none ; private
 public DOME_initialize_topography
 public DOME_initialize_thickness
 public DOME_initialize_sponges
-public DOME_OBC_init, DOME_set_OBC_data
+public DOME_OBC_init, DOME_set_OBC_data, DOME_OBC_end
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
 ! their mks counterparts with notation like "a velocity [Z T-1 ~> m s-1]".  If the units
 ! vary with the Boussinesq approximation, the Boussinesq variant is given first.
+
+!> Control structure for DOME open boundaries.
+type, public :: DOME_OBC_CS ; private
+  real :: D_edge          !< The thickness of the dense fluid at the inner edge of the inflow [Z ~> m]
+  real :: Ri_trans        !< The shear Richardson number in the transition region of the specified
+                          !! shear profile [nondim]
+  real :: Rlay_range      !< The range of densities [R ~> kg m-3]
+  real :: Rlay_Ref        !< The surface layer's target density [R ~> kg m-3]
+  real :: f_inflow        !< The value of the Coriolis parameter used to determine DOME inflow
+                          !! properties [T-1 ~> s-1]
+  real :: inflow_lon      !< The edge longitude of the DOME inflow in the same units as geolon, often [km]
+  real :: km_to_grid_unit !< The conversion factor from km to the units of latitude often 1 [nondim],
+                          !! but this could be 1000 [m km-1]
+  real :: S_ref           !< The salinity of the inflow, only set with thermodynamics [S ~> ppt]
+  real :: T_light         !< A first guess at the temperature of the lightest layer, only set with
+                          !! thermodynamics [C ~> degC]
+end type DOME_OBC_CS
 
 contains
 
@@ -271,16 +288,70 @@ subroutine DOME_initialize_sponges(G, GV, US, tv, depth_tot, PF, CSp)
 
 end subroutine DOME_initialize_sponges
 
-!> Add DOME to the OBC registry and set up some variables that will be used to guide
-!! code setting up the restart fields related to the OBCs.
-subroutine DOME_OBC_init(param_file, US, OBC, tr_Reg)
-  type(param_file_type),      intent(in) :: param_file !< parameter file.
-  type(unit_scale_type),      intent(in) :: US       !< A dimensional unit scaling type
-  type(ocean_OBC_type),       pointer    :: OBC      !< OBC registry.
-  type(tracer_registry_type), pointer    :: tr_Reg   !< Tracer registry.
+!> Read the parameters of the DOME open boundary, set up some variables that will be used to guide
+!! code setting up the restart fields related to the OBCs, and register the dyes on the segment.
+subroutine DOME_OBC_init(param_file, CS, G, GV, US, OBC, tr_Reg)
+  type(param_file_type),      intent(in)    :: param_file !< parameter file.
+  type(DOME_OBC_CS),          intent(inout) :: CS         !< DOME control structure.
+  type(ocean_grid_type),      intent(in)    :: G          !< The ocean's grid structure.
+  type(verticalGrid_type),    intent(in)    :: GV         !< The ocean's vertical grid structure.
+  type(unit_scale_type),      intent(in)    :: US         !< A dimensional unit scaling type
+  type(ocean_OBC_type),       pointer       :: OBC        !< OBC registry.
+  type(tracer_registry_type), pointer       :: tr_Reg     !< Tracer registry.
+
+  ! Local variables
+  real :: f_0               ! The reference value of the Coriolis parameter [T-1 ~> s-1]
+  logical :: use_temperature ! If true, temperature and salinity are used as state variables.
+  character(len=32) :: name ! The name of a tracer field.
+  character(len=40) :: mdl = "DOME_OBC_init" ! This subroutine's name.
+  integer :: m, ntr_id
+  type(OBC_segment_type), pointer :: segment => NULL()
+  type(tracer_type),      pointer :: tr_ptr => NULL()
 
   if (OBC%number_of_segments /= 1) then
     call MOM_error(FATAL, 'Error in DOME_OBC_init - DOME should have 1 OBC segment', .true.)
+  endif
+
+  if (G%grid_unit_to_L <= 0.) call MOM_error(FATAL, "DOME_initialization: "//&
+          "DOME_OBC_init is only set to work with Cartesian axis units.")
+  if (abs(G%grid_unit_to_L*US%L_to_m - 1000.0) < 1.0e-3) then ! The grid latitudes are in km.
+    CS%km_to_grid_unit = 1.0
+  elseif (abs(G%grid_unit_to_L*US%L_to_m - 1.0) < 1.0e-6) then ! The grid latitudes are in m.
+    CS%km_to_grid_unit = 1000.0
+  else
+    call MOM_error(FATAL, "DOME_initialization: "//&
+          "DOME_OBC_init is not recognizing the value of G%grid_unit_to_L.")
+  endif
+
+  call get_param(param_file, mdl, "DOME_INFLOW_THICKNESS", CS%D_edge, &
+                 "The thickness of the dense DOME inflow at the inner edge.", &
+                 default=300.0, units="m", scale=US%m_to_Z)
+  call get_param(param_file, mdl, "DOME_INFLOW_RI_TRANS", CS%Ri_trans, &
+                 "The shear Richardson number in the transition region of the specified "//&
+                 "DOME inflow shear profile.", default=(1.0/3.0), units="nondim")
+  call get_param(param_file, mdl, "DENSITY_RANGE", CS%Rlay_range, &
+                 "The range of reference potential densities in the layers.", &
+                 units="kg m-3", default=2.0, scale=US%kg_m3_to_R)
+  call get_param(param_file, mdl, "LIGHTEST_DENSITY", CS%Rlay_Ref, &
+                 "The reference potential density used for layer 1.", &
+                 units="kg m-3", default=US%R_to_kg_m3*GV%Rho0, scale=US%kg_m3_to_R)
+  call get_param(param_file, mdl, "F_0", f_0, &
+                 "The reference value of the Coriolis parameter with the betaplane option.", &
+                 units="s-1", default=0.0, scale=US%T_to_s)
+  call get_param(param_file, mdl, "DOME_INFLOW_F", CS%f_inflow, &
+                 "The value of the Coriolis parameter that is used to determine the DOME "//&
+                 "inflow properties.", units="s-1", default=f_0*US%s_to_T, scale=US%T_to_s)
+  call get_param(param_file, mdl, "DOME_INFLOW_LON", CS%inflow_lon, &
+                 "The edge longitude of the DOME inflow.", units="km", default=1000.0, &
+                 scale=CS%km_to_grid_unit)
+  call get_param(param_file, mdl, "ENABLE_THERMODYNAMICS", use_temperature, &
+                 default=.true., do_not_log=.true.)  ! This is logged from MOM.F90.
+  if (use_temperature) then
+    call get_param(param_file, mdl, "S_REF", CS%S_ref, &
+                 units="ppt", default=35.0, scale=US%ppt_to_S, do_not_log=.true.)
+    call get_param(param_file, mdl, "DOME_T_LIGHT", CS%T_light, &
+                 "A first guess at the temperature of the lightest layer in the DOME test case.", &
+                 units="degC", default=25.0, scale=US%degC_to_C)
   endif
 
   ! Store this information for use in setting up the OBC restarts for tracer reservoirs.
@@ -293,14 +364,41 @@ subroutine DOME_OBC_init(param_file, US, OBC, tr_Reg)
     OBC%tracer_y_reservoirs_used(1) = .true.
   endif
 
+  segment => OBC%segment(1)
+  if (.not. segment%on_pe) return
+
+  ! DOME does not support T/S yet.  With SPONGE = True, DOME_initialize_sponges would also stop.
+  ! With SPONGE = False, load_OBC_tracer_reservoirs would zero the salinity and tr_D1 reservoirs.
+  if (get_segment_tracer_index(segment, 'temp') > 0) call MOM_error(FATAL, "DOME_OBC_init: "//&
+      "OBC_USER_CONFIG = DOME does not work with ENABLE_THERMODYNAMICS = True.")
+
+  ! The tr_D1 inflow profile is set in DOME_set_OBC_data; all other dyes flow in at 0.
+  name = 'tr_D1'
+  call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, name)
+  call register_segment_tracer(tr_ptr, ntr_id, param_file, GV, segment)
+  do m=2,NTR_DOME
+    write(name,'("tr_D",I0)') m
+    call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, name)
+    call register_segment_tracer(tr_ptr, ntr_id, param_file, GV, segment, OBC_scalar=0.0)
+  enddo
+
 end subroutine DOME_OBC_init
+
+!> Clean up the DOME open boundary control structure.
+subroutine DOME_OBC_end(CS)
+  type(DOME_OBC_CS), intent(inout) :: CS !< DOME control structure.
+
+  ! There is nothing to deallocate in this control structure.
+
+end subroutine DOME_OBC_end
 
 !> This subroutine sets the properties of flow at open boundary conditions.
 !! This particular example is for the DOME inflow describe in Legg et al. 2006.
-subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
+subroutine DOME_set_OBC_data(OBC, CS, tv, G, GV, US)
   type(ocean_OBC_type),       pointer    :: OBC !< This open boundary condition type specifies
                                                 !! whether, where, and what open boundary
                                                 !! conditions are used.
+  type(DOME_OBC_CS),          intent(in) :: CS  !< DOME control structure.
   type(thermo_var_ptrs),      intent(in) :: tv  !< A structure containing pointers to any
                               !! available thermodynamic fields, including potential
                               !! temperature and salinity or mixed layer density. Absent
@@ -308,9 +406,6 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
   type(ocean_grid_type),      intent(in) :: G   !< The ocean's grid structure.
   type(verticalGrid_type),    intent(in) :: GV  !< The ocean's vertical grid structure.
   type(unit_scale_type),      intent(in) :: US  !< A dimensional unit scaling type
-  type(param_file_type),      intent(in) :: PF  !< A structure indicating the open file
-                              !! to parse for model parameter values.
-  type(tracer_registry_type), pointer    :: tr_Reg !< Tracer registry.
 
   ! Local variables
   real :: T0(SZK_(GV))       ! A profile of target temperatures [C ~> degC]
@@ -319,8 +414,6 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
   real :: drho_dT(SZK_(GV))  ! Derivative of density with temperature [R C-1 ~> kg m-3 degC-1].
   real :: drho_dS(SZK_(GV))  ! Derivative of density with salinity [R S-1 ~> kg m-3 ppt-1].
   real :: rho_guess(SZK_(GV)) ! Potential density at T0 & S0 [R ~> kg m-3].
-  real :: S_ref             ! A default value for salinities [S ~> ppt]
-  real :: T_light           ! A first guess at the temperature of the lightest layer [C ~> degC]
   ! The following variables are used to set up the transport in the DOME example.
   real :: tr_0              ! The total integrated inflow transport [H L2 T-1 ~> m3 s-1 or kg s-1]
   real :: tr_k              ! The integrated inflow transport of a layer [H L2 T-1 ~> m3 s-1 or kg s-1]
@@ -332,89 +425,30 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
   real :: rc                ! The relative position of the center of a layer [nondim]
   real :: lon_im1           ! An extrapolated value for the longitude of the western edge of a
                             ! v-velocity face, in the same units as G%geoLon [km]
-  real :: D_edge            ! The thickness [Z ~> m] of the dense fluid at the
-                            ! inner edge of the inflow
-  real :: RLay_range        ! The range of densities [R ~> kg m-3].
-  real :: Rlay_Ref          ! The surface layer's target density [R ~> kg m-3].
-  real :: f_0               ! The reference value of the Coriolis parameter [T-1 ~> s-1]
-  real :: f_inflow          ! The value of the Coriolis parameter used to determine DOME inflow
-                            ! properties [T-1 ~> s-1]
   real :: g_prime_tot       ! The reduced gravity across all layers [L2 Z-1 T-2 ~> m s-2]
   real :: Def_Rad           ! The deformation radius, based on fluid of thickness D_edge [L ~> m]
-  real :: inflow_lon        ! The edge longitude of the DOME inflow in the same units as geolon, often [km]
   real :: I_Def_Rad         ! The inverse of the deformation radius in the same units as G%geoLon [km-1]
-  real :: Ri_trans          ! The shear Richardson number in the transition
-                            ! region of the specified shear profile [nondim]
-  real :: km_to_grid_unit   ! The conversion factor from km to the units of latitude often 1 [nondim],
-                            ! but this could be 1000 [m km-1]
-  character(len=32)  :: name ! The name of a tracer field.
-  character(len=40)  :: mdl = "DOME_set_OBC_data" ! This subroutine's name.
-  integer :: i, j, k, itt, m, nz, ntr_id, nt
+  integer :: i, j, k, itt, nz, nt
   integer :: isd, ied, JsdB, JedB
   type(OBC_segment_type), pointer :: segment => NULL()
-  type(tracer_type),      pointer :: tr_ptr => NULL()
 
   nz = GV%ke
-
-  if (G%grid_unit_to_L <= 0.) call MOM_error(FATAL, "DOME_initialization: "//&
-          "DOME_initialize_topography is only set to work with Cartesian axis units.")
-  if (abs(G%grid_unit_to_L*US%L_to_m - 1000.0) < 1.0e-3) then ! The grid latitudes are in km.
-    km_to_grid_unit = 1.0
-  elseif (abs(G%grid_unit_to_L*US%L_to_m - 1.0) < 1.0e-6) then ! The grid latitudes are in m.
-    km_to_grid_unit = 1000.0
-  else
-    call MOM_error(FATAL, "DOME_initialization: "//&
-          "DOME_initialize_topography is not recognizing the value of G%grid_unit_to_L.")
-  endif
-
-  call get_param(PF, mdl, "DOME_INFLOW_THICKNESS", D_edge, &
-                 "The thickness of the dense DOME inflow at the inner edge.", &
-                 default=300.0, units="m", scale=US%m_to_Z)
-  call get_param(PF, mdl, "DOME_INFLOW_RI_TRANS", Ri_trans, &
-                 "The shear Richardson number in the transition region of the specified "//&
-                 "DOME inflow shear profile.", default=(1.0/3.0), units="nondim")
-  call get_param(PF, mdl, "DENSITY_RANGE", Rlay_range, &
-                 "The range of reference potential densities in the layers.", &
-                 units="kg m-3", default=2.0, scale=US%kg_m3_to_R)
-  call get_param(PF, mdl, "LIGHTEST_DENSITY", Rlay_Ref, &
-                 "The reference potential density used for layer 1.", &
-                 units="kg m-3", default=US%R_to_kg_m3*GV%Rho0, scale=US%kg_m3_to_R)
-  call get_param(PF, mdl, "F_0", f_0, &
-                 "The reference value of the Coriolis parameter with the betaplane option.", &
-                 units="s-1", default=0.0, scale=US%T_to_s)
-  call get_param(PF, mdl, "DOME_INFLOW_F", f_inflow, &
-                 "The value of the Coriolis parameter that is used to determine the DOME "//&
-                 "inflow properties.", units="s-1", default=f_0*US%s_to_T, scale=US%T_to_s)
-  call get_param(PF, mdl, "DOME_INFLOW_LON", inflow_lon, &
-                 "The edge longitude of the DOME inflow.", units="km", default=1000.0, scale=km_to_grid_unit)
-  if (associated(tv%S) .or. associated(tv%T)) then
-    call get_param(PF, mdl, "S_REF", S_ref, &
-                 units="ppt", default=35.0, scale=US%ppt_to_S, do_not_log=.true.)
-    call get_param(PF, mdl, "DOME_T_LIGHT", T_light, &
-                 "A first guess at the temperature of the lightest layer in the DOME test case.", &
-                 units="degC", default=25.0, scale=US%degC_to_C)
-  endif
 
   if (.not. associated(OBC)) return
 
   if (GV%Boussinesq) then
-    g_prime_tot = GV%g_Earth_rho_Bous * Rlay_range
-    Def_Rad = sqrt(D_edge*g_prime_tot) / abs(f_inflow)
-    tr_0 = (-D_edge*sqrt(D_edge*g_prime_tot)*0.5*Def_Rad) * GV%Z_to_H
+    g_prime_tot = GV%g_Earth_rho_Bous * CS%Rlay_range
+    Def_Rad = sqrt(CS%D_edge*g_prime_tot) / abs(CS%f_inflow)
+    tr_0 = (-CS%D_edge*sqrt(CS%D_edge*g_prime_tot)*0.5*Def_Rad) * GV%Z_to_H
   else
-    g_prime_tot = (GV%g_Earth / (Rlay_Ref + 0.5*Rlay_range)) * Rlay_range
-    Def_Rad = sqrt(D_edge*g_prime_tot) / abs(f_inflow)
-    tr_0 = (-D_edge*sqrt(D_edge*g_prime_tot)*0.5*Def_Rad) * (Rlay_Ref + 0.5*Rlay_range) * GV%RZ_to_H
+    g_prime_tot = (GV%g_Earth / (CS%Rlay_Ref + 0.5*CS%Rlay_range)) * CS%Rlay_range
+    Def_Rad = sqrt(CS%D_edge*g_prime_tot) / abs(CS%f_inflow)
+    tr_0 = (-CS%D_edge*sqrt(CS%D_edge*g_prime_tot)*0.5*Def_Rad) * (CS%Rlay_Ref + 0.5*CS%Rlay_range) * GV%RZ_to_H
   endif
 
-  I_Def_Rad = 1.0 / ((1.0e-3*US%L_to_m*km_to_grid_unit) * Def_Rad)
+  I_Def_Rad = 1.0 / ((1.0e-3*US%L_to_m*CS%km_to_grid_unit) * Def_Rad)
   ! This is mathematically equivalent to
   ! I_Def_Rad = G%grid_unit_to_L / Def_Rad
-
-  if (OBC%number_of_segments /= 1) then
-    call MOM_error(WARNING, 'Error in DOME OBC segment setup', .true.)
-    return   !!! Need a better error message here
-  endif
 
   segment => OBC%segment(1)
   if (.not. segment%on_pe) return
@@ -431,37 +465,41 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
     rc = -1.0 + real(k-1)/real(nz-1)
 
     ! These come from assuming geostrophy and a constant Ri profile.
-    yt = (2.0*Ri_trans*rst + Ri_trans + 2.0)/(2.0 - Ri_trans)
-    yb = (2.0*Ri_trans*rsb + Ri_trans + 2.0)/(2.0 - Ri_trans)
-    tr_k = tr_0 * (2.0/(Ri_trans*(2.0-Ri_trans))) * &
+    yt = (2.0*CS%Ri_trans*rst + CS%Ri_trans + 2.0)/(2.0 - CS%Ri_trans)
+    yb = (2.0*CS%Ri_trans*rsb + CS%Ri_trans + 2.0)/(2.0 - CS%Ri_trans)
+    tr_k = tr_0 * (2.0/(CS%Ri_trans*(2.0-CS%Ri_trans))) * &
            ((log(yt)+1.0)/yt - (log(yb)+1.0)/yb)
-    v_k = -sqrt(D_edge*g_prime_tot)*log((2.0 + Ri_trans*(1.0 + 2.0*rc)) / &
-                                        (2.0 - Ri_trans))
-    if (k == nz)  tr_k = tr_k + tr_0 * (2.0/(Ri_trans*(2.0+Ri_trans))) * &
-                                       log((2.0+Ri_trans)/(2.0-Ri_trans))
+    v_k = -sqrt(CS%D_edge*g_prime_tot)*log((2.0 + CS%Ri_trans*(1.0 + 2.0*rc)) / &
+                                           (2.0 - CS%Ri_trans))
+    if (k == nz)  tr_k = tr_k + tr_0 * (2.0/(CS%Ri_trans*(2.0+CS%Ri_trans))) * &
+                                       log((2.0+CS%Ri_trans)/(2.0-CS%Ri_trans))
     do J=JsdB,JedB ; do i=isd,ied
       ! Here lon_im1 estimates G%geoLonBu(I-1,J), which may not have been set if
       ! the symmetric memory mode is not being used.
       lon_im1 = 2.0*G%geoLonCv(i,J) - G%geoLonBu(I,J)
-      segment%normal_trans(i,J,k) = tr_k * (exp(-2.0*(lon_im1 - inflow_lon) * I_Def_Rad) - &
-                                  exp(-2.0*(G%geoLonBu(I,J) - inflow_lon) * I_Def_Rad))
-      segment%normal_vel(i,J,k) = v_k * exp(-2.0*(G%geoLonCv(i,J) - inflow_lon) * I_Def_Rad)
+      segment%normal_trans(i,J,k) = tr_k * (exp(-2.0*(lon_im1 - CS%inflow_lon) * I_Def_Rad) - &
+                                  exp(-2.0*(G%geoLonBu(I,J) - CS%inflow_lon) * I_Def_Rad))
+      segment%normal_vel(i,J,k) = v_k * exp(-2.0*(G%geoLonCv(i,J) - CS%inflow_lon) * I_Def_Rad)
     enddo ; enddo
   enddo
 
   !   The inflow values of temperature and salinity also need to be set here if
-  ! these variables are used.  The following code is just a naive example.
+  ! these variables are used.  They are registered in register_temp_salt_segments.
+  ! The following code is just a naive example.
   if (associated(tv%S)) then
-    ! In this example, all S inflows have values given by S_ref.
-    name = 'salt'
-    call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, name)
-    call register_segment_tracer(tr_ptr, ntr_id, PF, GV, segment, OBC_scalar=S_ref, scale=US%ppt_to_S)
+    ! In this example, all S inflows have values given by CS%S_ref.
+    nt = get_segment_tracer_index(segment, 'salt')
+    if (nt < 0) call MOM_error(FATAL, "DOME_set_OBC_data: salt is not registered on the OBC segment.")
+    do k=1,nz ; do J=JsdB,JedB ; do i=isd,ied
+      segment%tr_Reg%Tr(nt)%t(i,J,k) = CS%S_ref
+      segment%tr_Reg%Tr(nt)%tres(i,J,k) = CS%S_ref
+    enddo ; enddo ; enddo
   endif
   if (associated(tv%T)) then
     ! In this example, the T values are set to be consistent with the layer
-    ! target density and a salinity of S_ref.  This code is taken from
+    ! target density and a salinity of CS%S_ref.  This code is taken from
     ! USER_initialize_temp_sal.
-    pres(:) = tv%P_Ref ; S0(:) = S_ref ; T0(1) = T_light
+    pres(:) = tv%P_Ref ; S0(:) = CS%S_ref ; T0(1) = CS%T_light
     call calculate_density(T0(1), S0(1), pres(1), rho_guess(1), tv%eqn_of_state)
     call calculate_density_derivs(T0, S0, pres, drho_dT, drho_dS, tv%eqn_of_state, (/1,1/) )
 
@@ -472,24 +510,19 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
       do k=1,nz ; T0(k) = T0(k) + (GV%Rlay(k)-rho_guess(k)) / drho_dT(k) ; enddo
     enddo
 
-    ! Temperature is tracer 1 for the OBCs.
-    allocate(segment%field(1)%buffer_src(segment%HI%isd:segment%HI%ied,segment%HI%JsdB:segment%HI%JedB,nz))
+    nt = get_segment_tracer_index(segment, 'temp')
+    if (nt < 0) call MOM_error(FATAL, "DOME_set_OBC_data: temp is not registered on the OBC segment.")
     do k=1,nz ; do J=JsdB,JedB ; do i=isd,ied
-      ! With the revised OBC code, buffer_src uses the same rescaled units as for tracers.
-      segment%field(1)%buffer_src(i,j,k) = T0(k)
+      segment%tr_Reg%Tr(nt)%t(i,J,k) = T0(k)
+      segment%tr_Reg%Tr(nt)%tres(i,J,k) = T0(k)
     enddo ; enddo ; enddo
-    name = 'temp'
-    call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, name)
-    call register_segment_tracer(tr_ptr, ntr_id, PF, GV, segment, scale=US%degC_to_C)
   endif
 
-  ! Dye tr_D1 has an analytical step-profile inflow; register and fill %t/%tres directly.
+  ! Dye tr_D1 has an analytical step-profile inflow; fill %t/%tres directly.
   ! The DOME segment has inflow only, and %tres starts at %t, so these values are used
   ! whatever the reservoir length scales are.
-  name = 'tr_D1'
-  call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, name)
-  call register_segment_tracer(tr_ptr, ntr_id, PF, GV, segment)
-  nt = segment%tr_Reg%ntseg
+  nt = get_segment_tracer_index(segment, 'tr_D1')
+  if (nt < 0) call MOM_error(FATAL, "DOME_set_OBC_data: tr_D1 is not registered on the OBC segment.")
   do k=1,nz
     if (k < nz/2) then
       do J=JsdB,JedB ; do i=isd,ied
@@ -502,13 +535,6 @@ subroutine DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tr_Reg)
         segment%tr_Reg%Tr(nt)%tres(i,J,k) = 1.0
       enddo ; enddo
     endif
-  enddo
-
-  ! All tracers but the first have 0 concentration in their inflows.
-  do m=2,tr_Reg%ntr
-    write(name,'("tr_D",I0)') m
-    call tracer_name_lookup(tr_Reg, ntr_id, tr_ptr, name)
-    call register_segment_tracer(tr_ptr, ntr_id, PF, GV, segment, OBC_scalar=0.0)
   enddo
 
 end subroutine DOME_set_OBC_data

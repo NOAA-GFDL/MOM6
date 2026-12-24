@@ -20,7 +20,8 @@ use MOM_unit_scaling,          only : unit_scale_type
 use MOM_tracer_registry,       only : tracer_registry_type
 use MOM_variables,             only : thermo_var_ptrs
 use MOM_verticalGrid,          only : verticalGrid_type
-use DOME_initialization,       only : DOME_OBC_init, DOME_set_OBC_data
+use DOME_initialization,       only : DOME_OBC_CS, DOME_OBC_init, DOME_set_OBC_data
+use DOME_initialization,       only : DOME_OBC_end
 use tidal_bay_initialization,  only : tidal_bay_OBC_CS, tidal_bay_OBC_init, tidal_bay_set_OBC_data
 use tidal_bay_initialization,  only : tidal_bay_OBC_end
 use Kelvin_initialization,     only : Kelvin_OBC_CS, Kelvin_OBC_init, Kelvin_set_OBC_data
@@ -50,6 +51,7 @@ type, public :: update_OBC_CS ; private
   integer :: nk_OBC_debug = 0           !< The number of layers of OBC segment data to write out
                                         !! in full when DEBUG_OBCS is true.
   !>@{ Control structures for named OBC specifications
+  type(DOME_OBC_CS)          :: DOME_OBC
   type(Kelvin_OBC_CS)        :: Kelvin_OBC
   type(tidal_bay_OBC_CS)     :: tidal_bay_OBC
   type(shelfwave_OBC_CS)     :: shelfwave_OBC
@@ -113,7 +115,7 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
   ! OBC%update_OBC is set in initialize_segment_data.
   select case (trim(CS%case_config))
     case ("dome")
-      call DOME_OBC_init(param_file, US, OBC, tr_Reg)
+      call DOME_OBC_init(param_file, CS%DOME_OBC, G, GV, US, OBC, tr_Reg)
       OBC%update_OBC = .false.
     case ("supercritical")
       call supercritical_OBC_init(param_file, CS%supercritical_OBC, US)
@@ -161,7 +163,7 @@ subroutine initialize_user_OBCs(tv, OBC, CS, G, GV, US, PF, tracer_Reg)
   call get_param(PF, mdl, "OBC_USER_CONFIG", config, default="none", do_not_log=.true.)
   config = lowercase(config)
   if (trim(config) == "dome") then
-    call DOME_set_OBC_data(OBC, tv, G, GV, US, PF, tracer_Reg)
+    call DOME_set_OBC_data(OBC, CS%DOME_OBC, tv, G, GV, US)
   elseif (trim(config) == "dyed_channel") then
     call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
   elseif (trim(config) == "dyed_obcs") then
@@ -223,6 +225,8 @@ subroutine OBC_case_end(CS)
   type(update_OBC_CS), pointer :: CS !< Control structure for OBCs
 
   select case (trim(CS%case_config))
+    case ("dome")
+      call DOME_OBC_end(CS%DOME_OBC)
     case ("supercritical")
       call supercritical_OBC_end(CS%supercritical_OBC)
     case ("dyed_channel")
