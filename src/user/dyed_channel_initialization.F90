@@ -24,8 +24,8 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public dyed_channel_set_OBC_tracer_data, dyed_channel_OBC_end
-public register_dyed_channel_OBC, dyed_channel_update_flow
+public dyed_channel_OBC_init, dyed_channel_set_OBC_tracer_data, dyed_channel_update_flow
+public dyed_channel_OBC_end
 
 !> Control structure for dyed-channel open boundaries.
 type, public :: dyed_channel_OBC_CS ; private
@@ -36,21 +36,14 @@ end type dyed_channel_OBC_CS
 
 contains
 
-!> Add dyed channel to OBC registry.
-logical function register_dyed_channel_OBC(param_file, CS, US)
-  type(param_file_type),     intent(in) :: param_file !< parameter file.
-  type(dyed_channel_OBC_CS), pointer    :: CS         !< Dyed channel control structure.
-  type(unit_scale_type),     intent(in) :: US         !< A dimensional unit scaling type
+!> Read the parameters of the dyed channel open boundaries.
+subroutine dyed_channel_OBC_init(param_file, CS, US)
+  type(param_file_type),     intent(in)    :: param_file !< parameter file.
+  type(dyed_channel_OBC_CS), intent(inout) :: CS         !< Dyed channel control structure.
+  type(unit_scale_type),     intent(in)    :: US         !< A dimensional unit scaling type
 
   ! Local variables
-  character(len=40)  :: mdl = "register_dyed_channel_OBC" ! This subroutine's name.
-
-  if (associated(CS)) then
-    call MOM_error(WARNING, "register_dyed_channel_OBC called with an "// &
-                            "associated control structure.")
-    return
-  endif
-  allocate(CS)
+  character(len=40)  :: mdl = "dyed_channel_OBC_init" ! This subroutine's name.
 
   call get_param(param_file, mdl, "CHANNEL_MEAN_FLOW", CS%zonal_flow, &
                  "Mean zonal flow imposed at upstream open boundary.", &
@@ -62,17 +55,14 @@ logical function register_dyed_channel_OBC(param_file, CS, US)
                  "Frequency of oscillating zonal flow.", &
                  units="s-1", default=0.0, scale=US%T_to_s)
 
-  register_dyed_channel_OBC = .true.
+end subroutine dyed_channel_OBC_init
 
-end function register_dyed_channel_OBC
-
-!> Clean up the dyed_channel OBC from registry.
+!> Clean up the dyed channel open boundary control structure.
 subroutine dyed_channel_OBC_end(CS)
-  type(dyed_channel_OBC_CS), pointer :: CS    !< Dyed channel control structure.
+  type(dyed_channel_OBC_CS), intent(inout) :: CS !< Dyed channel control structure.
 
-  if (associated(CS)) then
-    deallocate(CS)
-  endif
+  ! There is nothing to deallocate in this control structure.
+
 end subroutine dyed_channel_OBC_end
 
 !> This subroutine sets the dye and flow properties at open boundary conditions.
@@ -131,7 +121,7 @@ subroutine dyed_channel_update_flow(OBC, CS, G, GV, US, h, Time)
   type(ocean_OBC_type),       pointer    :: OBC !< This open boundary condition type specifies
                                                 !! whether, where, and what open boundary
                                                 !! conditions are used.
-  type(dyed_channel_OBC_CS),  pointer    :: CS  !< Dyed channel control structure.
+  type(dyed_channel_OBC_CS),  intent(in) :: CS  !< Dyed channel control structure.
   type(ocean_grid_type),      intent(in) :: G   !< The ocean's grid structure.
   type(verticalGrid_type),    intent(in) :: GV  !< The ocean's vertical grid structure.
   type(unit_scale_type),      intent(in) :: US  !< A dimensional unit scaling type
