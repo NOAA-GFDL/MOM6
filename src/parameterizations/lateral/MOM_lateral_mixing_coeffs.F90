@@ -1748,13 +1748,13 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
     allocate(CS%L2grad_u(IsdB:IedB,jsd:jed), source=0.0)
     allocate(CS%L2grad_v(isd:ied,JsdB:JedB), source=0.0)
     CS%id_UH_grad = register_diag_field('ocean_model', 'UH_grad', diag%axesCuL, Time, &
-     'Inverse gradient eddy time-scale, Ux_Hx+Uy_Hy, at u-points', 's-1')
+        'Inverse gradient eddy time-scale, Ux_Hx+Uy_Hy, at u-points', 's-1')
     CS%id_VH_grad = register_diag_field('ocean_model', 'VH_grad', diag%axesCvL, Time, &
-     'Inverse gradient eddy time-scale, Vx_Hx+Vy_Hy, at v-points', 's-1')
+        'Inverse gradient eddy time-scale, Vx_Hx+Vy_Hy, at v-points', 's-1')
     CS%id_L2grad_u = register_diag_field('ocean_model', 'L2grad_u', diag%axesCu1, Time, &
-     'Length scale squared for gradient coefficient, at u-points', 'm2')
+        'Length scale squared for gradient coefficient, at u-points', 'm2')
     CS%id_L2grad_v = register_diag_field('ocean_model', 'L2grad_v', diag%axesCv1, Time, &
-     'Length scale squared for gradient coefficient, at v-points', 'm2')
+        'Length scale squared for gradient coefficient, at v-points', 'm2')
   endif
 
   CS%id_sqg_struct = register_diag_field('ocean_model', 'sqg_struct', diag%axesTl, Time, &
