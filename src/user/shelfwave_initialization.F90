@@ -5,16 +5,14 @@
 !> Configures the model for the idealized shelfwave test case.
 module shelfwave_initialization
 
-use MOM_domains,        only : sum_across_PEs
-use MOM_dyn_horgrid,    only : dyn_horgrid_type
-use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, is_root_pe
-use MOM_file_parser,    only : get_param, log_version, param_file_type
-use MOM_grid,           only : ocean_grid_type
-use MOM_open_boundary,  only : ocean_OBC_type, OBC_NONE, OBC_DIRECTION_W
-use MOM_open_boundary,  only : OBC_segment_type, rotate_OBC_segment_direction
-use MOM_time_manager,   only : time_type, time_to_real
-use MOM_unit_scaling,   only : unit_scale_type
-use MOM_verticalGrid,   only : verticalGrid_type
+use MOM_dyn_horgrid,   only : dyn_horgrid_type
+use MOM_file_parser,   only : get_param, param_file_type
+use MOM_grid,          only : ocean_grid_type
+use MOM_open_boundary, only : ocean_OBC_type, OBC_segment_type, rotate_OBC_segment_direction
+use MOM_open_boundary, only : OBC_DIRECTION_W
+use MOM_time_manager,  only : time_type, time_to_real
+use MOM_unit_scaling,  only : unit_scale_type
+use MOM_verticalGrid,  only : verticalGrid_type
 
 implicit none ; private
 
@@ -46,7 +44,6 @@ subroutine shelfwave_OBC_init(param_file, CS, G, US)
 
   ! Local variables
   real :: PI      ! The ratio of the circumference of a circle to its diameter [nondim]
-  character(len=32)  :: casename = "shelfwave"       !< This case's name.
   real :: jj      ! Cross-shore wave mode [nondim]
   real :: f0      ! Coriolis parameter [T-1 ~> s-1]
   real :: Lx      ! Long-shore length scale of bathymetry [km] or [m]
@@ -121,7 +118,7 @@ subroutine shelfwave_set_OBC_data(OBC, CS, G, GV, US, h, Time)
   type(ocean_OBC_type),    pointer    :: OBC  !< This open boundary condition type specifies
                                               !! whether, where, and what open boundary
                                               !! conditions are used.
-  type(shelfwave_OBC_CS),  intent(in) :: CS   !< tidal bay control structure.
+  type(shelfwave_OBC_CS),  intent(in) :: CS   !< shelfwave control structure.
   type(ocean_grid_type),   intent(in) :: G    !< The ocean's grid structure.
   type(verticalGrid_type), intent(in) :: GV   !< The ocean's vertical grid structure
   type(unit_scale_type),   intent(in) :: US   !< A dimensional unit scaling type

@@ -6,16 +6,13 @@
 !! tidal_bay = Tidally resonant bay from Zygmunt Kowalik's class on tides.
 module tidal_bay_initialization
 
-use MOM_coms,           only : reproducing_sum
-use MOM_dyn_horgrid,    only : dyn_horgrid_type
-use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, WARNING, is_root_pe
-use MOM_file_parser,    only : get_param, log_version, param_file_type
-use MOM_grid,           only : ocean_grid_type
-use MOM_open_boundary,  only : ocean_OBC_type
-use MOM_open_boundary,  only : OBC_segment_type
-use MOM_unit_scaling,   only : unit_scale_type
-use MOM_verticalGrid,   only : verticalGrid_type
-use MOM_time_manager,   only : time_type, time_to_real
+use MOM_coms,          only : reproducing_sum
+use MOM_file_parser,   only : get_param, param_file_type
+use MOM_grid,          only : ocean_grid_type
+use MOM_open_boundary, only : ocean_OBC_type, OBC_segment_type
+use MOM_time_manager,  only : time_type, time_to_real
+use MOM_unit_scaling,  only : unit_scale_type
+use MOM_verticalGrid,  only : verticalGrid_type
 
 implicit none ; private
 
@@ -82,13 +79,10 @@ subroutine tidal_bay_set_OBC_data(OBC, CS, G, GV, US, h, Time)
   real :: PI          ! The ratio of the circumference of a circle to its diameter [nondim]
   real, allocatable :: my_area(:,:) ! The total OBC inflow area [L Z ~> m2]
   integer :: turns    ! Number of index quarter turns
-  integer :: i, j, k, is, ie, js, je, isd, ied, jsd, jed, nz, n
-  integer :: IsdB, IedB, JsdB, JedB
+  integer :: i, j, k, is, ie, js, je, nz, n
   type(OBC_segment_type), pointer :: segment => NULL()
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
-  isd = G%isd ; ied = G%ied ; jsd = G%jsd ; jed = G%jed
-  IsdB = G%IsdB ; IedB = G%IedB ; JsdB = G%JsdB ; JedB = G%JedB
 
   PI = 4.0*atan(1.0)
 

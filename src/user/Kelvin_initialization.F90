@@ -9,16 +9,15 @@
 !! radiate out at the east.
 module Kelvin_initialization
 
-use MOM_dyn_horgrid,    only : dyn_horgrid_type
-use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, is_root_pe
-use MOM_file_parser,    only : get_param, log_version, param_file_type
-use MOM_grid,           only : ocean_grid_type
-use MOM_open_boundary,  only : ocean_OBC_type, OBC_NONE
-use MOM_open_boundary,  only : OBC_segment_type, rotate_OBC_segment_direction
-use MOM_open_boundary,  only : OBC_DIRECTION_N, OBC_DIRECTION_E, OBC_DIRECTION_S, OBC_DIRECTION_W
-use MOM_unit_scaling,   only : unit_scale_type
-use MOM_verticalGrid,   only : verticalGrid_type
-use MOM_time_manager,   only : time_type, time_to_real
+use MOM_dyn_horgrid,   only : dyn_horgrid_type
+use MOM_error_handler, only : MOM_mesg, MOM_error, FATAL
+use MOM_file_parser,   only : get_param, param_file_type
+use MOM_grid,          only : ocean_grid_type
+use MOM_open_boundary, only : ocean_OBC_type, OBC_segment_type, rotate_OBC_segment_direction
+use MOM_open_boundary, only : OBC_DIRECTION_N, OBC_DIRECTION_E, OBC_DIRECTION_S, OBC_DIRECTION_W
+use MOM_time_manager,  only : time_type, time_to_real
+use MOM_unit_scaling,  only : unit_scale_type
+use MOM_verticalGrid,  only : verticalGrid_type
 
 implicit none ; private
 
@@ -50,9 +49,6 @@ type, public :: Kelvin_OBC_CS ; private
                             !! value to retain the value that is set when the OBC segments are initialized.
 end type Kelvin_OBC_CS
 
-! This include declares and sets the variable "version".
-#include "version_variable.h"
-
 contains
 
 !> Read the parameters of the Kelvin wave open boundaries.
@@ -65,7 +61,6 @@ subroutine Kelvin_OBC_init(param_file, CS, US)
   character(len=40)  :: mdl = "Kelvin_OBC_init"  !< This subroutine's name.
   character(len=200) :: config
 
-  call log_version(param_file, mdl, version, "")
   call get_param(param_file, mdl, "KELVIN_WAVE_MODE", CS%mode, &
                  "Vertical Kelvin wave mode imposed at upstream open boundary.", &
                  default=0)
@@ -201,22 +196,21 @@ subroutine Kelvin_set_OBC_data(OBC, CS, G, GV, US, h, Time)
   real    :: mag_SSH ! An overall magnitude of the external wave sea surface height at the coastline [Z ~> m]
   real    :: mag_int ! An overall magnitude of the internal wave at the coastline [L T-1 ~> m s-1]
   real    :: x1, y1  ! Various positions [L ~> m]
-  real    :: x, y    ! Various positions [L ~> m]
+  real    :: x       ! Position along the coastline [L ~> m].  This is never used.
+  real    :: y       ! Position relative to the coastline [L ~> m]
   real    :: sin_wt  ! The sine-based periodicity factor [nondim]
   real    :: cos_wt  ! The cosine-based periodicity factor [nondim]
   real    :: val2    ! The local wave amplitude [Z ~> m]
-  real    :: km_to_L_scale  ! A scaling factor from longitudes in km to L [L km-1 ~> 1e3]
   real    :: sina, cosa  ! The sine and cosine of the coast angle [nondim]
   real    :: normal_sign ! A variable that corrects the sign of normal velocities for rotation [nondim]
   real    :: trans_sign  ! A variable that corrects the sign of transverse velocities for rotation [nondim]
   type(OBC_segment_type), pointer :: segment => NULL()
   integer :: unrot_dir ! The unrotated direction of the segment
   integer :: turns    ! Number of index quarter turns
-  integer :: i, j, k, n, is, ie, js, je, isd, ied, jsd, jed, nz
+  integer :: i, j, k, n, isd, ied, jsd, jed, nz
   integer :: IsdB, IedB, JsdB, JedB, isq, ieq, jsq, jeq, is_vel, ie_vel, js_vel, je_vel
 
-  is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
-  isd = G%isd ; ied = G%ied ; jsd = G%jsd ; jed = G%jed
+  isd = G%isd ; ied = G%ied ; jsd = G%jsd ; jed = G%jed ; nz = GV%ke
   IsdB = G%IsdB ; IedB = G%IedB ; JsdB = G%JsdB ; JedB = G%JedB
 
   if (.not.associated(OBC)) call MOM_error(FATAL, 'Kelvin_initialization.F90: '// &
@@ -290,7 +284,7 @@ subroutine Kelvin_set_OBC_data(OBC, CS, G, GV, US, h, Time)
           x1 = G%grid_unit_to_L * G%geoLonCv(i,J)
           y1 = G%grid_unit_to_L * G%geoLatCv(i,J)
         endif
-        x = (x1 - CS%coast_offset1) * cosa + y1 * sina
+        ! x = (x1 - CS%coast_offset1) * cosa + y1 * sina
         y = -(x1 - CS%coast_offset1) * sina + y1 * cosa
         if (CS%mode == 0) then
           ! Use inside bathymetry
@@ -381,7 +375,7 @@ subroutine Kelvin_set_OBC_data(OBC, CS, G, GV, US, h, Time)
           x1 = G%grid_unit_to_L * G%geoLonCv(i,J)
           y1 = G%grid_unit_to_L * G%geoLatCv(i,J)
         endif
-        x = (x1 - CS%coast_offset1) * cosa + y1 * sina
+        ! x = (x1 - CS%coast_offset1) * cosa + y1 * sina
         y = - (x1 - CS%coast_offset1) * sina + y1 * cosa
         if (CS%mode == 0) then
           if (segment%direction == OBC_DIRECTION_W) then
@@ -454,7 +448,7 @@ subroutine Kelvin_set_OBC_data(OBC, CS, G, GV, US, h, Time)
           endif
           x1 = G%grid_unit_to_L * G%geoLonBu(I,J)
           y1 = G%grid_unit_to_L * G%geoLatBu(I,J)
-          x = (x1 - CS%coast_offset1) * cosa + y1 * sina
+          ! x = (x1 - CS%coast_offset1) * cosa + y1 * sina
           y = - (x1 - CS%coast_offset1) * sina + y1 * cosa
           cff = sqrt(GV%g_Earth * depth_tot_corner )
           val2 = (trans_sign*mag_SSH) * exp(- G%CoriolisBu(I,J) * y / cff)
