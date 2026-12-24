@@ -31,7 +31,7 @@ use shelfwave_initialization,  only : shelfwave_OBC_end
 use dyed_channel_initialization, only : dyed_channel_OBC_CS, dyed_channel_OBC_init
 use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data, dyed_channel_update_flow
 use dyed_channel_initialization, only : dyed_channel_OBC_end
-use dyed_obcs_initialization,  only : dyed_obcs_set_OBC_data
+use dyed_obcs_initialization,  only : dyed_obcs_OBC_init
 use supercritical_initialization, only : supercritical_OBC_CS, supercritical_OBC_init
 use supercritical_initialization, only : supercritical_set_OBC_data, supercritical_OBC_end
 use user_initialization,       only : user_set_OBC_data
@@ -122,6 +122,8 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
       OBC%update_OBC = .false.
     case ("user")
       OBC%update_OBC = .false.
+    case ("dyed_obcs")
+      call dyed_obcs_OBC_init(param_file, GV, OBC, tr_Reg)
     case ("dyed_channel")
       call dyed_channel_OBC_init(param_file, CS%dyed_channel_OBC, US)
       OBC%update_OBC = .true.
@@ -166,8 +168,6 @@ subroutine initialize_user_OBCs(tv, OBC, CS, G, GV, US, PF, tracer_Reg)
     call DOME_set_OBC_data(OBC, CS%DOME_OBC, tv, G, GV, US)
   elseif (trim(config) == "dyed_channel") then
     call dyed_channel_set_OBC_tracer_data(OBC, G, GV, PF, tracer_Reg)
-  elseif (trim(config) == "dyed_obcs") then
-    call dyed_obcs_set_OBC_data(OBC, G, GV, PF, tracer_Reg)
   elseif (lowercase(trim(config)) == "supercritical") then
     call supercritical_set_OBC_data(OBC, CS%supercritical_OBC, G, GV)
   elseif (trim(config) == "user") then
