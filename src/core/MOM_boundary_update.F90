@@ -31,7 +31,8 @@ use dyed_channel_initialization, only : dyed_channel_OBC_CS, dyed_channel_OBC_in
 use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data, dyed_channel_update_flow
 use dyed_channel_initialization, only : dyed_channel_OBC_end
 use dyed_obcs_initialization,  only : dyed_obcs_set_OBC_data
-use supercritical_initialization, only : supercritical_set_OBC_data
+use supercritical_initialization, only : supercritical_OBC_CS, supercritical_OBC_init
+use supercritical_initialization, only : supercritical_set_OBC_data, supercritical_OBC_end
 use user_initialization,       only : user_set_OBC_data
 
 implicit none ; private
@@ -49,10 +50,11 @@ type, public :: update_OBC_CS ; private
   integer :: nk_OBC_debug = 0           !< The number of layers of OBC segment data to write out
                                         !! in full when DEBUG_OBCS is true.
   !>@{ Control structures for named OBC specifications
-  type(Kelvin_OBC_CS)       :: Kelvin_OBC
-  type(tidal_bay_OBC_CS)    :: tidal_bay_OBC
-  type(shelfwave_OBC_CS)    :: shelfwave_OBC
-  type(dyed_channel_OBC_CS) :: dyed_channel_OBC
+  type(Kelvin_OBC_CS)        :: Kelvin_OBC
+  type(tidal_bay_OBC_CS)     :: tidal_bay_OBC
+  type(shelfwave_OBC_CS)     :: shelfwave_OBC
+  type(dyed_channel_OBC_CS)  :: dyed_channel_OBC
+  type(supercritical_OBC_CS) :: supercritical_OBC
   !>@}
 end type update_OBC_CS
 
@@ -113,7 +115,10 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
     case ("dome")
       call DOME_OBC_init(param_file, US, OBC, tr_Reg)
       OBC%update_OBC = .false.
-    case ("supercritical", "user")
+    case ("supercritical")
+      call supercritical_OBC_init(param_file, CS%supercritical_OBC, US)
+      OBC%update_OBC = .false.
+    case ("user")
       OBC%update_OBC = .false.
     case ("dyed_channel")
       call dyed_channel_OBC_init(param_file, CS%dyed_channel_OBC, US)
@@ -132,13 +137,14 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
 end subroutine OBC_case_init
 
 !> Set the initial open boundary data of the configuration selected by OBC_USER_CONFIG.
-subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
+subroutine initialize_user_OBCs(tv, OBC, CS, G, GV, US, PF, tracer_Reg)
   type(ocean_grid_type),      intent(inout) :: G    !< The ocean's grid structure.
   type(verticalGrid_type),    intent(in)    :: GV   !< The ocean's vertical grid structure.
   type(unit_scale_type),      intent(in)    :: US   !< A dimensional unit scaling type
   type(thermo_var_ptrs),      intent(inout) :: tv   !< A structure pointing to various thermodynamic
                                                     !! variables
   type(ocean_OBC_type),       pointer       :: OBC   !< The open boundary condition control structure.
+  type(update_OBC_CS),        pointer       :: CS   !< Control structure for OBCs
   type(param_file_type),      intent(in)    :: PF   !< A structure indicating the open file to parse
                                                     !! for model parameter values.
   type(tracer_registry_type), pointer       :: tracer_Reg !< A pointer to the tracer registry
@@ -161,7 +167,7 @@ subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
   elseif (trim(config) == "dyed_obcs") then
     call dyed_obcs_set_OBC_data(OBC, G, GV, PF, tracer_Reg)
   elseif (lowercase(trim(config)) == "supercritical") then
-    call supercritical_set_OBC_data(OBC, G, GV, US, PF)
+    call supercritical_set_OBC_data(OBC, CS%supercritical_OBC, G, GV)
   elseif (trim(config) == "user") then
     call user_set_OBC_data(OBC, tv, G, GV, PF, tracer_Reg)
   endif
@@ -217,6 +223,8 @@ subroutine OBC_case_end(CS)
   type(update_OBC_CS), pointer :: CS !< Control structure for OBCs
 
   select case (trim(CS%case_config))
+    case ("supercritical")
+      call supercritical_OBC_end(CS%supercritical_OBC)
     case ("dyed_channel")
       call dyed_channel_OBC_end(CS%dyed_channel_OBC)
     case ("kelvin")
