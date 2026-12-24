@@ -10,7 +10,7 @@
 module Kelvin_initialization
 
 use MOM_dyn_horgrid,    only : dyn_horgrid_type
-use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, WARNING, is_root_pe
+use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, is_root_pe
 use MOM_file_parser,    only : get_param, log_version, param_file_type
 use MOM_grid,           only : ocean_grid_type
 use MOM_open_boundary,  only : ocean_OBC_type, OBC_NONE
@@ -24,8 +24,8 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public Kelvin_set_OBC_data, Kelvin_initialize_topography
-public register_Kelvin_OBC, Kelvin_OBC_end
+public Kelvin_initialize_topography
+public Kelvin_OBC_init, Kelvin_set_OBC_data
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -55,22 +55,15 @@ end type Kelvin_OBC_CS
 
 contains
 
-!> Add Kelvin wave to OBC registry.
-logical function register_Kelvin_OBC(param_file, CS, US)
-  type(param_file_type),    intent(in) :: param_file !< parameter file.
-  type(Kelvin_OBC_CS),      pointer    :: CS         !< Kelvin wave control structure.
-  type(unit_scale_type),    intent(in) :: US         !< A dimensional unit scaling type
+!> Read the parameters of the Kelvin wave open boundaries.
+subroutine Kelvin_OBC_init(param_file, CS, US)
+  type(param_file_type),    intent(in)    :: param_file !< parameter file.
+  type(Kelvin_OBC_CS),      intent(inout) :: CS         !< Kelvin wave control structure.
+  type(unit_scale_type),    intent(in)    :: US         !< A dimensional unit scaling type
 
   ! Local variables
-  character(len=40)  :: mdl = "register_Kelvin_OBC"  !< This subroutine's name.
+  character(len=40)  :: mdl = "Kelvin_OBC_init"  !< This subroutine's name.
   character(len=200) :: config
-
-  if (associated(CS)) then
-    call MOM_error(WARNING, "register_Kelvin_OBC called with an "// &
-                            "associated control structure.")
-    return
-  endif
-  allocate(CS)
 
   call log_version(param_file, mdl, version, "")
   call get_param(param_file, mdl, "KELVIN_WAVE_MODE", CS%mode, &
@@ -120,22 +113,11 @@ logical function register_Kelvin_OBC(param_file, CS, US)
                  "the value that is set when the OBC segments are initialized.", &
                  units="s", default=-1.0, scale=US%s_to_T)
 
-  register_Kelvin_OBC = .true.
-
   ! TODO: Revisit and correct the internal Kelvin wave test case.
   ! Specifically, using wave_speed() and investigating adding eta_anom
   ! noted in the comments below.
 
-end function register_Kelvin_OBC
-
-!> Clean up the Kelvin wave OBC from registry.
-subroutine Kelvin_OBC_end(CS)
-  type(Kelvin_OBC_CS), pointer    :: CS         !< Kelvin wave control structure.
-
-  if (associated(CS)) then
-    deallocate(CS)
-  endif
-end subroutine Kelvin_OBC_end
+end subroutine Kelvin_OBC_init
 
 ! -----------------------------------------------------------------------------
 !> This subroutine sets up the Kelvin topography and land mask
@@ -190,7 +172,7 @@ subroutine Kelvin_set_OBC_data(OBC, CS, G, GV, US, h, Time)
   type(ocean_OBC_type),    pointer    :: OBC  !< This open boundary condition type specifies
                                               !! whether, where, and what open boundary
                                               !! conditions are used.
-  type(Kelvin_OBC_CS),     pointer    :: CS   !< Kelvin wave control structure.
+  type(Kelvin_OBC_CS),     intent(in) :: CS   !< Kelvin wave control structure.
   type(ocean_grid_type),   intent(in) :: G    !< The ocean's grid structure.
   type(verticalGrid_type), intent(in) :: GV   !< The ocean's vertical grid structure.
   type(unit_scale_type),   intent(in) :: US   !< A dimensional unit scaling type

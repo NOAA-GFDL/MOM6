@@ -20,16 +20,12 @@ use MOM_unit_scaling,          only : unit_scale_type
 use MOM_tracer_registry,       only : tracer_registry_type
 use MOM_variables,             only : thermo_var_ptrs
 use MOM_verticalGrid,          only : verticalGrid_type
-use DOME_initialization,       only : DOME_set_OBC_data, register_DOME_OBC
-use tidal_bay_initialization,  only : tidal_bay_set_OBC_data, register_tidal_bay_OBC
-use tidal_bay_initialization,  only : tidal_bay_OBC_CS
-use Kelvin_initialization,     only : Kelvin_set_OBC_data, register_Kelvin_OBC
-use Kelvin_initialization,     only : Kelvin_OBC_end, Kelvin_OBC_CS
-use shelfwave_initialization,  only : shelfwave_set_OBC_data, register_shelfwave_OBC
-use shelfwave_initialization,  only : shelfwave_OBC_end, shelfwave_OBC_CS
-use dyed_channel_initialization, only : dyed_channel_update_flow, register_dyed_channel_OBC
-use dyed_channel_initialization, only : dyed_channel_OBC_end, dyed_channel_OBC_CS
-use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data
+use DOME_initialization,       only : DOME_OBC_init, DOME_set_OBC_data
+use tidal_bay_initialization,  only : tidal_bay_OBC_CS, tidal_bay_OBC_init, tidal_bay_set_OBC_data
+use Kelvin_initialization,     only : Kelvin_OBC_CS, Kelvin_OBC_init, Kelvin_set_OBC_data
+use shelfwave_initialization,  only : shelfwave_OBC_CS, shelfwave_OBC_init, shelfwave_set_OBC_data
+use dyed_channel_initialization, only : dyed_channel_OBC_CS, dyed_channel_OBC_init
+use dyed_channel_initialization, only : dyed_channel_set_OBC_tracer_data, dyed_channel_update_flow
 use dyed_obcs_initialization,  only : dyed_obcs_set_OBC_data
 use supercritical_initialization, only : supercritical_set_OBC_data
 use user_initialization,       only : user_set_OBC_data
@@ -38,8 +34,7 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public call_OBC_register, OBC_register_end
-public initialize_user_OBCs, update_OBC_data
+public OBC_case_init, initialize_user_OBCs, update_OBC_data
 
 !> The control structure for the MOM_boundary_update module
 type, public :: update_OBC_CS ; private
@@ -53,11 +48,11 @@ type, public :: update_OBC_CS ; private
                                         !! update if all segments use 'value' and none uses 'file'.
   integer :: nk_OBC_debug = 0           !< The number of layers of OBC segment data to write out
                                         !! in full when DEBUG_OBCS is true.
-  !>@{ Pointers to the control structures for named OBC specifications
-  type(Kelvin_OBC_CS), pointer :: Kelvin_OBC_CSp => NULL()
-  type(tidal_bay_OBC_CS) :: tidal_bay_OBC
-  type(shelfwave_OBC_CS), pointer :: shelfwave_OBC_CSp => NULL()
-  type(dyed_channel_OBC_CS), pointer :: dyed_channel_OBC_CSp => NULL()
+  !>@{ Control structures for named OBC specifications
+  type(Kelvin_OBC_CS)       :: Kelvin_OBC
+  type(tidal_bay_OBC_CS)    :: tidal_bay_OBC
+  type(shelfwave_OBC_CS)    :: shelfwave_OBC
+  type(dyed_channel_OBC_CS) :: dyed_channel_OBC
   !>@}
 end type update_OBC_CS
 
@@ -67,10 +62,9 @@ integer :: id_clock_pass !< A CPU time clock ID
 
 contains
 
-!> The following subroutines and associated definitions provide the
-!! machinery to register and call the subroutines that initialize
-!! open boundary conditions.
-subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
+!> Read the parameters for updating open boundary data, and set up the open boundary case that
+!! is selected by OBC_USER_CONFIG.
+subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
   type(ocean_grid_type),      intent(in) :: G    !< Ocean grid structure
   type(verticalGrid_type),    intent(in) :: GV   !< Ocean vertical grid structure
   type(unit_scale_type),      intent(in) :: US   !< A dimensional unit scaling type
@@ -87,7 +81,7 @@ subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
   if (associated(CS)) then
-    call MOM_error(WARNING, "call_OBC_register called with an associated "// &
+    call MOM_error(WARNING, "OBC_case_init called with an associated "// &
                             "control structure.")
     return
   else ; allocate(CS) ; endif
@@ -126,19 +120,19 @@ subroutine call_OBC_register(G, GV, US, param_file, CS, OBC, tr_Reg)
                  default=0, debuggingParam=.true., do_not_log=.not.CS%debug_OBCs)
 
   if (trim(CS%case_config) == "dome") then
-    call register_DOME_OBC(param_file, US, OBC, tr_Reg)
+    call DOME_OBC_init(param_file, US, OBC, tr_Reg)
   endif
 
-  if (CS%use_tidal_bay) CS%use_tidal_bay = &
-    register_tidal_bay_OBC(param_file, CS%tidal_bay_OBC, US)
-  if (CS%use_Kelvin) CS%use_Kelvin = &
-    register_Kelvin_OBC(param_file, CS%Kelvin_OBC_CSp, US)
-  if (CS%use_shelfwave) CS%use_shelfwave = &
-    register_shelfwave_OBC(param_file, CS%shelfwave_OBC_CSp, G, US)
-  if (CS%use_dyed_channel) CS%use_dyed_channel = &
-    register_dyed_channel_OBC(param_file, CS%dyed_channel_OBC_CSp, US)
+  if (CS%use_tidal_bay) &
+    call tidal_bay_OBC_init(param_file, CS%tidal_bay_OBC, US)
+  if (CS%use_Kelvin) &
+    call Kelvin_OBC_init(param_file, CS%Kelvin_OBC, US)
+  if (CS%use_shelfwave) &
+    call shelfwave_OBC_init(param_file, CS%shelfwave_OBC, G, US)
+  if (CS%use_dyed_channel) &
+    call dyed_channel_OBC_init(param_file, CS%dyed_channel_OBC, US)
 
-end subroutine call_OBC_register
+end subroutine OBC_case_init
 
 !> Set the initial open boundary data of the configuration selected by OBC_USER_CONFIG.
 subroutine initialize_user_OBCs(tv, OBC, G, GV, US, PF, tracer_Reg)
@@ -203,11 +197,11 @@ subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
   if (CS%use_tidal_bay) &
       call tidal_bay_set_OBC_data(OBC, CS%tidal_bay_OBC, G, GV, US, h, Time)
   if (CS%use_Kelvin)  &
-      call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC_CSp, G, GV, US, h, Time)
+      call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC, G, GV, US, h, Time)
   if (CS%use_shelfwave) &
-      call shelfwave_set_OBC_data(OBC, CS%shelfwave_OBC_CSp, G, GV, US, h, Time)
+      call shelfwave_set_OBC_data(OBC, CS%shelfwave_OBC, G, GV, US, h, Time)
   if (CS%use_dyed_channel) &
-      call dyed_channel_update_flow(OBC, CS%dyed_channel_OBC_CSp, G, GV, US, h, Time)
+      call dyed_channel_update_flow(OBC, CS%dyed_channel_OBC, G, GV, US, h, Time)
 
   if (.not. OBC%user_BCs_set_globally) then
     ! Update dynamics
@@ -228,15 +222,6 @@ subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
   if (CS%debug_OBCs) call chksum_OBC_segments(OBC, G, GV, US, CS%nk_OBC_debug)
 
 end subroutine update_OBC_data
-
-!> Clean up the OBC registry.
-subroutine OBC_register_end(CS)
-  type(update_OBC_CS),       pointer    :: CS !< Control structure for OBCs
-
-  if (CS%use_Kelvin) call Kelvin_OBC_end(CS%Kelvin_OBC_CSp)
-
-  if (associated(CS)) deallocate(CS)
-end subroutine OBC_register_end
 
 !> \namespace mom_boundary_update
 !! This module updates the open boundary arrays when time-varying.

@@ -21,8 +21,7 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public tidal_bay_set_OBC_data
-public register_tidal_bay_OBC
+public tidal_bay_OBC_init, tidal_bay_set_OBC_data
 
 !> Control structure for tidal bay open boundaries.
 type, public :: tidal_bay_OBC_CS ; private
@@ -34,12 +33,11 @@ end type tidal_bay_OBC_CS
 
 contains
 
-!> Add tidal bay to OBC registry.
-function register_tidal_bay_OBC(param_file, CS, US)
-  type(param_file_type),    intent(in) :: param_file !< parameter file.
-  type(tidal_bay_OBC_CS),   intent(inout) :: CS      !< tidal bay control structure.
-  type(unit_scale_type),    intent(in) :: US         !< A dimensional unit scaling type
-  logical                              :: register_tidal_bay_OBC
+!> Read the parameters of the tidal bay open boundaries.
+subroutine tidal_bay_OBC_init(param_file, CS, US)
+  type(param_file_type),    intent(in)    :: param_file !< parameter file.
+  type(tidal_bay_OBC_CS),   intent(inout) :: CS         !< tidal bay control structure.
+  type(unit_scale_type),    intent(in)    :: US         !< A dimensional unit scaling type
   character(len=40)  :: mdl = "tidal_bay_initialization" ! This module's name.
 
   call get_param(param_file, mdl, "TIDAL_BAY_FLOW", CS%tide_flow, &
@@ -53,9 +51,7 @@ function register_tidal_bay_OBC(param_file, CS, US)
                  "tidal bay configuration.", &
                  units="m", default=0.1, scale=US%m_to_Z)
 
-  register_tidal_bay_OBC = .true.
-
-end function register_tidal_bay_OBC
+end subroutine tidal_bay_OBC_init
 
 !> This subroutine sets the properties of flow at open boundary conditions.
 subroutine tidal_bay_set_OBC_data(OBC, CS, G, GV, US, h, Time)

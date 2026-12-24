@@ -62,8 +62,7 @@ use MOM_ALE,                   only : ALE_update_regrid_weights, pre_ALE_diagnos
 use MOM_ALE,                   only : ALE_set_extrap_boundaries
 use MOM_ALE_sponge,            only : rotate_ALE_sponge, update_ALE_sponge_field
 use MOM_barotropic,            only : Barotropic_CS
-use MOM_boundary_update,       only : call_OBC_register, OBC_register_end, update_OBC_CS
-use MOM_boundary_update,       only : initialize_user_OBCs
+use MOM_boundary_update,       only : OBC_case_init, initialize_user_OBCs, update_OBC_CS
 use MOM_check_scaling,         only : check_MOM6_scaling_factors
 use MOM_coord_initialization,  only : MOM_initialize_coord, write_vertgrid_file
 use MOM_diabatic_driver,       only : diabatic, diabatic_driver_init, diabatic_CS, extract_diabatic_member
@@ -3222,7 +3221,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
     ! Set up remaining information about open boundary conditions that is needed for OBCs.
     ! Package specific changes to OBCs occur here.
-    call call_OBC_register(G, GV, US, param_file, CS%update_OBC_CSp, CS%OBC, CS%tracer_Reg)
+    call OBC_case_init(G, GV, US, param_file, CS%update_OBC_CSp, CS%OBC, CS%tracer_Reg)
 
     ! This is the equivalent to 2 calls to register_segment_tracer (per segment), which
     ! could occur with the call to update_OBC_data or after the main initialization.
@@ -4793,7 +4792,7 @@ subroutine MOM_end(CS)
   DEALLOC_(CS%u) ; DEALLOC_(CS%v) ; DEALLOC_(CS%h)
   DEALLOC_(CS%uh) ; DEALLOC_(CS%vh)
 
-  if (associated(CS%update_OBC_CSp)) call OBC_register_end(CS%update_OBC_CSp)
+  if (associated(CS%update_OBC_CSp)) deallocate(CS%update_OBC_CSp)
   if (associated(CS%OBC)) call open_boundary_end(CS%OBC)
 
   call verticalGridEnd(CS%GV)
