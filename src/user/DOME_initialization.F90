@@ -28,7 +28,7 @@ implicit none ; private
 public DOME_initialize_topography
 public DOME_initialize_thickness
 public DOME_initialize_sponges
-public DOME_set_OBC_data, register_DOME_OBC
+public DOME_OBC_init, DOME_set_OBC_data
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -273,14 +273,14 @@ end subroutine DOME_initialize_sponges
 
 !> Add DOME to the OBC registry and set up some variables that will be used to guide
 !! code setting up the restart fields related to the OBCs.
-subroutine register_DOME_OBC(param_file, US, OBC, tr_Reg)
+subroutine DOME_OBC_init(param_file, US, OBC, tr_Reg)
   type(param_file_type),      intent(in) :: param_file !< parameter file.
   type(unit_scale_type),      intent(in) :: US       !< A dimensional unit scaling type
   type(ocean_OBC_type),       pointer    :: OBC      !< OBC registry.
   type(tracer_registry_type), pointer    :: tr_Reg   !< Tracer registry.
 
   if (OBC%number_of_segments /= 1) then
-    call MOM_error(FATAL, 'Error in register_DOME_OBC - DOME should have 1 OBC segment', .true.)
+    call MOM_error(FATAL, 'Error in DOME_OBC_init - DOME should have 1 OBC segment', .true.)
   endif
 
   ! Store this information for use in setting up the OBC restarts for tracer reservoirs.
@@ -293,7 +293,7 @@ subroutine register_DOME_OBC(param_file, US, OBC, tr_Reg)
     OBC%tracer_y_reservoirs_used(1) = .true.
   endif
 
-end subroutine register_DOME_OBC
+end subroutine DOME_OBC_init
 
 !> This subroutine sets the properties of flow at open boundary conditions.
 !! This particular example is for the DOME inflow describe in Legg et al. 2006.
