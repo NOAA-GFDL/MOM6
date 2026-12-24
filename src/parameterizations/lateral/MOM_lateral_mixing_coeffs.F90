@@ -1052,7 +1052,6 @@ subroutine calc_slope_functions_using_just_e(h, G, GV, US, CS, e)
   ! and midlatitude deformation radii, using calc_resoln_function as a template.
 
   !$OMP parallel do default(shared) private(E_x,E_y,S2,Hdn,Hup,H_geom,N2)
-
   do k=nz,CS%VarMix_Ktop,-1
 
     ! Calculate the interface slopes E_x and E_y and u- and v- points respectively
@@ -1080,7 +1079,6 @@ subroutine calc_slope_functions_using_just_e(h, G, GV, US, CS, e)
       S2N2_u_local(I,j,k) = (H_geom * S2) * (GV%g_prime(k) / max(Hdn, Hup, CS%h_min_N2) )
     enddo ; enddo
 
-
     do J=js-1,je ; do i=is,ie
       S2 = ( E_y(i,J)**2  + 0.25*( &
             ((E_x(I,j)**2) + (E_x(I-1,j+1)**2)) + ((E_x(I,j+1)**2) + (E_x(I-1,j)**2)) ) )
@@ -1102,7 +1100,6 @@ subroutine calc_slope_functions_using_just_e(h, G, GV, US, CS, e)
       CS%SN_u(I,j) = CS%SN_u(I,j) + S2N2_u_local(I,j,k)
     enddo ; enddo
     ! SN above contains S^2*N^2*H, convert to vertical average of S*N
-
 
     if (use_dztot) then
       do I=is-1,ie
@@ -1126,7 +1123,6 @@ subroutine calc_slope_functions_using_just_e(h, G, GV, US, CS, e)
     do k=nz,CS%VarMix_Ktop,-1 ; do i=is,ie
       CS%SN_v(i,J) = CS%SN_v(i,J) + S2N2_v_local(i,J,k)
     enddo ; enddo
-
 
     if (use_dztot) then
       do i=is,ie
