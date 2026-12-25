@@ -191,7 +191,7 @@ subroutine check_redundant_vC2d(mesg, u_comp, v_comp, G, is, ie, js, je, &
   sc  = 1.0 ; if (present(unscale)) sc = unscale
 
   do i=isd,ied ; do j=jsd,jed
-    u_nonsym(i,j) = u_comp(i,j) ; v_nonsym(i,j) = v_comp(i,j)
+    u_nonsym(I,j) = u_comp(I,j) ; v_nonsym(i,J) = v_comp(i,J)
   enddo ; enddo
 
   if (.not.associated(G%Domain_aux)) call MOM_error(FATAL, &
@@ -201,7 +201,7 @@ subroutine check_redundant_vC2d(mesg, u_comp, v_comp, G, is, ie, js, je, &
   do I=IsdB,IedB ; do j=jsd,jed ; u_resym(I,j) = u_comp(I,j) ; enddo ; enddo
   do i=isd,ied ; do J=JsdB,JedB ; v_resym(i,J) = v_comp(i,J) ; enddo ; enddo
   do i=isd,ied ; do j=jsd,jed
-    u_resym(i,j) = u_nonsym(i,j) ; v_resym(i,j) = v_nonsym(i,j)
+    u_resym(I,j) = u_nonsym(I,j) ; v_resym(i,J) = v_nonsym(i,J)
   enddo ; enddo
   call pass_vector(u_resym, v_resym, G%Domain, direction)
 
@@ -209,23 +209,23 @@ subroutine check_redundant_vC2d(mesg, u_comp, v_comp, G, is, ie, js, je, &
   if (present(is)) is_ch = is ; if (present(ie)) ie_ch = ie
   if (present(js)) js_ch = js ; if (present(js)) je_ch = je
 
-  do i=is_ch,ie_ch ; do j=js_ch+1,je_ch
-    if (u_resym(i,j) /= u_comp(i,j) .and. &
+  do I=is_ch,ie_ch ; do j=js_ch+1,je_ch
+    if (u_resym(I,j) /= u_comp(I,j) .and. &
         redundant_prints(3) < max_redundant_prints) then
       write(mesg2,'(" redundant u-components",2(1pe12.4)," differ by ", &
                     & 1pe12.4," at i,j = ",I0,",",I0," on pe ",I0)') &
-           sc*u_comp(i,j), sc*u_resym(i,j), sc*(u_comp(i,j)-u_resym(i,j)), i, j, pe_here()
+           sc*u_comp(I,j), sc*u_resym(I,j), sc*(u_comp(I,j)-u_resym(I,j)), I, j, pe_here()
       write(0,'(A130)') trim(mesg)//trim(mesg2)
       redundant_prints(3) = redundant_prints(3) + 1
     endif
   enddo ; enddo
-  do i=is_ch+1,ie_ch ; do j=js_ch,je_ch
-    if (v_resym(i,j) /= v_comp(i,j) .and. &
+  do i=is_ch+1,ie_ch ; do J=js_ch,je_ch
+    if (v_resym(i,J) /= v_comp(i,J) .and. &
         redundant_prints(3) < max_redundant_prints) then
       write(mesg2,'(" redundant v-comps",2(1pe12.4)," differ by ", &
                     & 1pe12.4," at i,j = ",I0,",",I0," x,y = ",2(1pe12.4)," on pe ",I0)') &
-           sc*v_comp(i,j), sc*v_resym(i,j), sc*(v_comp(i,j)-v_resym(i,j)), i, j, &
-           G%geoLonBu(i,j), G%geoLatBu(i,j), pe_here()
+           sc*v_comp(i,J), sc*v_resym(i,J), sc*(v_comp(i,J)-v_resym(i,J)), i, J, &
+           G%geoLonCv(i,J), G%geoLatCv(i,J), pe_here()
       write(0,'(A155)') trim(mesg)//trim(mesg2)
       redundant_prints(3) = redundant_prints(3) + 1
     endif
@@ -310,12 +310,12 @@ subroutine check_redundant_sB2d(mesg, array, G, is, ie, js, je, unscale)
   if (present(is)) is_ch = is ; if (present(ie)) ie_ch = ie
   if (present(js)) js_ch = js ; if (present(js)) je_ch = je
 
-  do i=is_ch,ie_ch ; do j=js_ch,je_ch
-    if (a_resym(i,j) /= array(i,j) .and. &
+  do I=is_ch,ie_ch ; do J=js_ch,je_ch
+    if (a_resym(I,J) /= array(I,J) .and. &
         redundant_prints(2) < max_redundant_prints) then
       write(mesg2,'(" Redundant points",2(1pe12.4)," differ by ", &
                     & 1pe12.4," at i,j = ",I0,",",I0," on pe ",I0)') &
-           sc*array(i,j), sc*a_resym(i,j), sc*(array(i,j)-a_resym(i,j)), i, j, pe_here()
+           sc*array(I,J), sc*a_resym(I,J), sc*(array(I,J)-a_resym(I,J)), I, J, pe_here()
       write(0,'(A130)') trim(mesg)//trim(mesg2)
       redundant_prints(2) = redundant_prints(2) + 1
     endif
@@ -406,8 +406,8 @@ subroutine check_redundant_vB2d(mesg, u_comp, v_comp, G, is, ie, js, je, &
   do I=IsdB,IedB ; do J=JsdB,JedB
     u_resym(I,J) = u_comp(I,J) ; v_resym(I,J) = v_comp(I,J)
   enddo ; enddo
-  do i=isd,ied ; do j=jsd,jed
-    u_resym(i,j) = u_nonsym(i,j) ; v_resym(i,j) = v_nonsym(i,j)
+  do I=isd,ied ; do J=jsd,jed
+    u_resym(I,J) = u_nonsym(I,J) ; v_resym(I,J) = v_nonsym(I,J)
   enddo ; enddo
   call pass_vector(u_resym, v_resym, G%Domain, direction, stagger=BGRID_NE)
 
@@ -415,23 +415,23 @@ subroutine check_redundant_vB2d(mesg, u_comp, v_comp, G, is, ie, js, je, &
   if (present(is)) is_ch = is ; if (present(ie)) ie_ch = ie
   if (present(js)) js_ch = js ; if (present(js)) je_ch = je
 
-  do i=is_ch,ie_ch ; do j=js_ch,je_ch
-    if (u_resym(i,j) /= u_comp(i,j) .and. &
+  do I=is_ch,ie_ch ; do J=js_ch,je_ch
+    if (u_resym(I,J) /= u_comp(I,J) .and. &
         redundant_prints(2) < max_redundant_prints) then
       write(mesg2,'(" redundant u-components",2(1pe12.4)," differ by ", &
                     & 1pe12.4," at i,j = ",I0,",",I0," on pe ",I0)') &
-           sc*u_comp(i,j), sc*u_resym(i,j), sc*(u_comp(i,j)-u_resym(i,j)), i, j, pe_here()
+           sc*u_comp(I,J), sc*u_resym(I,J), sc*(u_comp(I,J)-u_resym(I,J)), I, J, pe_here()
       write(0,'(A130)') trim(mesg)//trim(mesg2)
       redundant_prints(2) = redundant_prints(2) + 1
     endif
   enddo ; enddo
-  do i=is_ch,ie_ch ; do j=js_ch,je_ch
-    if (v_resym(i,j) /= v_comp(i,j) .and. &
+  do I=is_ch,ie_ch ; do J=js_ch,je_ch
+    if (v_resym(I,J) /= v_comp(I,J) .and. &
         redundant_prints(2) < max_redundant_prints) then
       write(mesg2,'(" redundant v-comps",2(1pe12.4)," differ by ", &
                     & 1pe12.4," at i,j = ",I0,",",I0," x,y = ",2(1pe12.4)," on pe ",I0)') &
-           sc*v_comp(i,j), sc*v_resym(i,j), sc*(v_comp(i,j)-v_resym(i,j)), i, j, &
-           G%geoLonBu(i,j), G%geoLatBu(i,j), pe_here()
+           sc*v_comp(I,J), sc*v_resym(I,J), sc*(v_comp(I,J)-v_resym(I,J)), I, J, &
+           G%geoLonBu(I,J), G%geoLatBu(I,J), pe_here()
       write(0,'(A155)') trim(mesg)//trim(mesg2)
       redundant_prints(2) = redundant_prints(2) + 1
     endif
