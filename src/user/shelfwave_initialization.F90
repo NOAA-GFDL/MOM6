@@ -7,7 +7,7 @@ module shelfwave_initialization
 
 use MOM_domains,        only : sum_across_PEs
 use MOM_dyn_horgrid,    only : dyn_horgrid_type
-use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, WARNING, is_root_pe
+use MOM_error_handler,  only : MOM_mesg, MOM_error, FATAL, is_root_pe
 use MOM_file_parser,    only : get_param, log_version, param_file_type
 use MOM_grid,           only : ocean_grid_type
 use MOM_open_boundary,  only : ocean_OBC_type, OBC_NONE, OBC_DIRECTION_W
@@ -24,8 +24,7 @@ character(len=40) :: mdl = "shelfwave_initialization" !< This module's name.
 
 ! The following routines are visible to the outside world
 public shelfwave_initialize_topography
-public shelfwave_set_OBC_data
-public register_shelfwave_OBC, shelfwave_OBC_end
+public shelfwave_OBC_init, shelfwave_set_OBC_data
 
 !> Control structure for shelfwave open boundaries.
 type, public :: shelfwave_OBC_CS ; private
@@ -38,13 +37,12 @@ end type shelfwave_OBC_CS
 
 contains
 
-!> Add shelfwave to OBC registry.
-function register_shelfwave_OBC(param_file, CS, G, US)
-  type(param_file_type),    intent(in) :: param_file !< parameter file.
-  type(shelfwave_OBC_CS),   pointer    :: CS         !< shelfwave control structure.
-  type(ocean_grid_type),    intent(in) :: G          !< The ocean's grid structure.
-  type(unit_scale_type),    intent(in) :: US         !< A dimensional unit scaling type
-  logical                              :: register_shelfwave_OBC
+!> Read the parameters of the shelfwave open boundaries.
+subroutine shelfwave_OBC_init(param_file, CS, G, US)
+  type(param_file_type),    intent(in)    :: param_file !< parameter file.
+  type(shelfwave_OBC_CS),   intent(inout) :: CS         !< shelfwave control structure.
+  type(ocean_grid_type),    intent(in)    :: G          !< The ocean's grid structure.
+  type(unit_scale_type),    intent(in)    :: US         !< A dimensional unit scaling type
 
   ! Local variables
   real :: PI      ! The ratio of the circumference of a circle to its diameter [nondim]
@@ -55,13 +53,6 @@ function register_shelfwave_OBC(param_file, CS, G, US)
   real :: Ly      ! Cross-shore length scale [km] or [m]
 
   PI = 4.0*atan(1.0)
-
-  if (associated(CS)) then
-    call MOM_error(WARNING, "register_shelfwave_OBC called with an "// &
-                            "associated control structure.")
-    return
-  endif
-  allocate(CS)
 
   call get_param(param_file, mdl, "F_0", f0, &
                  default=0.0, units="s-1", scale=US%T_to_s, do_not_log=.true.)
@@ -83,18 +74,8 @@ function register_shelfwave_OBC(param_file, CS, G, US)
   CS%kk = jj * PI / G%len_lat
   CS%omega = 2 * CS%alpha * f0 * CS%ll / &
              (CS%kk*CS%kk + CS%alpha*CS%alpha + CS%ll*CS%ll)
-  register_shelfwave_OBC = .true.
 
-end function register_shelfwave_OBC
-
-!> Clean up the shelfwave OBC from registry.
-subroutine shelfwave_OBC_end(CS)
-  type(shelfwave_OBC_CS), pointer    :: CS         !< shelfwave control structure.
-
-  if (associated(CS)) then
-    deallocate(CS)
-  endif
-end subroutine shelfwave_OBC_end
+end subroutine shelfwave_OBC_init
 
 !> Initialization of topography.
 subroutine shelfwave_initialize_topography( D, G, param_file, max_depth, US )
@@ -132,7 +113,7 @@ subroutine shelfwave_set_OBC_data(OBC, CS, G, GV, US, h, Time)
   type(ocean_OBC_type),    pointer    :: OBC  !< This open boundary condition type specifies
                                               !! whether, where, and what open boundary
                                               !! conditions are used.
-  type(shelfwave_OBC_CS),  pointer    :: CS   !< tidal bay control structure.
+  type(shelfwave_OBC_CS),  intent(in) :: CS   !< tidal bay control structure.
   type(ocean_grid_type),   intent(in) :: G    !< The ocean's grid structure.
   type(verticalGrid_type), intent(in) :: GV   !< The ocean's vertical grid structure
   type(unit_scale_type),   intent(in) :: US   !< A dimensional unit scaling type
