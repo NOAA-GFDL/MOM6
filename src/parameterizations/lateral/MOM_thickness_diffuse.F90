@@ -1995,23 +1995,23 @@ subroutine add_detangling_Kh(h, e, Kh_u, Kh_v, KH_u_CFL, KH_v_CFL, tv, dt, G, GV
 
       ! First, populate the diffusivities
       if (n==1) then ! This is a u-column.
-        do i=ish,ie
+        do I=ish,ie
           do_i(I) = (G%OBCmaskCu(I,j) > 0.0)
           Kh_Max_max(I) = KH_u_CFL(I,j)
         enddo
-        do K=1,nz+1 ; do i=ish,ie
+        do K=1,nz+1 ; do I=ish,ie
           Kh_bg(I,K) = KH_u(I,j,K) ; Kh(I,K) = Kh_bg(I,K)
           Kh_min_max_p(I,K) = Kh_bg(I,K) ; Kh_min_max_m(I,K) = Kh_bg(I,K)
           Kh_detangle(I,K) = 0.0
         enddo ; enddo
       else ! This is a v-column.
         do i=ish,ie
-          do_i(i) = (G%OBCmaskCv(i,J) > 0.0) ; Kh_Max_max(I) = KH_v_CFL(i,J)
+          do_i(i) = (G%OBCmaskCv(i,J) > 0.0) ; Kh_Max_max(i) = KH_v_CFL(i,J)
         enddo
         do K=1,nz+1 ; do i=ish,ie
-          Kh_bg(I,K) = KH_v(I,j,K) ; Kh(I,K) = Kh_bg(I,K)
-          Kh_min_max_p(I,K) = Kh_bg(I,K) ; Kh_min_max_m(I,K) = Kh_bg(I,K)
-          Kh_detangle(I,K) = 0.0
+          Kh_bg(i,K) = KH_v(i,J,K) ; Kh(i,K) = Kh_bg(i,K)
+          Kh_min_max_p(i,K) = Kh_bg(i,K) ; Kh_min_max_m(i,K) = Kh_bg(i,K)
+          Kh_detangle(i,K) = 0.0
         enddo ; enddo
       endif
 
@@ -2044,7 +2044,7 @@ subroutine add_detangling_Kh(h, e, Kh_u, Kh_v, KH_u_CFL, KH_v_CFL, tv, dt, G, GV
           Kh_detangle(I,K+1) = Kh_detangle(I,K+1) + wt2*KH_lay_u(I,j,k)
         else ! This is a v-column.
           dH = 0.0
-          Idy_eff = ((G%IareaT(i,j+1) + G%IareaT(i,j)) * G%dx_Cv(I,j))
+          Idy_eff = ((G%IareaT(i,j+1) + G%IareaT(i,j)) * G%dx_Cv(i,J))
           if (Idy_eff > 0.0) &
             dH = I_4t * ((e(i,j+1,K) - e(i,j+1,K+1)) - &
                          (e(i,j,K) - e(i,j,K+1))) / Idy_eff
@@ -2063,8 +2063,8 @@ subroutine add_detangling_Kh(h, e, Kh_u, Kh_v, KH_u_CFL, KH_v_CFL, tv, dt, G, GV
           if (slope_sq > 0.0) then
             wt1 = sl_K**2 / slope_sq ; wt2 = sl_Kp1**2 / slope_sq
           endif
-          Kh_detangle(I,K) = Kh_detangle(I,K) + wt1*KH_lay_v(i,J,k)
-          Kh_detangle(I,K+1) = Kh_detangle(I,K+1) + wt2*KH_lay_v(i,J,k)
+          Kh_detangle(i,K) = Kh_detangle(i,K) + wt1*KH_lay_v(i,J,k)
+          Kh_detangle(i,K+1) = Kh_detangle(i,K+1) + wt2*KH_lay_v(i,J,k)
         endif
 
         if (adH == 0.0) then
@@ -2216,7 +2216,7 @@ subroutine add_detangling_Kh(h, e, Kh_u, Kh_v, KH_u_CFL, KH_v_CFL, tv, dt, G, GV
 !     enddo
 
       if (n==1) then ! This is a u-column.
-        do K=k_top+1,nz ; do i=ish,ie
+        do K=k_top+1,nz ; do I=ish,ie
           if (Kh(I,K) > KH_u(I,j,K)) then
             dKh = (Kh(I,K) - KH_u(I,j,K))
             int_slope_u(I,j,K) = dKh / Kh(I,K)

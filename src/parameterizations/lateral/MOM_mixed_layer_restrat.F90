@@ -1207,7 +1207,7 @@ subroutine mixedlayer_restrat_Bodner(CS, G, GV, US, h, uhtr, vhtr, tv, forces, d
       absf = 0.5*(abs(G%CoriolisBu(I-1,J)) + abs(G%CoriolisBu(I,J)))  ! [T-1 ~> s-1]
       h_sml = 0.5*( little_h(i,j) + little_h(i,j+1) )                 ! [H ~> m or kg m-2]
       h_big = 0.5*( big_H(i,j) + big_H(i,j+1) )                       ! [H ~> m or kg m-2]
-      grd_b = ( buoy_av(i,j+1) - buoy_av(i,j) ) * G%IdyCv(I,j)        ! [L H-1 T-2 ~> s-2 or m3 kg-1 s-2]
+      grd_b = ( buoy_av(i,j+1) - buoy_av(i,j) ) * G%IdyCv(i,J)        ! [L H-1 T-2 ~> s-2 or m3 kg-1 s-2]
       r_wpup = 2. / ( wpup(i,j) + wpup(i,j+1) )                       ! [T2 L-1 H-1 ~> s2 m-2 or m s2 kg-1]
       psi_mag = ( ( ( (0.5*(CS%Cr_space(i,j) + CS%Cr_space(i,j+1))) * grid_dsd ) & ! [L2 H T-1 ~> m3 s-1 or kg s-1]
                   * ( absf * h_sml ) ) * ( ( h_big**2 ) * grd_b ) ) * r_wpup

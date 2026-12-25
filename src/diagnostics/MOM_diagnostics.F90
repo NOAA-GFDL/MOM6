@@ -1397,11 +1397,11 @@ subroutine calculate_energy_diagnostics(u, v, h, uh, vh, ADp, CDp, G, GV, US, CS
     KE_u(:,:) = 0. ; KE_v(:,:) = 0.
     do k=1,nz
       do j=js,je ; do I=Isq,Ieq
-        if (G%mask2dCu(i,j) /= 0.) &
+        if (G%mask2dCu(I,j) /= 0.) &
           KE_u(I,j) = uh(I,j,k) * G%dxCu(I,j) * ADp%gradKEu(I,j,k)
       enddo ; enddo
       do J=Jsq,Jeq ; do i=is,ie
-        if (G%mask2dCv(i,j) /= 0.) &
+        if (G%mask2dCv(i,J) /= 0.) &
           KE_v(i,J) = vh(i,J,k) * G%dyCv(i,J) * ADp%gradKEv(i,J,k)
       enddo ; enddo
       do j=js,je ; do i=is,ie

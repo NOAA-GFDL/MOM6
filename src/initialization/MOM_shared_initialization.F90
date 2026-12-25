@@ -1122,7 +1122,7 @@ subroutine reset_face_lengths_list(G, param_file, US)
             v_line_used(npt) = v_line_used(npt) + 1
             write(stdout,'(A,2F8.2,A,4F8.2,A5,F9.2,A1)') &
                   "read_face_lengths_list : Modifying dx_Cv gridpoint at ",lat,lon," (",&
-                  v_lat(1,npt), v_lat(2,npt), v_lon(1,npt), v_lon(2,npt),") to ",US%L_to_m*G%dx_Cv(I,j),"m"
+                  v_lat(1,npt), v_lat(2,npt), v_lon(1,npt), v_lon(2,npt),") to ",US%L_to_m*G%dx_Cv(i,J),"m"
             write(stdout,'(A,3F8.2,A)') &
                   "read_face_lengths_list : Porous Topography parameters: Dmin, Dmax, Davg (",G%porous_DminV(i,J),&
                   G%porous_DmaxV(i,J), G%porous_DavgV(i,J),")m"
@@ -1311,8 +1311,8 @@ subroutine set_velocity_depth_max(G)
     G%Dopen_u(I,j) = G%Dblock_u(I,j)
   enddo ; enddo
   do i=G%isd,G%ied ; do J=G%jsd,G%jed-1
-    G%Dblock_v(I,J) = G%mask2dCv(i,J) * max(G%bathyT(i,j), G%bathyT(i,j+1))
-    G%Dopen_v(I,J) = G%Dblock_v(I,J)
+    G%Dblock_v(i,J) = G%mask2dCv(i,J) * max(G%bathyT(i,j), G%bathyT(i,j+1))
+    G%Dopen_v(i,J) = G%Dblock_v(i,J)
   enddo ; enddo
 end subroutine set_velocity_depth_max
 ! -----------------------------------------------------------------------------
@@ -1331,8 +1331,8 @@ subroutine set_velocity_depth_min(G)
     G%Dopen_u(I,j) = G%Dblock_u(I,j)
   enddo ; enddo
   do i=G%isd,G%ied ; do J=G%jsd,G%jed-1
-    G%Dblock_v(I,J) = G%mask2dCv(i,J) * min(G%bathyT(i,j), G%bathyT(i,j+1))
-    G%Dopen_v(I,J) = G%Dblock_v(I,J)
+    G%Dblock_v(i,J) = G%mask2dCv(i,J) * min(G%bathyT(i,j), G%bathyT(i,j+1))
+    G%Dopen_v(i,J) = G%Dblock_v(i,J)
   enddo ; enddo
 end subroutine set_velocity_depth_min
 ! -----------------------------------------------------------------------------

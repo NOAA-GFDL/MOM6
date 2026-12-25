@@ -2120,11 +2120,11 @@ subroutine initialize_sponges_file(G, GV, US, use_temperature, tv, u, v, depth_t
       !      call MOM_error(FATAL, "Must provide SPONGE_IDAMP_U_var and SPONGE_IDAMP_V_var")
       call pass_var(Idamp, G%Domain)
       do j=G%jsc,G%jec
-        do i=G%iscB,G%iecB
+        do I=G%IscB,G%IecB
           Idamp_u(I,j) = 0.5*(Idamp(i,j)+Idamp(i+1,j))
         enddo
       enddo
-      do j=G%jscB,G%jecB
+      do J=G%JscB,G%JecB
         do i=G%isc,G%iec
           Idamp_v(i,J) = 0.5*(Idamp(i,j)+Idamp(i,j+1))
         enddo
@@ -2462,8 +2462,8 @@ subroutine set_velocity_depth_max(G)
     G%Dopen_u(I,j) = G%Dblock_u(I,j)
   enddo ; enddo
   do i=G%isd,G%ied ; do J=G%jsd,G%jed-1
-    G%Dblock_v(I,J) = G%mask2dCv(i,J) * max(G%bathyT(i,j), G%bathyT(i,j+1))
-    G%Dopen_v(I,J) = G%Dblock_v(I,J)
+    G%Dblock_v(i,J) = G%mask2dCv(i,J) * max(G%bathyT(i,j), G%bathyT(i,j+1))
+    G%Dopen_v(i,J) = G%Dblock_v(i,J)
   enddo ; enddo
 end subroutine set_velocity_depth_max
 
@@ -2479,8 +2479,8 @@ subroutine set_velocity_depth_min(G)
     G%Dopen_u(I,j) = G%Dblock_u(I,j)
   enddo ; enddo
   do i=G%isd,G%ied ; do J=G%jsd,G%jed-1
-    G%Dblock_v(I,J) = G%mask2dCv(i,J) * min(G%bathyT(i,j), G%bathyT(i,j+1))
-    G%Dopen_v(I,J) = G%Dblock_v(I,J)
+    G%Dblock_v(i,J) = G%mask2dCv(i,J) * min(G%bathyT(i,j), G%bathyT(i,j+1))
+    G%Dopen_v(i,J) = G%Dblock_v(i,J)
   enddo ; enddo
 end subroutine set_velocity_depth_min
 
