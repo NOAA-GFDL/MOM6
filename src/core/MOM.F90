@@ -2451,6 +2451,7 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
                                ! fluxes [J m-2 H-1 C-1 ~> J m-3 degC-1 or J kg-1 degC-1]
   real :: conv2salt            ! A conversion factor for salt fluxes [m H-1 ~> 1] or [kg m-2 H-1 ~> 1]
   character(len=48) :: S_flux_units
+  character(len=48) :: int_tide_energy_config ! Internal tide energy IC configuration string.
 
   type(vardesc) :: vd_T, vd_S  ! Structures describing temperature and salinity variables.
   type(time_type)                 :: Start_time
@@ -3333,6 +3334,13 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       endif
     endif
 
+    if (associated(CS%int_tide_CSp)) then
+      call get_param(param_file, "MOM", "INTERNAL_TIDE_ENERGY_CONFIG", int_tide_energy_config, &
+                     default="zero", do_not_log=.true.)
+      if (new_sim .and. (trim(int_tide_energy_config) == "file")) call MOM_error(FATAL, &
+          "INTERNAL_TIDE_ENERGY_CONFIG = 'file' is not yet supported with ROTATE_INDEX = True.")
+    endif
+
     if (use_ice_shelf) then
       ! These arrays are not initialized in most solo cases, but are needed
       ! when using an ice shelf. Passing the ice shelf diagnostics CS from MOM
@@ -3404,11 +3412,12 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       call MOM_initialize_state(CS%u, CS%v, CS%h, CS%tv, Time, G, GV, US, &
           param_file, dirs, restart_CSp, CS%ALE_CSp, CS%tracer_Reg, &
           CS%sponge_CSp, CS%ALE_sponge_CSp, CS%oda_incupd_CSp, CS%OBC, Time_in, &
-          frac_shelf_h=CS%frac_shelf_h, mass_shelf=CS%mass_shelf)
+          frac_shelf_h=CS%frac_shelf_h, mass_shelf=CS%mass_shelf, int_tide_CSp=CS%int_tide_CSp)
     else
       call MOM_initialize_state(CS%u, CS%v, CS%h, CS%tv, Time, G, GV, US, &
           param_file, dirs, restart_CSp, CS%ALE_CSp, CS%tracer_Reg, &
-          CS%sponge_CSp, CS%ALE_sponge_CSp, CS%oda_incupd_CSp, CS%OBC, Time_in)
+          CS%sponge_CSp, CS%ALE_sponge_CSp, CS%oda_incupd_CSp, CS%OBC, Time_in, &
+          int_tide_CSp=CS%int_tide_CSp)
     endif
 
     ! Reset the first direction if it was found in a restart file.

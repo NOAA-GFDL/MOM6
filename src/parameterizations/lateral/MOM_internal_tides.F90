@@ -17,6 +17,7 @@ use MOM_domains, only       : AGRID, To_South, To_West, To_All, CGRID_NE
 use MOM_domains, only       : create_group_pass, do_group_pass, pass_var, pass_vector
 use MOM_domains, only       : group_pass_type, start_group_pass, complete_group_pass
 use MOM_error_handler, only : MOM_error, FATAL, WARNING, MOM_mesg, is_root_pe
+use MOM_error_handler, only : callTree_enter, callTree_leave
 use MOM_file_parser, only   : read_param, get_param, log_param, log_version, param_file_type
 use MOM_forcing_type,only   : forcing
 use MOM_grid, only          : ocean_grid_type
@@ -40,6 +41,7 @@ implicit none ; private
 #include <MOM_memory.h>
 
 public propagate_int_tide, register_int_tide_restarts
+public initialize_int_tide_energy_from_file
 public internal_tides_init, internal_tides_end
 public get_lowmode_loss, get_lowmode_diffusivity
 
@@ -226,6 +228,7 @@ type, public :: int_tide_CS ; private
   type(wave_speed_CS) :: wave_speed  !< Wave speed control structure
   type(diag_ctrl), pointer :: diag => NULL() !< A structure that is used to regulate the
                         !! timing of diagnostic output.
+  real, allocatable, dimension(:,:,:) :: mask3d_ang !< 3-d land mask for angular diagnostics [nondim]
 
   !>@{ Diag handles
   ! Diag handles relevant to all modes, frequencies, and angles
@@ -1214,7 +1217,7 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
     ! Output 3-D (i,j,a) energy density for each frequency and mode
     do m=1,CS%nMode ; do fr=1,CS%Nfreq ; if (CS%id_En_ang_mode(fr,m) > 0) then
-      call post_data(CS%id_En_ang_mode(fr,m), CS%En(:,:,:,fr,m) , CS%diag)
+      call post_data(CS%id_En_ang_mode(fr,m), CS%En(:,:,:,fr,m), CS%diag, mask=CS%mask3d_ang)
     endif ; enddo ; enddo
 
     ! Output 2-D energy loss (summed over angles, freq, modes)
@@ -1317,7 +1320,8 @@ subroutine propagate_int_tide(h, tv, Nb, Rho_bot, dt, G, GV, US, inttide_input_C
 
     ! Output 3-D (i,j,a) energy loss for each frequency and mode
     do m=1,CS%nMode ; do fr=1,CS%Nfreq ; if (CS%id_itidal_loss_ang_mode(fr,m) > 0) then
-      call post_data(CS%id_itidal_loss_ang_mode(fr,m), CS%TKE_itidal_loss(:,:,:,fr,m) , CS%diag)
+      call post_data(CS%id_itidal_loss_ang_mode(fr,m), CS%TKE_itidal_loss(:,:,:,fr,m), CS%diag, &
+                     mask=CS%mask3d_ang)
     endif ; enddo ; enddo
 
     ! Output 2-D period-averaged horizontal near-bottom mode velocity for each frequency and mode
@@ -3467,6 +3471,12 @@ subroutine register_int_tide_restarts(G, GV, US, param_file, CS, restart_CS)
   call get_param(param_file, "MOM", "INTERNAL_TIDE_FREQS", num_freq, default=1)
   call get_param(param_file, "MOM", "INTERNAL_TIDE_MODES", num_mode, default=1)
 
+  if (num_mode > 5) call MOM_error(FATAL, &
+      "register_int_tide_restarts: INTERNAL_TIDE_MODES cannot exceed 5.")
+  CS%nAngle = num_angle
+  CS%nFreq = num_freq
+  CS%nMode = num_mode
+
   ! define restart units depemding on Boussinesq
   call get_param(param_file, "MOM", "BOUSSINESQ", Boussinesq, &
                  "If true, make the Boussinesq approximation.", default=.true., do_not_log=.true.)
@@ -3569,6 +3579,117 @@ subroutine register_int_tide_restarts(G, GV, US, param_file, CS, restart_CS)
   endif
 
 end subroutine register_int_tide_restarts
+
+!> Initialize internal tide energy density fields (modes 1 to 5) on the model grid from a file.
+subroutine initialize_int_tide_energy_from_file(G, GV, US, param_file, CS, just_read)
+  type(ocean_grid_type),   intent(inout) :: G          !< The ocean's grid structure.
+  type(verticalGrid_type), intent(in)    :: GV         !< The ocean's vertical grid structure.
+  type(unit_scale_type),   intent(in)    :: US         !< A dimensional unit scaling type.
+  type(param_file_type),   intent(in)    :: param_file !< A structure to parse for run-time parameters.
+  type(int_tide_CS),       pointer       :: CS         !< Internal tide control structure.
+  logical,                 intent(in)    :: just_read  !< If true, only read parameters without
+                                                       !! modifying the energy fields.
+
+  ! Local variables
+  character(len=40)  :: mdl = "initialize_int_tide_energy_from_file" ! This subroutine's name.
+  character(len=200) :: filename, energy_file, inputdir ! Strings for file and directory paths.
+  character(len=64), allocatable :: energy_var(:) ! Variable names for each mode in the input file.
+  character(len=32)  :: param_name   ! Run-time parameter name for a mode's IC variable.
+  character(len=32)  :: default_var  ! Default variable name for a mode in the input file.
+  character(len=16)  :: mode_str     ! Vertical mode index formatted as a string.
+  real :: HZ2_T2_to_MKS ! Conversion factor from internal energy density units to file units
+                        ! [m3 s-2 T2 H-1 Z-2 ~> 1] or [J m-2 T2 H-1 Z-2 ~> 1].
+  real :: MKS_to_HZ2_T2 ! Conversion factor from file energy density units to internal units
+                        ! [H Z2 T-2 m-3 s2 ~> 1] or [H Z2 T-2 J-1 m2 ~> 1].
+  logical :: debug      ! If true, write debugging checksums.
+  integer :: is, ie, js, je, m
+
+  if (.not.associated(CS)) call MOM_error(FATAL, &
+      "initialize_int_tide_energy_from_file: called with an unassociated control structure.")
+
+  is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec
+
+  if (.not.just_read) call callTree_enter(trim(mdl)//"(), MOM_internal_tides.F90")
+
+  energy_file = ""
+  call get_param(param_file, mdl, "INTERNAL_TIDE_ENERGY_FILE", energy_file, &
+                 "The name of the internal tide energy initial condition file.", &
+                 fail_if_missing=.not.just_read, do_not_log=just_read)
+  call get_param(param_file, mdl, "INPUTDIR", inputdir, default=".", do_not_log=just_read)
+  inputdir = slasher(inputdir)
+
+  filename = trim(energy_file)
+  if (scan(energy_file, '/') == 0) then ! prepend inputdir if only a filename is given
+    filename = trim(inputdir)//trim(energy_file)
+  endif
+  if (.not.just_read) call log_param(param_file, mdl, "INPUTDIR/INTERNAL_TIDE_ENERGY_FILE", filename)
+
+  allocate(energy_var(CS%nMode))
+  energy_var(:) = ""
+  do m=1,CS%nMode
+    write(mode_str, '(I0)') m
+    param_name = "IW_ENERGY_MODE"//trim(mode_str)//"_IC_VAR"
+    default_var = "IW_energy_mode"//trim(mode_str)
+    call get_param(param_file, mdl, trim(param_name), energy_var(m), &
+                   "The initial condition variable for mode "//trim(mode_str)//&
+                   " internal wave energy density in INTERNAL_TIDE_ENERGY_FILE.", &
+                   default=trim(default_var), do_not_log=just_read)
+  enddo
+
+  call get_param(param_file, mdl, "DEBUG", debug, default=.false., do_not_log=.true.)
+
+  if (just_read) then
+    deallocate(energy_var)
+    return ! All run-time parameters have been read, so return.
+  endif
+
+  if (.not.file_exists(filename, G%Domain)) call MOM_error(FATAL, &
+      "initialize_int_tide_energy_from_file: Unable to open "//trim(filename))
+
+  ! Match the dimensional rescaling used for internal tide restart fields in register_int_tide_restarts.
+  HZ2_T2_to_MKS = GV%H_to_MKS * (US%Z_to_m**2) * (US%s_to_T**2)
+  MKS_to_HZ2_T2 = 1.0 / HZ2_T2_to_MKS
+
+  if (CS%nMode >= 1) call read_mode_energy(CS%En_restart_mode1, 1, energy_var(1))
+  if (CS%nMode >= 2) call read_mode_energy(CS%En_restart_mode2, 2, energy_var(2))
+  if (CS%nMode >= 3) call read_mode_energy(CS%En_restart_mode3, 3, energy_var(3))
+  if (CS%nMode >= 4) call read_mode_energy(CS%En_restart_mode4, 4, energy_var(4))
+  if (CS%nMode >= 5) call read_mode_energy(CS%En_restart_mode5, 5, energy_var(5))
+
+  deallocate(energy_var)
+  call do_group_pass(CS%pass_En, G%Domain)
+
+  call callTree_leave(trim(mdl)//"()")
+
+  contains
+
+  !> Read one internal tide mode energy density array from file, mask land, and copy into CS%En.
+  subroutine read_mode_energy(En_mode, mode_idx, var_name)
+    real, dimension(SZI_(G),SZJ_(G),CS%nAngle,CS%nFreq), &
+                      intent(inout) :: En_mode  !< Mode energy density [H Z2 T-2 ~> m3 s-2 or J m-2]
+    integer,          intent(in)    :: mode_idx !< Vertical mode index (1 to 5)
+    character(len=*), intent(in)    :: var_name !< Variable name in the input file
+
+    integer :: i, j, a, fr
+    character(len=64) :: mesg
+
+    call MOM_read_data(filename, var_name, En_mode(:,:,:,:), G%Domain, &
+                       timelevel=1, scale=MKS_to_HZ2_T2)
+
+    do fr=1,CS%nFreq ; do a=1,CS%nAngle ; do j=js,je ; do i=is,ie
+      if (G%mask2dT(i,j) == 0.0) En_mode(i,j,a,fr) = 0.0
+      CS%En(i,j,a,fr,mode_idx) = En_mode(i,j,a,fr)
+    enddo ; enddo ; enddo ; enddo
+
+    if (debug) then
+      do fr=1,CS%nFreq
+        write(mesg,'("initialize_int_tide_energy: En_mode",I0," fr=",I0)') mode_idx, fr
+        call hchksum(En_mode(:,:,:,fr), trim(mesg), G%HI, haloshift=0, unscale=HZ2_T2_to_MKS)
+      enddo
+    endif
+  end subroutine read_mode_energy
+
+end subroutine initialize_int_tide_energy_from_file
 
 !> This subroutine initializes the internal tides module.
 subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
@@ -4304,6 +4425,13 @@ subroutine internal_tides_init(Time, G, GV, US, param_file, diag, CS)
                                                     var_descript, 'J/m', conversion=HZ2_T2_to_J_m2*GV%Z_to_H*US%m_to_Z)
   enddo ; enddo
 
+  if (any(CS%id_En_ang_mode > 0) .or. any(CS%id_itidal_loss_ang_mode > 0)) then
+    allocate(CS%mask3d_ang(isd:ied, jsd:jed, CS%nAngle), source=0.0)
+    do a=1,CS%nAngle ; do j=jsd,jed ; do i=isd,ied
+      CS%mask3d_ang(i,j,a) = G%mask2dT(i,j)
+    enddo ; enddo ; enddo
+  endif
+
 
   do m=1,CS%nMode
 
@@ -4412,7 +4540,8 @@ subroutine internal_tides_end(CS)
   if (allocated(CS%En_restart_mode4)) deallocate(CS%En_restart_mode4)
   if (allocated(CS%En_restart_mode5)) deallocate(CS%En_restart_mode5)
 
-  ! Diagnostic handles
+  ! Diagnostic handles and masks
+  if (allocated(CS%mask3d_ang)) deallocate(CS%mask3d_ang)
   if (allocated(CS%id_cn)) deallocate(CS%id_cn)
   if (allocated(CS%id_En_mode)) deallocate(CS%id_En_mode)
   if (allocated(CS%id_En_ang_mode)) deallocate(CS%id_En_ang_mode)
