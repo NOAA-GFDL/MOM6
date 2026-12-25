@@ -1199,7 +1199,7 @@ subroutine calc_slope_functions_with_gradient_model(h, G, GV, US, CS, e, uh, vh)
     CS%L2grad_v(i,J) = (G%dxCv(i,J)**2) + (G%dyCv(i,J)**2)
   enddo ; enddo
 
-  do k=nz,CS%VarMix_Ktop,-1
+  do k=1,nz
 
     ! Calculate the gradient slopes Ux_Hx, Vx_Hx, Uy_Hy, Vy_Hy on u- and v-points respectively
     do j=js-1,je+1 ; do I=is-1,ie
