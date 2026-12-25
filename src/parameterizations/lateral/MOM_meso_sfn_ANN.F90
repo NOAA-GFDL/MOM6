@@ -420,8 +420,8 @@ subroutine center_grad_rho(drdx_u, drdy_v, drdx_c, drdy_c, G, GV, CS)
 
   do K=1, nz+1
     do j=js-shift-1,je+shift+1 ; do i=is-shift-1,ie+shift+1
-      drdx_c(i,j,K) = 0.5 * (drdx_u(i-1,j,K) * G%mask2dCu(i-1,j) + drdx_u(i,j,K) * G%mask2dCu(i,j)) * G%mask2dT(i,j)
-      drdy_c(i,j,K) = 0.5 * (drdy_v(i,j-1,K) * G%mask2dCv(i,j-1) + drdy_v(i,j,K) * G%mask2dCv(i,j)) * G%mask2dT(i,j)
+      drdx_c(i,j,K) = 0.5 * (drdx_u(I-1,j,K) * G%mask2dCu(I-1,j) + drdx_u(I,j,K) * G%mask2dCu(I,j)) * G%mask2dT(i,j)
+      drdy_c(i,j,K) = 0.5 * (drdy_v(i,J-1,K) * G%mask2dCv(i,J-1) + drdy_v(i,J,K) * G%mask2dCv(i,J)) * G%mask2dT(i,j)
     enddo ; enddo
   enddo
 

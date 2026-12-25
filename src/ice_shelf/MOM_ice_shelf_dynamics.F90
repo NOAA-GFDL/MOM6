@@ -3808,7 +3808,7 @@ subroutine CG_action(CS, uret, vret, u_shlf, v_shlf, Phi, Phisub, umask, vmask, 
                                      u_curr(I-1:I,J-1:J), v_curr(I-1:I,J-1:J), &
                                      u_shlf(I-1:I,J-1:J), v_shlf(I-1:I,J-1:J), &
                                      bathyT(i,j), dens_ratio, i, j, fB_e, use_newton, Usub, Vsub, &
-                                     G%dxCv(i,j-1), G%dxCv(i,j), G%dyCu(i-1,j), G%dyCu(i,j), G%IareaT(i,j))
+                                     G%dxCv(i,J-1), G%dxCv(i,J), G%dyCu(I-1,j), G%dyCu(I,j), G%IareaT(i,j))
         if (umask(I-1,J-1) == 1) uret_b(I-1,J-1,4) = uret_b(I-1,J-1,4) + Usub(1,1)
         if (umask(I-1,J  ) == 1) uret_b(I-1,J  ,2) = uret_b(I-1,J  ,2) + Usub(1,2)
         if (umask(I  ,J-1) == 1) uret_b(I  ,J-1,3) = uret_b(I  ,J-1,3) + Usub(2,1)
@@ -4261,7 +4261,7 @@ subroutine matrix_diagonal(CS, G, US, float_cond, H_node, ice_visc, u_curr, v_cu
       call CG_diagonal_subgrid_basal(CS, G, US, Phisub, Hcell, &
           u_curr(I-1:I,J-1:J), v_curr(I-1:I,J-1:J), &
           CS%bed_elev(i,j), dens_ratio, i, j, fB_e, u_diag_sub, v_diag_sub, &
-          G%dxCv(i,j-1), G%dxCv(i,j), G%dyCu(i-1,j), G%dyCu(i,j), G%IareaT(i,j))
+          G%dxCv(i,J-1), G%dxCv(i,J), G%dyCu(I-1,j), G%dyCu(I,j), G%IareaT(i,j))
 
       if (CS%umask(I-1,J-1)==1) u_diag_b(I-1,J-1,4) = u_diag_b(I-1,J-1,4) + u_diag_sub(1,1)
       if (CS%umask(I-1,J  )==1) u_diag_b(I-1,J  ,2) = u_diag_b(I-1,J  ,2) + u_diag_sub(1,2)

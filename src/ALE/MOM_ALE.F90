@@ -629,20 +629,20 @@ subroutine ALE_offline_inputs(CS, G, GV, US, h, tv, Reg, uhtr, vhtr, Kd, debug, 
   if (CS%show_call_tree) call callTree_waypoint("state remapped (ALE_inputs)")
 
   ! Reintegrate mass transports from Zstar to the offline vertical coordinate
-  do j=jsc,jec ; do i=G%iscB,G%iecB
-    if (G%mask2dCu(i,j)>0.) then
+  do j=jsc,jec ; do I=G%IscB,G%IecB
+    if (G%mask2dCu(I,j)>0.) then
       h_src(:) = 0.5 * (h(i,j,:) + h(i+1,j,:))
       h_dest(:) = 0.5 * (h_new(i,j,:) + h_new(i+1,j,:))
       call reintegrate_column(nk, h_src, uhtr(I,j,:), nk, h_dest, temp_vec)
-      uhtr(I,j,:) = temp_vec
+      uhtr(I,j,:) = temp_vec(:)
     endif
   enddo ; enddo
-  do j=G%jscB,G%jecB ; do i=isc,iec
-    if (G%mask2dCv(i,j)>0.) then
+  do J=G%JscB,G%JecB ; do i=isc,iec
+    if (G%mask2dCv(i,J)>0.) then
       h_src(:) = 0.5 * (h(i,j,:) + h(i,j+1,:))
       h_dest(:) = 0.5 * (h_new(i,j,:) + h_new(i,j+1,:))
-      call reintegrate_column(nk, h_src, vhtr(I,j,:), nk, h_dest, temp_vec)
-      vhtr(I,j,:) = temp_vec
+      call reintegrate_column(nk, h_src, vhtr(i,J,:), nk, h_dest, temp_vec)
+      vhtr(i,J,:) = temp_vec(:)
     endif
   enddo ; enddo
 

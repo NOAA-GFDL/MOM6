@@ -296,10 +296,10 @@ subroutine offline_advection_ale(fluxes, Time_start, time_interval, G, GV, US, C
   ! 8)  Reset T/S and h to their stored snapshotted values to prevent model drift
 
   ! Copy over the horizontal mass fluxes from the total mass fluxes
-  do k=1,nz ; do j=jsd,jed ; do i=isdB,iedB
+  do k=1,nz ; do j=jsd,jed ; do I=IsdB,IedB
     uhtr_sub(I,j,k) = uhtr(I,j,k)
   enddo ; enddo ; enddo
-  do k=1,nz ; do j=jsdB,jedB ; do i=isd,ied
+  do k=1,nz ; do J=JsdB,JedB ; do i=isd,ied
     vhtr_sub(i,J,k) = vhtr(i,J,k)
   enddo ; enddo ; enddo
   do k=1,nz ; do j=js,je ; do i=is,ie

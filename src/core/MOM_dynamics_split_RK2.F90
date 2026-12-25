@@ -432,8 +432,8 @@ subroutine step_MOM_dyn_split_RK2(u_inst, v_inst, h, tv, visc, Time_local, dt, f
 
   !$OMP parallel do default(shared)
   do k=1,nz
-    do j=G%jsd,G%jed   ; do i=G%isdB,G%iedB ;  up(i,j,k) = 0.0 ; enddo ; enddo
-    do j=G%jsdB,G%jedB ; do i=G%isd,G%ied   ;  vp(i,j,k) = 0.0 ; enddo ; enddo
+    do j=G%jsd,G%jed   ; do I=G%IsdB,G%IedB ;  up(I,j,k) = 0.0 ; enddo ; enddo
+    do J=G%JsdB,G%JedB ; do i=G%isd,G%ied   ;  vp(i,J,k) = 0.0 ; enddo ; enddo
     do j=G%jsd,G%jed   ; do i=G%isd,G%ied   ;  hp(i,j,k) = h(i,j,k) ; enddo ; enddo
   enddo
 

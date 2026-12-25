@@ -1215,8 +1215,8 @@ subroutine KPP_compute_BLD(CS, G, GV, US, h, Temp, Salt, u, v, tv, uStar, buoyFl
       endif
 
       ! things independent of position within the column
-      Coriolis = 0.25*US%s_to_T*( (G%CoriolisBu(i,j)   + G%CoriolisBu(i-1,j-1)) + &
-                                  (G%CoriolisBu(i-1,j) + G%CoriolisBu(i,j-1)) )
+      Coriolis = 0.25*US%s_to_T*( (G%CoriolisBu(I,J)   + G%CoriolisBu(I-1,J-1)) + &
+                                  (G%CoriolisBu(I-1,J) + G%CoriolisBu(I,J-1)) )
       surfFricVel = US%Z_to_m*US%s_to_T * uStar(i,j)
       ! Estimate non-solar surface buoyancy flux
       ! Ideally, this should be provided to this subroutine. However, right now only the
@@ -1341,11 +1341,11 @@ subroutine KPP_compute_BLD(CS, G, GV, US, h, Temp, Salt, u, v, tv, uStar, buoyFl
             ! surface averaged fields
             surfHtemp = surfHtemp + Temp(i,j,ktmp) * delH
             surfHsalt = surfHsalt + Salt(i,j,ktmp) * delH
-            surfHu    = surfHu + 0.5*(u(i,j,ktmp)+u(i-1,j,ktmp)) * delH
-            surfHv    = surfHv + 0.5*(v(i,j,ktmp)+v(i,j-1,ktmp)) * delH
+            surfHu    = surfHu + 0.5*(u(I,j,ktmp)+u(I-1,j,ktmp)) * delH
+            surfHv    = surfHv + 0.5*(v(i,J,ktmp)+v(i,J-1,ktmp)) * delH
             if (CS%Stokes_Mixing) then
-              surfHus = surfHus + 0.5*(Waves%US_x(i,j,ktmp)+Waves%US_x(i-1,j,ktmp)) * delH
-              surfHvs = surfHvs + 0.5*(Waves%US_y(i,j,ktmp)+Waves%US_y(i,j-1,ktmp)) * delH
+              surfHus = surfHus + 0.5*(Waves%US_x(I,j,ktmp)+Waves%US_x(I-1,j,ktmp)) * delH
+              surfHvs = surfHvs + 0.5*(Waves%US_y(i,J,ktmp)+Waves%US_y(i,J-1,ktmp)) * delH
             endif
 
           enddo
@@ -1368,15 +1368,15 @@ subroutine KPP_compute_BLD(CS, G, GV, US, h, Temp, Salt, u, v, tv, uStar, buoyFl
 
           ! vertical shear between present layer and surface layer averaged surfU and surfV.
           ! C-grid average to get Uk and Vk on T-points.
-          Uk       = 0.5*(u(i,j,k)+u(i-1,j,k)) - surfU
-          Vk       = 0.5*(v(i,j,k)+v(i,j-1,k)) - surfV
+          Uk       = 0.5*(u(I,j,k)+u(I-1,j,k)) - surfU
+          Vk       = 0.5*(v(i,J,k)+v(i,J-1,k)) - surfV
 
           if (CS%Stokes_Mixing) then
             ! If momentum is mixed down the Stokes drift gradient, then
             !  the Stokes drift must be included in the bulk Richardson number
             !  calculation.
-            Uk =  Uk + (0.5*(Waves%Us_x(i,j,k)+Waves%US_x(i-1,j,k)) - surfUs )
-            Vk =  Vk + (0.5*(Waves%Us_y(i,j,k)+Waves%Us_y(i,j-1,k)) - surfVs )
+            Uk =  Uk + (0.5*(Waves%Us_x(I,j,k)+Waves%US_x(I-1,j,k)) - surfUs )
+            Vk =  Vk + (0.5*(Waves%Us_y(i,J,k)+Waves%Us_y(i,J-1,k)) - surfVs )
           endif
 
           ! this difference accounts for penetrating SW

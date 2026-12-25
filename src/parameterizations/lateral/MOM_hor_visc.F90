@@ -2882,13 +2882,13 @@ subroutine hor_visc_GME_setup(G, GV, US, CS, h, BT, TD, nkk, dudx_bt, &
   I_GME_h0 = 1.0 / CS%GME_h0
   do j=Jsq-1,Jeq+2 ; do i=Isq-1,Ieq+2
     boundary_mask_h = (G%mask2dCu(I,j) * G%mask2dCu(I-1,j)) * (G%mask2dCv(i,J) * G%mask2dCv(i,J-1))
-    grad_vel_mag_bt_h = G%mask2dT(I,J) * boundary_mask_h * (dudx_bt(i,j)**2 + dvdy_bt(i,j)**2 + &
+    grad_vel_mag_bt_h = G%mask2dT(i,j) * boundary_mask_h * (dudx_bt(i,j)**2 + dvdy_bt(i,j)**2 + &
           (0.25*((dvdx_bt(I,J)+dvdx_bt(I-1,J-1)) + (dvdx_bt(I,J-1)+dvdx_bt(I-1,J))))**2 + &
           (0.25*((dudy_bt(I,J)+dudy_bt(I-1,J-1)) + (dudy_bt(I,J-1)+dudy_bt(I-1,J))))**2)
     ! Probably the following test could be simplified to
     ! if (boundary_mask_h * G%mask2dT(I,J) > 0.0) then
     if (grad_vel_mag_bt_h > 0.0) then
-      GME_effic_h(i,j) = CS%GME_efficiency * G%mask2dT(I,J) * (MIN(htot(i,j) * I_GME_h0, 1.0)**2)
+      GME_effic_h(i,j) = CS%GME_efficiency * G%mask2dT(i,j) * (MIN(htot(i,j) * I_GME_h0, 1.0)**2)
     else
       GME_effic_h(i,j) = 0.0
     endif
@@ -3643,8 +3643,8 @@ subroutine hor_visc_init(Time, G, GV, US, param_file, diag, CS, ADp)
         CS%biharm6_const_xx(i,j) = Leith_bi_const * max(G%dxT(i,j), G%dyT(i,j))**6
         CS%m_const_leithy(i,j) = 0.5 * sqrt(CS%c_K) * max(G%dxT(i,j), G%dyT(i,j))
         CS%m_leithy_max(i,j) = (4. / max(G%dxT(i,j), G%dyT(i,j))**2) * &
-                               G%mask2dBu(i,j  ) * G%mask2dBu(i-1,j  ) * &
-                               G%mask2dBu(i,j-1) * G%mask2dBu(i-1,j-1)
+                               G%mask2dBu(I,J  ) * G%mask2dBu(I-1,J  ) * &
+                               G%mask2dBu(I,J-1) * G%mask2dBu(I-1,J-1)
       endif
       CS%Ah_bg_xx(i,j) = MAX(Ah, Ah_vel_scale * grid_sp_h2 * sqrt(grid_sp_h2))
       if (CS%Re_Ah > 0.0) CS%Re_Ah_const_xx(i,j) = grid_sp_h3 / CS%Re_Ah

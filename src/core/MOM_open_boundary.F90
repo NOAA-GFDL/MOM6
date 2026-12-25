@@ -3976,7 +3976,7 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
 
   if (segment%is_E_or_W) then
     if (segment%direction == OBC_DIRECTION_E) then
-      I = segment%HI%isdB
+      I = segment%HI%IsdB
       do k=1,GV%ke
         do J=max(segment%HI%JsdB, G%HI%JsdB+1),min(segment%HI%JedB, G%HI%JedB-1)
           segment%grad_normal(J,1,k) = (uvel(I-1,j+1,k)-uvel(I-1,j,k)) * G%mask2dBu(I-1,J)
@@ -4002,7 +4002,7 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
         enddo
       endif
     else ! western segment
-      I = segment%HI%isdB
+      I = segment%HI%IsdB
       do k=1,GV%ke
         do J=max(segment%HI%JsdB, G%HI%JsdB+1),min(segment%HI%JedB, G%HI%JedB-1)
           segment%grad_normal(J,1,k) = (uvel(I+1,j+1,k)-uvel(I+1,j,k)) * G%mask2dBu(I+1,J)
@@ -4030,7 +4030,7 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
     endif
   elseif (segment%is_N_or_S) then
     if (segment%direction == OBC_DIRECTION_N) then
-      J = segment%HI%jsdB
+      J = segment%HI%JsdB
       do k=1,GV%ke
         do I=max(segment%HI%IsdB, G%HI%IsdB+1),min(segment%HI%IedB, G%HI%IedB-1)
           segment%grad_normal(I,1,k) = (vvel(i+1,J-1,k)-vvel(i,J-1,k)) * G%mask2dBu(I,J-1)
@@ -4056,7 +4056,7 @@ subroutine gradient_at_q_points(G, GV, segment, uvel, vvel)
         enddo
       endif
     else ! south segment
-      J = segment%HI%jsdB
+      J = segment%HI%JsdB
       do k=1,GV%ke
         do I=max(segment%HI%IsdB, G%HI%IsdB+1),min(segment%HI%IedB, G%HI%IedB-1)
           segment%grad_normal(I,1,k) = (vvel(i+1,J+1,k)-vvel(i,J+1,k)) * G%mask2dBu(I,J+1)
@@ -4831,28 +4831,28 @@ subroutine update_OBC_dynamics_data(G, GV, US, OBC, h, Time)
       segment%Htot(:,:) = 0.0
       segment%normal_trans_bt(:,:) = 0.0
       if (segment%is_E_or_W) then
-        do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
-          segment%Htot(i,j) = segment%Htot(i,j) + h(i+i_offset_in,j+j_offset_in,k)
-          segment%normal_vel(i,j,k) = segment%field(F_VN)%buffer_dst(i,j,k) + segment%tidal_vn(i,j)
-          segment%normal_trans(i,j,k) = &
-              segment%normal_vel(i,j,k) * h(i+i_offset_in,j+j_offset_in,k) * G%dyCu(i,j)
-          segment%normal_trans_bt(i,j) = segment%normal_trans_bt(i,j) + segment%normal_trans(i,j,k)
+        do k=1,nz ; do j=js_seg,je_seg ; do I=Is_seg,Ie_seg
+          segment%Htot(I,j) = segment%Htot(I,j) + h(i+i_offset_in,j+j_offset_in,k)
+          segment%normal_vel(I,j,k) = segment%field(F_VN)%buffer_dst(I,j,k) + segment%tidal_vn(I,j)
+          segment%normal_trans(I,j,k) = &
+              segment%normal_vel(I,j,k) * h(i+i_offset_in,j+j_offset_in,k) * G%dyCu(I,j)
+          segment%normal_trans_bt(I,j) = segment%normal_trans_bt(I,j) + segment%normal_trans(I,j,k)
         enddo ; enddo ; enddo
-        do j=js_seg,je_seg ; do i=is_seg,ie_seg
-          segment%normal_vel_bt(i,j) = segment%normal_trans_bt(i,j) &
-              / (max(segment%Htot(i,j), 1.e-12 * GV%m_to_H) * G%dyCu(i,j))
+        do j=js_seg,je_seg ; do I=Is_seg,Ie_seg
+          segment%normal_vel_bt(I,j) = segment%normal_trans_bt(I,j) &
+              / (max(segment%Htot(I,j), 1.e-12 * GV%m_to_H) * G%dyCu(I,j))
         enddo ; enddo
       else
-        do k=1,nz ; do j=js_seg,je_seg ; do i=is_seg,ie_seg
-          segment%Htot(i,j) = segment%Htot(i,j) + h(i+i_offset_in,j+j_offset_in,k)
-          segment%normal_vel(i,j,k) = segment%field(F_VN)%buffer_dst(i,j,k) + segment%tidal_vn(i,j)
-          segment%normal_trans(i,j,k) = &
-              segment%normal_vel(i,j,k) * h(i+i_offset_in,j+j_offset_in,k) * G%dxCv(i,j)
-          segment%normal_trans_bt(i,j) = segment%normal_trans_bt(i,j) + segment%normal_trans(i,j,k)
+        do k=1,nz ; do J=Js_seg,Je_seg ; do i=is_seg,ie_seg
+          segment%Htot(i,J) = segment%Htot(i,J) + h(i+i_offset_in,j+j_offset_in,k)
+          segment%normal_vel(i,J,k) = segment%field(F_VN)%buffer_dst(i,J,k) + segment%tidal_vn(i,J)
+          segment%normal_trans(i,J,k) = &
+              segment%normal_vel(i,J,k) * h(i+i_offset_in,j+j_offset_in,k) * G%dxCv(i,J)
+          segment%normal_trans_bt(i,J) = segment%normal_trans_bt(i,J) + segment%normal_trans(i,J,k)
         enddo ; enddo ; enddo
-        do j=js_seg,je_seg ; do i=is_seg,ie_seg
-          segment%normal_vel_bt(i,j) = segment%normal_trans_bt(i,j) &
-              / (max(segment%Htot(i,j), 1.e-12 * GV%m_to_H) * G%dxCv(i,j))
+        do J=Js_seg,Je_seg ; do i=is_seg,ie_seg
+          segment%normal_vel_bt(i,J) = segment%normal_trans_bt(i,J) &
+              / (max(segment%Htot(i,J), 1.e-12 * GV%m_to_H) * G%dxCv(i,J))
         enddo ; enddo
       endif
 
@@ -5839,8 +5839,8 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   ! to be able to add 2D ( x,z or y,z ) data to restarts to avoid using
   ! so much memory and disk space.
   if (OBC%radiation_BCs_exist_globally) then
-    allocate(OBC%rx_normal(HI%isdB:HI%iedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%ry_normal(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke), source=0.0)
+    allocate(OBC%rx_normal(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
+    allocate(OBC%ry_normal(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
 
     vd(1) = var_desc("rx_normal", "gridpoint timestep-1", "Normal Phase Speed for EW radiation OBCs", 'u', 'L')
     vd(2) = var_desc("ry_normal", "gridpoint timestep-1", "Normal Phase Speed for NS radiation OBCs", 'v', 'L')
@@ -5855,12 +5855,12 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   endif
 
   if (OBC%oblique_BCs_exist_globally) then
-    allocate(OBC%rx_oblique_u(HI%isdB:HI%iedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%ry_oblique_u(HI%isdB:HI%iedB,HI%jsd:HI%jed,GV%ke), source=0.0)
+    allocate(OBC%rx_oblique_u(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
+    allocate(OBC%ry_oblique_u(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
     allocate(OBC%cff_normal_u(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%rx_oblique_v(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke), source=0.0)
-    allocate(OBC%ry_oblique_v(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke), source=0.0)
-    allocate(OBC%cff_normal_v(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke), source=0.0)
+    allocate(OBC%rx_oblique_v(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
+    allocate(OBC%ry_oblique_v(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
+    allocate(OBC%cff_normal_v(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
 
     vd(1) = var_desc("rx_oblique_u", "m2 s-2", "X-Direction Radiation Speed Squared for EW oblique OBCs", 'u', 'L')
     vd(2) = var_desc("ry_oblique_v", "m2 s-2", "Y-Direction Radiation Speed Squared for NS oblique OBCs", 'v', 'L')
@@ -5884,7 +5884,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   endif
 
   if (OBC%thickness_x_reservoirs_used) then
-    allocate(OBC%h_res_x(HI%isdB:HI%iedB,HI%jsd:HI%jed,GV%ke), source=0.0)
+    allocate(OBC%h_res_x(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
     if (modulo(HI%turns, 2) /= 0) then
       write(var_name,'("h_res_y")')
       call register_restart_field(OBC%h_res_x(:,:,:), var_name, .false., restart_CS, &
@@ -5896,7 +5896,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
     endif
   endif
   if (OBC%thickness_y_reservoirs_used) then
-    allocate(OBC%h_res_y(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke), source=0.0)
+    allocate(OBC%h_res_y(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
     if (modulo(HI%turns, 2) /= 0) then
       write(var_name,'("h_res_x")')
       call register_restart_field(OBC%h_res_y(:,:,:), var_name, .false., restart_CS, &
@@ -5925,7 +5925,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
 
   ! Still painfully inefficient, now in four dimensions.
   if (any(OBC%tracer_x_reservoirs_used)) then
-    allocate(OBC%tres_x(HI%isdB:HI%iedB,HI%jsd:HI%jed,GV%ke,OBC%ntr), source=0.0)
+    allocate(OBC%tres_x(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke,OBC%ntr), source=0.0)
     do m=1,OBC%ntr
       if (OBC%tracer_x_reservoirs_used(m)) then
         if (modulo(HI%turns, 2) /= 0) then
@@ -5941,7 +5941,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
     enddo
   endif
   if (any(OBC%tracer_y_reservoirs_used)) then
-    allocate(OBC%tres_y(HI%isd:HI%ied,HI%jsdB:HI%jedB,GV%ke,OBC%ntr), source=0.0)
+    allocate(OBC%tres_y(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke,OBC%ntr), source=0.0)
     do m=1,OBC%ntr
       if (OBC%tracer_y_reservoirs_used(m)) then
         if (modulo(HI%turns, 2) /= 0) then

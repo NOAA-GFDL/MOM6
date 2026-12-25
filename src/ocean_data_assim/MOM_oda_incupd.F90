@@ -316,18 +316,18 @@ subroutine set_up_oda_incupd_vel_field(u_val, v_val, G, GV, CS)
 
 
   ! store the increment/full field u profile
-  allocate(CS%Inc_u%p(G%isdB:G%iedB,G%jsd:G%jed,CS%nz_data), source=0.0)
-  do j=G%jsc,G%jec ; do i=G%iscB,G%iecB
+  allocate(CS%Inc_u%p(G%IsdB:G%IedB,G%jsd:G%jed,CS%nz_data), source=0.0)
+  do j=G%jsc,G%jec ; do I=G%IscB,G%IecB
     do k=1,CS%nz_data
-      CS%Inc_u%p(i,j,k) = u_val(i,j,k)
+      CS%Inc_u%p(I,j,k) = u_val(I,j,k)
     enddo
   enddo ; enddo
 
   ! store the increment/full field v profile
-  allocate(CS%Inc_v%p(G%isd:G%ied,G%jsdB:G%jedB,CS%nz_data), source=0.0)
-  do j=G%jscB,G%jecB ; do i=G%isc,G%iec
+  allocate(CS%Inc_v%p(G%isd:G%ied,G%JsdB:G%JedB,CS%nz_data), source=0.0)
+  do J=G%JscB,G%JecB ; do i=G%isc,G%iec
     do k=1,CS%nz_data
-      CS%Inc_v%p(i,j,k) = v_val(i,j,k)
+      CS%Inc_v%p(i,J,k) = v_val(i,J,k)
     enddo
   enddo ; enddo
 
@@ -440,11 +440,11 @@ subroutine calc_oda_increments(h, tv, u, v, G, GV, US, CS)
     call pass_var(h, G%Domain)
 
     hu(:) = 0.0
-    do j=js,je ; do i=isB,ieB
-      if (G%mask2dCu(i,j) == 1) then
+    do j=js,je ; do I=IsB,IeB
+      if (G%mask2dCu(I,j) == 1) then
         ! get u-velocity
         do k=1,nz
-          tmp_val1(k) = u(i,j,k)
+          tmp_val1(k) = u(I,j,k)
           ! get the h and h_obs at u points
           hu(k) = 0.5*( h(i,j,k)+ h(i+1,j,k))
         enddo
@@ -468,18 +468,18 @@ subroutine calc_oda_increments(h, tv, u, v, G, GV, US, CS)
                               nz_data, hu_obs(1:nz_data), tmp_val2)
         ! get increment from full field on h_obs
         do k=1,nz_data
-          CS%Inc_u%p(i,j,k) = CS%Inc_u%p(i,j,k) - tmp_val2(k)
+          CS%Inc_u%p(I,j,k) = CS%Inc_u%p(I,j,k) - tmp_val2(k)
         enddo
       endif
     enddo ; enddo
 
     ! remap v to h_obs to get increment
     hv(:) = 0.0
-    do j=jsB,jeB ; do i=is,ie
-      if (G%mask2dCv(i,j) == 1) then
+    do J=JsB,JeB ; do i=is,ie
+      if (G%mask2dCv(i,J) == 1) then
         ! get v-velocity
         do k=1,nz
-          tmp_val1(k) = v(i,j,k)
+          tmp_val1(k) = v(i,J,k)
           ! get the h and h_obs at v points
           hv(k) = 0.5*(h(i,j,k)+h(i,j+1,k))
         enddo
@@ -503,7 +503,7 @@ subroutine calc_oda_increments(h, tv, u, v, G, GV, US, CS)
                               nz_data, hv_obs(1:nz_data), tmp_val2)
         ! get increment from full field on h_obs
         do k=1,nz_data
-          CS%Inc_v%p(i,j,k) = CS%Inc_v%p(i,j,k) - tmp_val2(k)
+          CS%Inc_v%p(i,J,k) = CS%Inc_v%p(i,J,k) - tmp_val2(k)
         enddo
       endif
     enddo ; enddo
@@ -654,11 +654,11 @@ subroutine apply_oda_incupd(h, tv, u, v, dt, G, GV, US, CS)
     ! add increments to u
     hu(:) = 0.0
     tmp_u(:,:,:) = 0.0 ! diagnostics
-    do j=js,je ; do i=isB,ieB
-      if (G%mask2dCu(i,j) == 1) then
+    do j=js,je ; do I=IsB,IeB
+      if (G%mask2dCu(I,j) == 1) then
         do k=1,nz_data
           ! get u increment
-          tmp_val2(k) = CS%Inc_u%p(i,j,k)
+          tmp_val2(k) = CS%Inc_u%p(I,j,k)
           ! get the h and h_obs at u points
           hu_obs(k) = 0.5 * ( h_obs(i,j,k) + h_obs(i+1,j,k) )
         enddo
@@ -682,9 +682,9 @@ subroutine apply_oda_incupd(h, tv, u, v, dt, G, GV, US, CS)
                               nz, hu(1:nz), tmp_val1)
         ! add increment to u-velocity on hu
         do k=1,nz
-          u(i,j,k) = u(i,j,k) + inc_wt * tmp_val1(k)
+          u(I,j,k) = u(I,j,k) + inc_wt * tmp_val1(k)
           ! store increment for diagnostics
-          tmp_u(i,j,k) = tmp_val1(k)
+          tmp_u(I,j,k) = tmp_val1(k)
         enddo
       endif
     enddo ; enddo
@@ -692,11 +692,11 @@ subroutine apply_oda_incupd(h, tv, u, v, dt, G, GV, US, CS)
     ! add increments to v
     hv(:) = 0.0
     tmp_v(:,:,:) = 0.0 ! diagnostics
-    do j=jsB,jeB ; do i=is,ie
-      if (G%mask2dCv(i,j) == 1) then
+    do J=JsB,JeB ; do i=is,ie
+      if (G%mask2dCv(i,J) == 1) then
         ! get v increment
         do k=1,nz_data
-          tmp_val2(k) = CS%Inc_v%p(i,j,k)
+          tmp_val2(k) = CS%Inc_v%p(i,J,k)
           ! get the h and h_obs at v points
           hv_obs(k) = 0.5 * ( h_obs(i,j,k) + h_obs(i,j+1,k) )
         enddo
@@ -720,9 +720,9 @@ subroutine apply_oda_incupd(h, tv, u, v, dt, G, GV, US, CS)
                               nz, hv(1:nz), tmp_val1)
         ! add increment to v-velocity on hv
         do k=1,nz
-          v(i,j,k) = v(i,j,k) + inc_wt * tmp_val1(k)
+          v(i,J,k) = v(i,J,k) + inc_wt * tmp_val1(k)
           ! store increment for diagnostics
-          tmp_v(i,j,k) = tmp_val1(k)
+          tmp_v(i,J,k) = tmp_val1(k)
         enddo
       endif
     enddo ; enddo
