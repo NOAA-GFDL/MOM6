@@ -173,7 +173,7 @@ subroutine USER_initialize_tracer(restart, day, G, GV, US, h, diag, OBC, CS, &
   character(len=32) :: name     ! A variable's name in a NetCDF file.
   real, pointer :: tr_ptr(:,:,:) => NULL() ! A pointer to one of the tracers, perhaps in [g kg-1]
   real :: PI     ! 3.1415926... calculated as 4*atan(1) [nondim]
-  real :: tr_y   ! Initial zonally uniform tracer concentrations, perhaps in [g kg-1]
+  real :: tr_y   ! Initial tracer concentrations in the stripe, perhaps in [g kg-1]
   real :: dist2  ! The distance squared from a line [L2 ~> m2].
   integer :: i, j, k, is, ie, js, je, isd, ied, jsd, jed, nz, m
   integer :: IsdB, IedB, JsdB, JedB, lntr
@@ -206,15 +206,15 @@ subroutine USER_initialize_tracer(restart, day, G, GV, US, h, diag, OBC, CS, &
 
 !    This sets a stripe of tracer across the basin.
       PI = 4.0*atan(1.0)
-      do j=js,je
+      do j=js,je ; do i=is,ie
         dist2 = (G%Rad_Earth_L * PI / 180.0)**2 * (G%geoLatT(i,j) - CS%stripe_lat)**2
         tr_y = 0.5 * exp( -dist2 / CS%stripe_width**2 )
 
-        do k=1,nz ; do i=is,ie
+        do k=1,nz
 !      This adds the stripes of tracer to every layer.
           CS%tr(i,j,k,1) = CS%tr(i,j,k,1) + tr_y
-        enddo ; enddo
-      enddo
+        enddo
+      enddo ; enddo
     endif
   endif ! restart
 
