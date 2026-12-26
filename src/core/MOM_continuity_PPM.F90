@@ -1998,7 +1998,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
               if (dv_max_CFL(ii,JJ) * visc_rem(ii,JJ,k) > dv_lim) &
                 dv_max_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
 
-              dv_lim = 0.499*((-dy_N*CFL_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k)))
+              dv_lim = 0.499*((-dy_N*I_dt - v(i,J,k)) + MAX(0.0,v(i,J+1,k)))
               if (dv_min_CFL(ii,JJ) * visc_rem(ii,JJ,k) < dv_lim) &
                 dv_min_CFL(ii,JJ) = dv_lim / visc_rem(ii,JJ,k)
             enddo
