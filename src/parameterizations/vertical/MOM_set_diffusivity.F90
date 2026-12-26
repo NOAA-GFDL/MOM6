@@ -1038,7 +1038,7 @@ subroutine find_TKE_to_Kd(h, tv, dRho_int, N2_lay, j, dt, G, GV, US, CS, &
       mFkb(i) = mFkb(i) + ds_dsp1(i,k+1)*(h(i,j,k) - GV%Angstrom_H)
     enddo ; enddo
   else
-    do i=is,i
+    do i=is,ie
       maxEnt(i,1) = 0.0 ; htot(i) = h(i,j,1) - GV%Angstrom_H
     enddo
   endif
