@@ -488,6 +488,8 @@ type, public :: ocean_OBC_type
   logical :: tracer_dz_bug      !< If true, recover a bug that OBC tracer segment data is read
                                 !! without recomputing segment layer thicknesses using the current
                                 !! layer thicknesses and thermodynamic state.
+  logical :: tang_rad_NS_bug    !< If true, recover indexing bugs in the radiation and nudging of
+                                !! tangential velocities and their gradients at N and S segments.
 end type ocean_OBC_type
 
 !> Type to carry OBC information needed for setting segments for OBGC tracers
@@ -763,6 +765,12 @@ subroutine open_boundary_config(G, US, param_file, OBC)
                  "If true, recover a bug that OBC tracer segment data is read without "//&
                  "recomputing segment layer thicknesses from the current layer thicknesses "//&
                  "and thermodynamic state.", default=enable_bugs)
+  call get_param(param_file, mdl, "OBC_TANGENTIAL_RAD_NS_BUG", OBC%tang_rad_NS_bug, &
+                 "If true, recover two indexing bugs in the tangential radiation and nudging at "//&
+                 "OBC segments.  At northern segments with ORLANSKI_TAN or ORLANSKI_GRAD, the "//&
+                 "phase speed is found one point too far into the interior if OBC_RAD_VEL_WT = 1.  "//&
+                 "At southern segments with OBLIQUE_GRAD, NUDGED_GRAD is only applied at one point.", &
+                 default=enable_bugs)
   call get_param(param_file, mdl, "REENTRANT_X", reentrant_x, default=.true.)
   call get_param(param_file, mdl, "REENTRANT_Y", reentrant_y, default=.false.)
 
@@ -2859,6 +2867,7 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
   type(OBC_segment_type), pointer :: segment => NULL()
   integer :: i, j, k, is, ie, js, je, nz, n
   integer :: is_obc, ie_obc, js_obc, je_obc
+  integer :: j1 ! The j-index of the first interior u-point used to find the phase speed
   logical :: sym
 
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
@@ -3445,6 +3454,7 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
       enddo ; enddo
       if (segment%radiation_tan .or. segment%radiation_grad) then
         J=segment%HI%JsdB
+        j1 = J ; if (OBC%tang_rad_NS_bug) j1 = J-1
         allocate(ry_tang_rad(segment%HI%IsdB:segment%HI%IedB,segment%HI%JsdB:segment%HI%JedB,nz))
         do k=1,nz
           if (gamma_u < 1.0) then
@@ -3455,8 +3465,8 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
             enddo
           else
             do I=segment%HI%IsdB,segment%HI%IedB
-              dhdt = u_old(I,j-1,k)-u_new(I,j-1,k)   !old-new
-              dhdy = u_new(I,j-1,k)-u_new(I,j-2,k) !in new time backward sashay for I-1
+              dhdt = u_old(I,j1,k)-u_new(I,j1,k)   !old-new
+              dhdy = u_new(I,j1,k)-u_new(I,j1-1,k) !in new time backward sashay for I-1
               ry_tang_rad(I,J,k) = 0.0
               if (dhdt*dhdy > 0.0) ry_tang_rad(I,J,k) = min( (dhdt/dhdy), rx_max) ! outward phase speed
             enddo
@@ -3838,7 +3848,10 @@ subroutine radiation_open_bdry_conds(OBC, u_new, u_old, v_new, v_old, G, GV, US,
           enddo ; enddo
         endif
         if (segment%nudged_grad) then
-          do k=1,nz ; do J=segment%HI%JsdB,segment%HI%JedB
+          Is_obc = segment%HI%IsdB ; Ie_obc = segment%HI%IedB
+          ! This recovers a bug where only the last point was nudged.
+          if (OBC%tang_rad_NS_bug .and. segment%oblique_grad) Is_obc = Ie_obc
+          do k=1,nz ; do I=Is_obc,Ie_obc
             ! dhdt gets set to 0 on inflow in oblique case
             if (ry_tang_obl(I,J,k) <= 0.0) then
               tau = segment%Velocity_nudging_timescale_in
@@ -6679,6 +6692,7 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   OBC%segment_end_dz_bug = OBC_in%segment_end_dz_bug
   OBC%ignore_dt_obc_bgc = OBC_in%ignore_dt_obc_bgc
   OBC%tracer_dz_bug = OBC_in%tracer_dz_bug
+  OBC%tang_rad_NS_bug = OBC_in%tang_rad_NS_bug
   OBC%n_tide_constituents = OBC_in%n_tide_constituents
   OBC%add_tide_constituents = OBC_in%add_tide_constituents
 
@@ -6986,6 +7000,7 @@ subroutine write_OBC_info(OBC, G, GV, US)
   if (OBC%om4_remap_via_sub_cells) call MOM_mesg("om4_remap_via_sub_cells", verb=1)
   if (OBC%exterior_OBC_bug) call MOM_mesg("exterior_OBC_bug", verb=1)
   if (OBC%hor_index_bug) call MOM_mesg("hor_index_bug", verb=1)
+  if (OBC%tang_rad_NS_bug) call MOM_mesg("tang_rad_NS_bug", verb=1)
   if (OBC%debug) call MOM_mesg("debug", verb=1)
   if (OBC%ramp) call MOM_mesg("ramp", verb=1)
   if (OBC%ramping_is_activated) call MOM_mesg("ramping_is_activated", verb=1)
