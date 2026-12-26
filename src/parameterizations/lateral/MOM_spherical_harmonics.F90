@@ -287,7 +287,7 @@ subroutine spherical_harmonics_init(G, param_file, CS)
   enddo ; enddo
 
   ! Calculate the diagonal elements of the associated Legendre polynomials (n=m)
-  allocate(CS%Pmm(is:ie,js:je,m+1), source=0.0)
+  allocate(CS%Pmm(is:ie, js:je, CS%ndegree+1), source=0.0)
   do m=0,CS%ndegree
     Pmm_coef = 1.0/(4.0*PI)
     do k=1,m ; Pmm_coef = Pmm_coef * (real(2*k+1) / real(2*k)) ; enddo
