@@ -601,7 +601,7 @@ subroutine calc_isoneutral_slopes(G, GV, US, h, e, tv, dt_kappa_smooth, use_stan
             if (use_EOS .and. allocated(tv%SpV_avg)) &
               GxSpV_v(i) = GV%g_Earth * 0.5 * (tv%SpV_avg(i,j,k) + tv%SpV_avg(i,j,k-1))
           elseif (OBC%segnum_v(i,J) < 0) then !  OBC_DIRECTION_S
-            drdz = drdkL / dzaL
+            drdz = drdkR / dzaR
             if (use_EOS .and. allocated(tv%SpV_avg)) &
               GxSpV_v(i) = GV%g_Earth * 0.5 * (tv%SpV_avg(i,j+1,k) + tv%SpV_avg(i,j+1,k-1))
           endif
