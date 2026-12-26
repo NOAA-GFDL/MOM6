@@ -59,6 +59,8 @@ type, public :: tracer_hor_diff_CS ; private
   logical :: full_depth_khtr_min  !< If true, KHTR_MIN is enforced throughout the whole water column.
                                   !! Otherwise, KHTR_MIN is only enforced at the surface. This parameter
                                   !! is only available when KHTR_USE_EBT_STRUCT=True and KHTR_MIN>0.
+  logical :: KhTr_vert_struct_bug !< If true, recover a bug that uses the equivalent barotropic
+                                  !! structure instead of the chosen vertical structure.
   logical :: Diffuse_ML_interior  !< If true, diffuse along isopycnals between
                                   !! the mixed layer and the interior.
   logical :: check_diffusive_CFL  !< If true, automatically iterate the diffusion
@@ -177,6 +179,7 @@ subroutine tracer_hordiff(h, dt, MEKE, VarMix, visc, G, GV, US, CS, Reg, tv, do_
                    ! schemes and [H L2 ~> m3 or kg] for others.
   real :: max_CFL  ! The global maximum of the diffusive CFL number [nondim]
   logical :: use_VarMix, Resoln_scaled, do_online, use_Eady
+  logical :: use_ebt_struct ! If true, use ebt_struct in place of khtr_struct to recover a bug.
   integer :: i, j, k, m, is, ie, js, je, nz, ntr, itt, num_itts
   real :: I_numitts  ! The inverse of the number of iterations, num_itts [nondim]
   real :: scale      ! The fraction of khdt_x or khdt_y that is applied in this
@@ -220,12 +223,13 @@ subroutine tracer_hordiff(h, dt, MEKE, VarMix, visc, G, GV, US, CS, Reg, tv, do_
 
   if (CS%debug) call MOM_tracer_chksum("Before tracer diffusion ", Reg, G)
 
-  use_VarMix = .false. ; Resoln_scaled = .false. ; use_Eady = .false.
+  use_VarMix = .false. ; Resoln_scaled = .false. ; use_Eady = .false. ; use_ebt_struct = .false.
   if (VarMix%use_variable_mixing) then
     use_VarMix = VarMix%use_variable_mixing
     Resoln_scaled = VarMix%Resoln_scaled_KhTr
     use_Eady = CS%KhTr_Slope_Cff > 0.
     CS%KhTr_use_vert_struct = allocated(VarMix%khtr_struct)
+    if (CS%KhTr_vert_struct_bug) use_ebt_struct = allocated(VarMix%ebt_struct)
   endif
 
   call cpu_clock_begin(id_clock_pass)
@@ -450,7 +454,7 @@ subroutine tracer_hordiff(h, dt, MEKE, VarMix, visc, G, GV, US, CS, Reg, tv, do_
             enddo
           enddo
         enddo
-      else
+      elseif (use_ebt_struct) then ! Recover a bug.
         do K=2,nz+1
           do J=js-1,je
             do i=is,ie
@@ -462,6 +466,21 @@ subroutine tracer_hordiff(h, dt, MEKE, VarMix, visc, G, GV, US, CS, Reg, tv, do_
           do j=js,je
             do I=is-1,ie
               Coef_x(I,j,K) = Coef_x(I,j,1) * 0.5 * ( VarMix%ebt_struct(i,j,k-1) + VarMix%ebt_struct(i+1,j,k-1) )
+            enddo
+          enddo
+        enddo
+      else
+        do K=2,nz+1
+          do J=js-1,je
+            do i=is,ie
+              Coef_y(i,J,K) = Coef_y(i,J,1) * 0.5 * ( VarMix%khtr_struct(i,j,k-1) + VarMix%khtr_struct(i,j+1,k-1) )
+            enddo
+          enddo
+        enddo
+        do k=2,nz+1
+          do j=js,je
+            do I=is-1,ie
+              Coef_x(I,j,K) = Coef_x(I,j,1) * 0.5 * ( VarMix%khtr_struct(i,j,k-1) + VarMix%khtr_struct(i+1,j,k-1) )
             enddo
           enddo
         enddo
@@ -528,7 +547,7 @@ subroutine tracer_hordiff(h, dt, MEKE, VarMix, visc, G, GV, US, CS, Reg, tv, do_
             enddo
           enddo
         enddo
-      else
+      elseif (use_ebt_struct) then ! Recover a bug.
         do K=2,nz+1
           do J=js-1,je
             do i=is,ie
@@ -540,6 +559,21 @@ subroutine tracer_hordiff(h, dt, MEKE, VarMix, visc, G, GV, US, CS, Reg, tv, do_
           do j=js,je
             do I=is-1,ie
               Coef_x(I,j,K) = Coef_x(I,j,1) * 0.5 * ( VarMix%ebt_struct(i,j,k-1) + VarMix%ebt_struct(i+1,j,k-1) )
+            enddo
+          enddo
+        enddo
+      else
+        do K=2,nz+1
+          do J=js-1,je
+            do i=is,ie
+              Coef_y(i,J,K) = Coef_y(i,J,1) * 0.5 * ( VarMix%khtr_struct(i,j,k-1) + VarMix%khtr_struct(i,j+1,k-1) )
+            enddo
+          enddo
+        enddo
+        do k=2,nz+1
+          do j=js,je
+            do I=is-1,ie
+              Coef_x(I,j,K) = Coef_x(I,j,1) * 0.5 * ( VarMix%khtr_struct(i,j,k-1) + VarMix%khtr_struct(i+1,j,k-1) )
             enddo
           enddo
         enddo
@@ -1693,6 +1727,9 @@ subroutine tracer_hor_diff_init(Time, G, GV, US, param_file, diag, EOS, diabatic
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
   character(len=40)  :: mdl = "MOM_tracer_hor_diff" ! This module's name.
+  logical :: enable_bugs  ! If true, the defaults for recently added bug-fix flags are set to
+                          ! recreate the bugs, or if false bugs are only used if actively selected.
+  logical :: khtr_use_sqg_struct ! If true, the SQG structure is used for the tracer diffusivity.
   integer :: default_answer_date
 
   if (associated(CS)) then
@@ -1723,10 +1760,11 @@ subroutine tracer_hor_diff_init(Time, G, GV, US, param_file, diag, EOS, diabatic
                  units="m2 s-1", default=0.0, scale=US%m_to_L**2*US%T_to_s)
   if (CS%KhTr_Min > 0.0) then
     call get_param(param_file, mdl, "FULL_DEPTH_KHTR_MIN", CS%full_depth_khtr_min, &
-                   "If true, KHTR_MIN is enforced throughout the whole water column. "//&
-                   "Otherwise, KHTR_MIN is only enforced at the surface. This parameter "//&
-                   "is only available when KHTR_USE_EBT_STRUCT=True and KHTR_MIN>0.",      &
-                   default=.false.)
+                   "If true, KHTR_MIN is enforced throughout the whole water column.  "//&
+                   "Otherwise, KHTR_MIN is only enforced at the surface. This parameter is only "//&
+                   "available when KHTR_USE_EBT_STRUCT=True and KHTR_MIN>0.", default=.false.)
+  else
+    CS%full_depth_khtr_min = .false.
   endif
   call get_param(param_file, mdl, "KHTR_MAX", CS%KhTr_Max, &
                  "The maximum along-isopycnal tracer diffusivity. "//&
@@ -1791,6 +1829,18 @@ subroutine tracer_hor_diff_init(Time, G, GV, US, param_file, diag, EOS, diabatic
                                                     CS%hor_bnd_diffusion_CSp)
   if (CS%use_hor_bnd_diffusion .and. CS%Diffuse_ML_interior) call MOM_error(FATAL, "MOM_tracer_hor_diff: "// &
        "USE_HORIZONTAL_BOUNDARY_DIFFUSION and DIFFUSE_ML_TO_INTERIOR are mutually exclusive!")
+
+  call get_param(param_file, mdl, "KHTR_USE_SQG_STRUCT", khtr_use_sqg_struct, &
+                 default=.false., do_not_log=.true.)
+  call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
+                 default=.true., do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "KHTR_VERT_STRUCT_BUG", CS%KhTr_vert_struct_bug, &
+                 "If true, recover a bug that neutral and horizontal boundary diffusion use the "//&
+                 "equivalent barotropic structure, if it is available, instead of the SQG structure "//&
+                 "when KHTR_USE_SQG_STRUCT is true and FULL_DEPTH_KHTR_MIN is false.", &
+                 default=enable_bugs, &
+                 do_not_log=.not.(khtr_use_sqg_struct .and. (.not.CS%full_depth_khtr_min) .and. &
+                                  (CS%use_neutral_diffusion .or. CS%use_hor_bnd_diffusion)))
 
   call get_param(param_file, mdl, "DEBUG", CS%debug, default=.false.)
 
