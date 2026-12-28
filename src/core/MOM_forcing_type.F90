@@ -361,9 +361,9 @@ type, public :: forcing_diags ; private
   integer :: id_total_seaice_melt  = -1
 
   ! global area averaged mass flux diagnostic handles
-  integer :: id_prcme_ga  = -1, id_evap_ga = -1
-  integer :: id_lprec_ga  = -1, id_fprec_ga= -1
-  integer :: id_precip_ga = -1, id_vprec_ga= -1
+  integer :: id_prcme_ga  = -1, id_evap_ga  = -1
+  integer :: id_lprec_ga  = -1, id_fprec_ga = -1
+  integer :: id_precip_ga = -1, id_vprec_ga = -1
 
   ! heat flux diagnostic handles
   integer :: id_net_heat_coupler        = -1, id_net_heat_surface        = -1
@@ -374,7 +374,7 @@ type, public :: forcing_diags ; private
   integer :: id_lat_frunoff_glc         = -1
   integer :: id_lat                     = -1, id_lat_fprec               = -1
   integer :: id_heat_content_lrunoff    = -1, id_heat_content_frunoff    = -1
-  integer :: id_heat_content_lrunoff_glc= -1, id_heat_content_frunoff_glc= -1
+  integer :: id_heat_content_lrunoff_glc = -1, id_heat_content_frunoff_glc = -1
   integer :: id_heat_content_lprec      = -1, id_heat_content_fprec      = -1
   integer :: id_heat_content_cond       = -1, id_heat_content_surfwater  = -1
   integer :: id_heat_content_evap       = -1
@@ -392,7 +392,7 @@ type, public :: forcing_diags ; private
   integer :: id_total_lat_frunoff_glc         = -1
   integer :: id_total_lat                     = -1, id_total_lat_fprec               = -1
   integer :: id_total_heat_content_lrunoff    = -1, id_total_heat_content_frunoff    = -1
-  integer :: id_total_heat_content_lrunoff_glc= -1, id_total_heat_content_frunoff_glc=-1
+  integer :: id_total_heat_content_lrunoff_glc = -1, id_total_heat_content_frunoff_glc = -1
   integer :: id_total_heat_content_lprec      = -1, id_total_heat_content_fprec      = -1
   integer :: id_total_heat_content_cond       = -1, id_total_heat_content_surfwater  = -1
   integer :: id_total_heat_content_evap       = -1
@@ -814,7 +814,7 @@ subroutine extractFluxes1d(G, GV, US, fluxes, optics, nsw, j, dt, &
                     &" at ",1pg11.4,",E,",1pg11.4,"N.")') &
                US%C_to_degC*Pen_SW_tot(i), US%C_to_degC*I_Cp_Hconvert*scale*dt * fluxes%sw(i,j), &
                G%geoLonT(i,j), G%geoLatT(i,j)
-        call MOM_error(WARNING,mesg)
+        call MOM_error(WARNING, mesg)
       endif
     endif
 
@@ -1492,8 +1492,8 @@ subroutine mech_forcing_SinglePointPrint(forces, G, i, j, mesg)
 
   write(0,'(2a)') 'MOM_forcing_type, forcing_SinglePointPrint: Called from ',mesg
   write(0,'(a,2es15.3)') 'MOM_forcing_type, forcing_SinglePointPrint: lon,lat = ',G%geoLonT(i,j),G%geoLatT(i,j)
-  call locMsg(forces%taux,'taux')
-  call locMsg(forces%tauy,'tauy')
+  call locMsg(forces%taux, 'taux')
+  call locMsg(forces%tauy, 'tauy')
 
   contains
   !> Format and write a message depending on associated state of array
@@ -1520,47 +1520,47 @@ subroutine forcing_SinglePointPrint(fluxes, G, i, j, mesg)
 
   write(0,'(2a)') 'MOM_forcing_type, forcing_SinglePointPrint: Called from ',mesg
   write(0,'(a,2es15.3)') 'MOM_forcing_type, forcing_SinglePointPrint: lon,lat = ',G%geoLonT(i,j),G%geoLatT(i,j)
-  call locMsg(fluxes%ustar,'ustar')
-  call locMsg(fluxes%tau_mag,'tau_mag')
-  call locMsg(fluxes%buoy,'buoy')
-  call locMsg(fluxes%sw,'sw')
-  call locMsg(fluxes%sw_vis_dir,'sw_vis_dir')
-  call locMsg(fluxes%sw_vis_dif,'sw_vis_dif')
-  call locMsg(fluxes%sw_nir_dir,'sw_nir_dir')
-  call locMsg(fluxes%sw_nir_dif,'sw_nir_dif')
-  call locMsg(fluxes%lw,'lw')
-  call locMsg(fluxes%latent,'latent')
-  call locMsg(fluxes%latent_evap_diag,'latent_evap_diag')
-  call locMsg(fluxes%latent_fprec_diag,'latent_fprec_diag')
-  call locMsg(fluxes%latent_frunoff_diag,'latent_frunoff_diag')
-  call locMsg(fluxes%latent_frunoff_glc_diag,'latent_frunoff_glc_diag')
-  call locMsg(fluxes%sens,'sens')
-  call locMsg(fluxes%evap,'evap')
-  call locMsg(fluxes%lprec,'lprec')
-  call locMsg(fluxes%fprec,'fprec')
-  call locMsg(fluxes%vprec,'vprec')
-  call locMsg(fluxes%seaice_melt,'seaice_melt')
-  call locMsg(fluxes%seaice_melt_heat,'seaice_melt_heat')
-  call locMsg(fluxes%p_surf,'p_surf')
-  call locMsg(fluxes%salt_flux,'salt_flux')
-  call locMsg(fluxes%BBL_tidal_dis,'BBL_tidal_dis')
-  call locMsg(fluxes%ustar_tidal,'ustar_tidal')
-  call locMsg(fluxes%lrunoff,'lrunoff')
-  call locMsg(fluxes%lrunoff_glc,'lrunoff_glc')
-  call locMsg(fluxes%frunoff,'frunoff')
-  call locMsg(fluxes%frunoff_glc,'frunoff_glc')
-  call locMsg(fluxes%heat_content_lrunoff,'heat_content_lrunoff')
-  call locMsg(fluxes%heat_content_lrunoff_glc,'heat_content_lrunoff_glc')
-  call locMsg(fluxes%heat_content_frunoff,'heat_content_frunoff')
-  call locMsg(fluxes%heat_content_frunoff_glc,'heat_content_frunoff_glc')
-  call locMsg(fluxes%heat_content_lprec,'heat_content_lprec')
-  call locMsg(fluxes%heat_content_fprec,'heat_content_fprec')
-  call locMsg(fluxes%heat_content_vprec,'heat_content_vprec')
-  call locMsg(fluxes%heat_content_cond,'heat_content_cond')
-  call locMsg(fluxes%heat_content_cond,'heat_content_massout')
-  call locMsg(fluxes%heat_content_evap,'heat_content_evap')
-  call locMsg(fluxes%heat_content_massout,'heat_content_massout')
-  call locMsg(fluxes%heat_content_massin,'heat_content_massin')
+  call locMsg(fluxes%ustar, 'ustar')
+  call locMsg(fluxes%tau_mag, 'tau_mag')
+  call locMsg(fluxes%buoy, 'buoy')
+  call locMsg(fluxes%sw, 'sw')
+  call locMsg(fluxes%sw_vis_dir, 'sw_vis_dir')
+  call locMsg(fluxes%sw_vis_dif, 'sw_vis_dif')
+  call locMsg(fluxes%sw_nir_dir, 'sw_nir_dir')
+  call locMsg(fluxes%sw_nir_dif, 'sw_nir_dif')
+  call locMsg(fluxes%lw, 'lw')
+  call locMsg(fluxes%latent, 'latent')
+  call locMsg(fluxes%latent_evap_diag, 'latent_evap_diag')
+  call locMsg(fluxes%latent_fprec_diag, 'latent_fprec_diag')
+  call locMsg(fluxes%latent_frunoff_diag, 'latent_frunoff_diag')
+  call locMsg(fluxes%latent_frunoff_glc_diag, 'latent_frunoff_glc_diag')
+  call locMsg(fluxes%sens, 'sens')
+  call locMsg(fluxes%evap, 'evap')
+  call locMsg(fluxes%lprec, 'lprec')
+  call locMsg(fluxes%fprec, 'fprec')
+  call locMsg(fluxes%vprec, 'vprec')
+  call locMsg(fluxes%seaice_melt, 'seaice_melt')
+  call locMsg(fluxes%seaice_melt_heat, 'seaice_melt_heat')
+  call locMsg(fluxes%p_surf, 'p_surf')
+  call locMsg(fluxes%salt_flux, 'salt_flux')
+  call locMsg(fluxes%BBL_tidal_dis, 'BBL_tidal_dis')
+  call locMsg(fluxes%ustar_tidal, 'ustar_tidal')
+  call locMsg(fluxes%lrunoff, 'lrunoff')
+  call locMsg(fluxes%lrunoff_glc, 'lrunoff_glc')
+  call locMsg(fluxes%frunoff, 'frunoff')
+  call locMsg(fluxes%frunoff_glc, 'frunoff_glc')
+  call locMsg(fluxes%heat_content_lrunoff, 'heat_content_lrunoff')
+  call locMsg(fluxes%heat_content_lrunoff_glc, 'heat_content_lrunoff_glc')
+  call locMsg(fluxes%heat_content_frunoff, 'heat_content_frunoff')
+  call locMsg(fluxes%heat_content_frunoff_glc, 'heat_content_frunoff_glc')
+  call locMsg(fluxes%heat_content_lprec, 'heat_content_lprec')
+  call locMsg(fluxes%heat_content_fprec, 'heat_content_fprec')
+  call locMsg(fluxes%heat_content_vprec, 'heat_content_vprec')
+  call locMsg(fluxes%heat_content_cond, 'heat_content_cond')
+  call locMsg(fluxes%heat_content_cond, 'heat_content_massout')
+  call locMsg(fluxes%heat_content_evap, 'heat_content_evap')
+  call locMsg(fluxes%heat_content_massout, 'heat_content_massout')
+  call locMsg(fluxes%heat_content_massin, 'heat_content_massin')
 
   contains
   !> Format and write a message depending on associated state of array
@@ -1604,7 +1604,7 @@ subroutine register_forcing_type_diags(Time, diag, US, use_temperature, &
     use_cfcs_or_MARBL_tracers = use_cfcs_or_MARBL_tracers .or. use_MARBL_tracers
 
   ! Clock for forcing diagnostics
-  handles%id_clock_forcing=cpu_clock_id('(Ocean forcing diagnostics)', grain=CLOCK_ROUTINE)
+  handles%id_clock_forcing = cpu_clock_id('(Ocean forcing diagnostics)', grain=CLOCK_ROUTINE)
 
 
   handles%id_taux = register_diag_field('ocean_model', 'taux', diag%axesCu1, Time,  &
@@ -2422,7 +2422,7 @@ subroutine fluxes_accumulate(flux_tmp, fluxes, G, wt2, forces)
 
 
   if (fluxes%dt_buoy_accum < 0) call MOM_error(FATAL, "fluxes_accumulate: "//&
-     "fluxes must be initialzed before it can be augmented.")
+      "fluxes must be initialzed before it can be augmented.")
 
   ! wt1 is the relative weight of the previous fluxes.
   wt1 = fluxes%dt_buoy_accum / (fluxes%dt_buoy_accum + flux_tmp%dt_buoy_accum)
@@ -3649,99 +3649,99 @@ subroutine allocate_forcing_by_group(G, fluxes, water, heat, ustar, press, &
   isd  = G%isd   ; ied  = G%ied    ; jsd  = G%jsd   ; jed  = G%jed
   IsdB = G%IsdB  ; IedB = G%IedB   ; JsdB = G%JsdB  ; JedB = G%JedB
 
-  call myAlloc(fluxes%ustar,isd,ied,jsd,jed, ustar)
-  call myAlloc(fluxes%ustar_gustless,isd,ied,jsd,jed, ustar)
-  call myAlloc(fluxes%tau_mag,isd,ied,jsd,jed, ustar)
+  call myAlloc(fluxes%ustar, isd, ied, jsd, jed, ustar)
+  call myAlloc(fluxes%ustar_gustless, isd, ied, jsd, jed, ustar)
+  call myAlloc(fluxes%tau_mag, isd, ied, jsd, jed, ustar)
 
   ! Note that myAlloc can be called safely multiple times for the same pointer.
-  call myAlloc(fluxes%tau_mag,isd,ied,jsd,jed, tau_mag)
-  call myAlloc(fluxes%tau_mag_gustless,isd,ied,jsd,jed, tau_mag)
+  call myAlloc(fluxes%tau_mag, isd, ied, jsd, jed, tau_mag)
+  call myAlloc(fluxes%tau_mag_gustless, isd, ied, jsd, jed, tau_mag)
 
-  call myAlloc(fluxes%evap,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%lprec,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%fprec,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%vprec,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%lrunoff,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%frunoff,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%lrunoff_glc,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%frunoff_glc,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%seaice_melt,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%netMassOut,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%netMassIn,isd,ied,jsd,jed, water)
-  call myAlloc(fluxes%seaice_melt_heat,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%sw,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%lw,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%latent,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%sens,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%latent_evap_diag,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%latent_fprec_diag,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%latent_frunoff_diag,isd,ied,jsd,jed, heat)
-  call myAlloc(fluxes%latent_frunoff_glc_diag,isd,ied,jsd,jed, heat)
+  call myAlloc(fluxes%evap, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%lprec, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%fprec, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%vprec, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%lrunoff, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%frunoff, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%lrunoff_glc, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%frunoff_glc, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%seaice_melt, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%netMassOut, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%netMassIn, isd, ied, jsd, jed, water)
+  call myAlloc(fluxes%seaice_melt_heat, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%sw, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%lw, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%latent, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%sens, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%latent_evap_diag, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%latent_fprec_diag, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%latent_frunoff_diag, isd, ied, jsd, jed, heat)
+  call myAlloc(fluxes%latent_frunoff_glc_diag, isd, ied, jsd, jed, heat)
 
-  call myAlloc(fluxes%salt_flux,isd,ied,jsd,jed, salt)
-  call myAlloc(fluxes%carbon_content_lrunoff,isd,ied,jsd,jed, carbon)
+  call myAlloc(fluxes%salt_flux, isd, ied, jsd, jed, salt)
+  call myAlloc(fluxes%carbon_content_lrunoff, isd, ied, jsd, jed, carbon)
 
   if (present(heat) .and. present(water)) then ; if (heat .and. water) then
-    call myAlloc(fluxes%heat_content_cond,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_evap,isd,ied,jsd,jed, .not. enthalpy_mom)
-    call myAlloc(fluxes%heat_content_lprec,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_fprec,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_vprec,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_lrunoff,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_frunoff,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_lrunoff_glc,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_frunoff_glc,isd,ied,jsd,jed, .true.)
-    call myAlloc(fluxes%heat_content_massout,isd,ied,jsd,jed, enthalpy_mom)
-    call myAlloc(fluxes%heat_content_massin,isd,ied,jsd,jed,  enthalpy_mom)
+    call myAlloc(fluxes%heat_content_cond, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_evap, isd, ied, jsd, jed, .not. enthalpy_mom)
+    call myAlloc(fluxes%heat_content_lprec, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_fprec, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_vprec, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_lrunoff, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_frunoff, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_lrunoff_glc, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_frunoff_glc, isd, ied, jsd, jed, .true.)
+    call myAlloc(fluxes%heat_content_massout, isd, ied, jsd, jed, enthalpy_mom)
+    call myAlloc(fluxes%heat_content_massin, isd, ied, jsd, jed,  enthalpy_mom)
   endif ; endif
 
-  call myAlloc(fluxes%p_surf,isd,ied,jsd,jed, press)
+  call myAlloc(fluxes%p_surf, isd, ied, jsd, jed, press)
 
   ! These fields should only be allocated if ice shelf is enabled.
   if (present(shelf)) then ; if (shelf) then
-    call myAlloc(fluxes%frac_shelf_h,isd,ied,jsd,jed, shelf)
-    call myAlloc(fluxes%ustar_shelf,isd,ied,jsd,jed, shelf)
-    call myAlloc(fluxes%iceshelf_melt,isd,ied,jsd,jed, shelf)
+    call myAlloc(fluxes%frac_shelf_h, isd, ied, jsd, jed, shelf)
+    call myAlloc(fluxes%ustar_shelf, isd, ied, jsd, jed, shelf)
+    call myAlloc(fluxes%iceshelf_melt, isd, ied, jsd, jed, shelf)
     shelf_sfc_acc = .false. ; if (present(shelf_sfc_accumulation)) shelf_sfc_acc = shelf_sfc_accumulation
-    if (shelf_sfc_acc) call myAlloc(fluxes%shelf_sfc_mass_flux,isd,ied,jsd,jed, shelf_sfc_acc)
+    if (shelf_sfc_acc) call myAlloc(fluxes%shelf_sfc_mass_flux, isd, ied, jsd, jed, shelf_sfc_acc)
   endif ; endif
 
   !These fields should only be allocated when iceberg area is being passed through the coupler.
-  call myAlloc(fluxes%ustar_berg,isd,ied,jsd,jed, iceberg)
-  call myAlloc(fluxes%area_berg,isd,ied,jsd,jed, iceberg)
-  call myAlloc(fluxes%mass_berg,isd,ied,jsd,jed, iceberg)
+  call myAlloc(fluxes%ustar_berg, isd, ied, jsd, jed, iceberg)
+  call myAlloc(fluxes%area_berg, isd, ied, jsd, jed, iceberg)
+  call myAlloc(fluxes%mass_berg, isd, ied, jsd, jed, iceberg)
 
   !These fields should only be allocated when USE_CFC_CAP is activated.
-  call myAlloc(fluxes%ice_fraction,isd,ied,jsd,jed, cfc)
-  call myAlloc(fluxes%u10_sqr,isd,ied,jsd,jed, cfc)
+  call myAlloc(fluxes%ice_fraction, isd, ied, jsd, jed, cfc)
+  call myAlloc(fluxes%u10_sqr, isd, ied, jsd, jed, cfc)
 
   !These fields should only be allocated when wave coupling is activated.
-  call myAlloc(fluxes%ice_fraction,isd,ied,jsd,jed, waves)
-  call myAlloc(fluxes%lamult,isd,ied,jsd,jed, lamult)
+  call myAlloc(fluxes%ice_fraction, isd, ied, jsd, jed, waves)
+  call myAlloc(fluxes%lamult, isd, ied, jsd, jed, lamult)
 
   if (present(fix_accum_bug)) fluxes%gustless_accum_bug = .not.fix_accum_bug
   if (present(fix_excess_salt_accum_bug)) &
     fluxes%excess_salt_accum_bug = .not.fix_excess_salt_accum_bug
 
   !These fields should only be allocated when USE_MARBL_TRACERS is activated.
-  call myAlloc(fluxes%ice_fraction,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%u10_sqr,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%noy_dep,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%nhx_dep,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%atm_co2,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%atm_alt_co2,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%dust_flux,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%iron_flux,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%atm_fine_dust_flux,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%atm_coarse_dust_flux,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%atm_bc_flux,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%seaice_dust_flux,isd,ied,jsd,jed, marbl)
-  call myAlloc(fluxes%seaice_bc_flux,isd,ied,jsd,jed, marbl)
+  call myAlloc(fluxes%ice_fraction, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%u10_sqr, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%noy_dep, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%nhx_dep, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%atm_co2, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%atm_alt_co2, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%dust_flux, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%iron_flux, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%atm_fine_dust_flux, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%atm_coarse_dust_flux, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%atm_bc_flux, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%seaice_dust_flux, isd, ied, jsd, jed, marbl)
+  call myAlloc(fluxes%seaice_bc_flux, isd, ied, jsd, jed, marbl)
 
   ! These fields should only be allocated when receiving multiple ice categories
   if (present(ice_ncat)) then
-    call myAlloc(fluxes%fracr_cat,isd,ied,jsd,jed,1,ice_ncat+1, ice_ncat > 0)
-    call myAlloc(fluxes%qsw_cat,isd,ied,jsd,jed,1,ice_ncat+1, ice_ncat > 0)
+    call myAlloc(fluxes%fracr_cat, isd, ied, jsd, jed, 1, ice_ncat+1, ice_ncat > 0)
+    call myAlloc(fluxes%qsw_cat, isd, ied, jsd, jed, 1, ice_ncat+1, ice_ncat > 0)
   endif
 
 end subroutine allocate_forcing_by_group
@@ -3834,31 +3834,31 @@ subroutine allocate_mech_forcing_by_group(G, forces, stress, ustar, shelf, &
   isd  = G%isd   ; ied  = G%ied    ; jsd  = G%jsd   ; jed  = G%jed
   IsdB = G%IsdB  ; IedB = G%IedB   ; JsdB = G%JsdB  ; JedB = G%JedB
 
-  call myAlloc(forces%taux,IsdB,IedB,jsd,jed, stress)
-  call myAlloc(forces%tauy,isd,ied,JsdB,JedB, stress)
+  call myAlloc(forces%taux, IsdB, IedB, jsd, jed, stress)
+  call myAlloc(forces%tauy, isd, ied, JsdB, JedB, stress)
 
-  call myAlloc(forces%ustar,isd,ied,jsd,jed, ustar)
-  call myAlloc(forces%tau_mag,isd,ied,jsd,jed, ustar)
+  call myAlloc(forces%ustar, isd, ied, jsd, jed, ustar)
+  call myAlloc(forces%tau_mag, isd, ied, jsd, jed, ustar)
   ! Note that myAlloc can be called safely multiple times for the same pointer.
-  call myAlloc(forces%tau_mag,isd,ied,jsd,jed, tau_mag)
+  call myAlloc(forces%tau_mag, isd, ied, jsd, jed, tau_mag)
 
-  call myAlloc(forces%p_surf,isd,ied,jsd,jed, press)
-  call myAlloc(forces%p_surf_full,isd,ied,jsd,jed, press)
-  call myAlloc(forces%net_mass_src,isd,ied,jsd,jed, press)
+  call myAlloc(forces%p_surf, isd, ied, jsd, jed, press)
+  call myAlloc(forces%p_surf_full, isd, ied, jsd, jed, press)
+  call myAlloc(forces%net_mass_src, isd, ied, jsd, jed, press)
 
-  call myAlloc(forces%rigidity_ice_u,IsdB,IedB,jsd,jed, shelf)
-  call myAlloc(forces%rigidity_ice_v,isd,ied,JsdB,JedB, shelf)
-  call myAlloc(forces%frac_shelf_u,IsdB,IedB,jsd,jed, shelf)
-  call myAlloc(forces%frac_shelf_v,isd,ied,JsdB,JedB, shelf)
+  call myAlloc(forces%rigidity_ice_u, IsdB, IedB, jsd, jed, shelf)
+  call myAlloc(forces%rigidity_ice_v, isd, ied, JsdB, JedB, shelf)
+  call myAlloc(forces%frac_shelf_u, IsdB, IedB, jsd, jed, shelf)
+  call myAlloc(forces%frac_shelf_v, isd, ied, JsdB, JedB, shelf)
 
   !These fields should only on allocated when iceberg area is being passed through the coupler.
-  call myAlloc(forces%area_berg,isd,ied,jsd,jed, iceberg)
-  call myAlloc(forces%mass_berg,isd,ied,jsd,jed, iceberg)
+  call myAlloc(forces%area_berg, isd, ied, jsd, jed, iceberg)
+  call myAlloc(forces%mass_berg, isd, ied, jsd, jed, iceberg)
 
   !These fields should only be allocated when waves
   if (present(waves)) then ; if (waves) then
     if (.not. present(num_stk_bands)) then
-      call MOM_error(FATAL,"Requested to &
+      call MOM_error(FATAL, "Requested to &
       &initialize with waves, but no waves are present.")
     endif
     if (num_stk_bands > 0) then

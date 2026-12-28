@@ -151,7 +151,7 @@ subroutine KdWork_Diagnostics(G, GV, US, diag, VBF, Kd_salt, Kd_temp, N2_Salt, N
     ! Do Temp
     if (VBF%id_Bdif_temp_dz>0 .or. VBF%id_Bdif_dz>0 .or. VBF%id_Bdif_temp>0 .or. VBF%id_Bdif>0 .or. &
         VBF%id_Bdif_idz>0 .or. VBF%id_Bdif_temp_idz>0 .or. VBF%id_Bdif_idV>0 .or. VBF%id_Bdif_temp_idV>0) &
-       call diagnoseKdWork(G, GV, N2_temp, Kd_temp, Bflx_temp, dz=dz, Bdif_flx_dz=Bflx_temp_dz)
+      call diagnoseKdWork(G, GV, N2_temp, Kd_temp, Bflx_temp, dz=dz, Bdif_flx_dz=Bflx_temp_dz)
     if (VBF%id_Bdif_temp_idz>0 .or. VBF%id_Bdif_idz>0) then
       work2d_temp(:,:) = 0.0
       do k = 1,nz ; do j = jsc,jec ; do i = isc,iec
