@@ -29,6 +29,7 @@ implicit none ; private
 public advect_tracer
 public tracer_advect_init
 public tracer_advect_end
+public tracer_advect_unit_tests
 
 !> Control structure for this module
 type, public :: tracer_advect_CS ; private
@@ -36,9 +37,11 @@ type, public :: tracer_advect_CS ; private
   type(diag_ctrl), pointer :: diag !< A structure that is used to regulate the
                                    !< timing of diagnostic output.
   logical :: debug                 !< If true, write verbose checksums for debugging purposes.
+  character(len=32) :: debug_negative_tracer !< Tracer to check for negative values, or blank to disable.
   logical :: useHuynhStencilBug = .false. !< If true, use the incorrect stencil width.
                                    !! This is provided for compatibility with legacy simuations.
   logical :: residual_bug          !< If true, allow online advection to discard remaining transports.
+  logical :: stable_near_empty     !< If true, use a reconstructed remainder in nearly empty cells.
   integer :: max_iterations        !< Safety limit for completing online tracer transport.
   logical :: halo_transport_bug    !< If true, ignore meridional transports in halo columns when selecting work.
   type(group_pass_type) :: pass_uhr_vhr_t_hprev !< A structure used for group passes
@@ -57,6 +60,149 @@ integer :: id_clock_sync
 !>@}
 
 contains
+
+!> Average of the limited reconstruction in the portion not swept out through either face.
+!! As retained tends to zero this expression tends to the value of the reconstruction at
+!! the dividing point, i.e., the L'Hospital limit of retained tracer divided by retained volume.
+pure real function retained_concentration(tm, tc, tp, sm, sc, sp, mask, scheme, answer_date, &
+                                          volume, left_out, right_out, retained) result(q)
+  real, intent(in) :: tm, tc, tp !< Neighboring cell concentrations [conc].
+  real, intent(in) :: sm, sc, sp !< Limited slopes in the three cells [conc].
+  real, intent(in) :: mask       !< Product of the two face masks [nondim].
+  integer, intent(in) :: scheme, answer_date !< Reconstruction scheme and answer date.
+  real, intent(in) :: volume, left_out, right_out, retained !< Cell and transport volumes [H L2].
+  real :: aL, aR, dA, mA, a6 ! Reconstruction coefficients [conc].
+  real :: midpoint, width      ! Fractional distance from the nearer edge and interval width [nondim].
+  real, parameter :: C1_3 = 1.0/3.0, C1_6 = 1.0/6.0 ! Rational constants [nondim].
+
+  width = retained / volume
+  if (left_out <= right_out) then
+    midpoint = (left_out / volume) + 0.5*width
+  else
+    midpoint = (right_out / volume) + 0.5*width
+  endif
+  if (scheme == ADVECT_PLM) then
+    if (left_out <= right_out) then
+      q = tc + sc*(midpoint - 0.5)
+    else
+      q = tc + sc*(0.5 - midpoint)
+    endif
+    return
+  endif
+
+  if (answer_date <= 20261231) then
+    if (scheme == ADVECT_PPMH3) then
+      aL = (5.*tc + (2.*tm - tp))/6.
+      aL = min(max(tc,tm), max(min(tc,tm), aL))
+      aR = (5.*tc + (2.*tp - tm))/6.
+      aR = min(max(tc,tp), max(min(tc,tp), aR))
+    else
+      aL = 0.5*((tm + tc) + (sm - sc)/3.)
+      aR = 0.5*((tc + tp) + (sc - sp)/3.)
+    endif
+  else
+    if (scheme == ADVECT_PPMH3) then
+      aL = (5.*tc + (2.*tm - tp))*C1_6
+      aL = min(max(tc,tm), max(min(tc,tm), aL))
+      aR = (5.*tc + (2.*tp - tm))*C1_6
+      aR = min(max(tc,tp), max(min(tc,tp), aR))
+    else
+      aL = 0.5*((tm + tc) + (sm - sc)*C1_3)
+      aR = 0.5*((tc + tp) + (sc - sp)*C1_3)
+    endif
+  endif
+  dA = aR - aL ; mA = 0.5*(aR + aL)
+  if (mask*(tp-tc)*(tc-tm) <= 0.) then
+    aL = tc ; aR = tc
+  elseif (6.*dA*(tc-mA) > dA*dA) then
+    aL = (3.*tc) - 2.*aR
+  elseif (6.*dA*(tc-mA) < -(dA*dA)) then
+    aR = (3.*tc) - 2.*aL
+  endif
+  a6 = 6.*tc - 3.*(aR + aL)
+  if (left_out <= right_out) then
+    q = aL + midpoint*((aR-aL) + a6) - a6*(midpoint*midpoint + (width*width)/12.)
+  else
+    q = aR + midpoint*((aL-aR) + a6) - a6*(midpoint*midpoint + (width*width)/12.)
+  endif
+end function retained_concentration
+
+!> Inventory from the reconstructed remainder, minimum-volume addition, and incoming face fluxes.
+!! The unchanged outgoing fluxes and this remainder are integrals of the same profile;
+!! their separately evaluated floating-point values can differ from exact conservation by roundoff.
+pure real function near_empty_inventory(tm, tc, tp, sm, sc, sp, mask, scheme, answer_date, &
+                                       volume, left, right, retained, added, flux_left, flux_right) result(inventory)
+  real, intent(in) :: tm, tc, tp, sm, sc, sp !< Neighboring concentrations and limited slopes [conc].
+  real, intent(in) :: mask !< Product of the two face masks [nondim].
+  integer, intent(in) :: scheme, answer_date !< Reconstruction scheme and answer date.
+  real, intent(in) :: volume, left, right, retained, added !< Volumes and signed transports [H L2].
+  real, intent(in) :: flux_left, flux_right !< Signed tracer fluxes [H L2 conc].
+
+  inventory = tc*added
+  if (retained > 0.0) inventory = inventory + retained*retained_concentration( &
+      tm, tc, tp, sm, sc, sp, mask, scheme, answer_date, volume, &
+      max(-left,0.0), max(right,0.0), retained)
+  if (left > 0.0) inventory = inventory + flux_left
+  if (right < 0.0) inventory = inventory - flux_right
+end function near_empty_inventory
+
+!> Focused tests of the retained-cell reconstruction.
+logical function tracer_advect_unit_tests() result(failed)
+  real :: q, tol, width ! Computed concentration, tolerance, and retained fraction [various].
+  real :: volume ! Donor volume [H L2].
+  real :: left, right, flux_left, flux_right, inventory ! Transport volumes and tracer inventories [various].
+
+  failed = .false.
+  tol = 32.*epsilon(1.0)
+  width = 4.*epsilon(1.0)
+  q = retained_concentration(1., 2., 3., 0., 2., 0., 1., ADVECT_PLM, 20261231, 1., 0., 1., 0.)
+  failed = failed .or. (abs(q - 1.) > tol)
+  q = retained_concentration(1., 2., 3., 0., 2., 0., 1., ADVECT_PLM, 20261231, 1., 1., 0., 0.)
+  failed = failed .or. (abs(q - 3.) > tol)
+  q = retained_concentration(1., 2., 3., 0., 2., 0., 1., ADVECT_PLM, 20261231, &
+                             1., 0.25, 0.75-width, width)
+  failed = failed .or. (abs(q - (1.5+width)) > tol)
+  q = retained_concentration(1., 2., 4., 0., 0., 0., 1., ADVECT_PPMH3, 20261231, 1., 0.25, 0.75, 0.)
+  failed = failed .or. (abs(q - (155./96.)) > tol)
+  q = retained_concentration(-4., -2., -1., 0., 0., 0., 1., ADVECT_PPMH3, 20261231, 1., 0.75, 0.25, 0.)
+  failed = failed .or. (abs(q + (155./96.)) > tol)
+  q = retained_concentration(3., 2., 3., 0., 0., 0., 1., ADVECT_PPMH3, 20261231, 1., 0.4, 0.6, 0.)
+  failed = failed .or. (q /= 2.)
+  q = retained_concentration(1., 2., 3., 1., 1., 1., 1., ADVECT_PPM, 20261231, 1., 0.25, 0.75, 0.)
+  failed = failed .or. (abs(q - 1.75) > tol)
+  q = retained_concentration(1., 2., 3., 1., 1., 1., 1., ADVECT_PPM, 20270101, 1., 0.25, 0.75, 0.)
+  failed = failed .or. (abs(q - 1.75) > tol)
+
+  ! Both outgoing fluxes are integrals of the same PLM profile.
+  left = -0.25 ; right = 0.75-width
+  flux_left = left*(2. - (1. + left))
+  flux_right = right*(2. + (1. - right))
+  inventory = near_empty_inventory(1., 2., 3., 0., 2., 0., 1., ADVECT_PLM, 20261231, &
+                                   1., left, right, width, 0., flux_left, flux_right)
+  failed = failed .or. (abs(inventory - width*(1.5+width)) > tol*width)
+  failed = failed .or. (abs((inventory - flux_left + flux_right) - 2.) > tol)
+
+  ! Exact drainage mixes only incoming water; the minimum-volume addition retains donor water.
+  left = -1. ; right = -width
+  flux_left = -2. ; flux_right = -5.*width
+  inventory = near_empty_inventory(1., 2., 3., 0., 2., 0., 1., ADVECT_PLM, 20261231, &
+                                   1., left, right, 0., width, flux_left, flux_right)
+  failed = failed .or. (abs(inventory - 7.*width) > tol*width)
+  inventory = near_empty_inventory(-3., -2., -1., 0., 2., 0., 1., ADVECT_PLM, 20261231, &
+                                   1., -right, -left, 0., width, -flux_right, -flux_left)
+  failed = failed .or. (abs(inventory - 3.*width) > tol*width)
+  inventory = near_empty_inventory(-3., -2., -1., 0., 2., 0., 1., ADVECT_PLM, 20261231, &
+                                   1., -1., -width, 0., 0., 2., 5.*width)
+  failed = failed .or. (abs(inventory + 5.*width) > tol*width)
+
+  ! Near-drainage case observed in the ice-shelf run.
+  volume = 1.9495747983455658e-4
+  right = -2.0753164393255139e-20
+  flux_right = -6.6547645635500610e-19
+  inventory = near_empty_inventory(30., 32.596331120377336, 35., 0., 0., 0., 1., ADVECT_PPMH3, 20261231, &
+                                   volume, -volume, right, 0., 0., 0., flux_right)
+  failed = failed .or. (abs((inventory/(-right)) - (flux_right/right)) > tol*abs(flux_right/right))
+end function tracer_advect_unit_tests
 
 !> This routine time steps the tracer concentration using a
 !! monotonic, conservative, weakly diffusive scheme.
@@ -501,6 +647,11 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
     hlst, &             ! Work variable [H L2 ~> m3 or kg].
     Ihnew, &            ! Work variable [H-1 L-2 ~> m-3 or kg-1].
     CFL                 ! The absolute value of the advective upwind-cell CFL number [nondim].
+  real :: retained(SZI_(G)) ! Volume retained in a nearly emptied cell [H L2 ~> m3 or kg].
+  real :: added(SZI_(G)) ! Volume added by the minimum-volume treatment [H L2 ~> m3 or kg].
+  real :: old_volume(SZI_(G)) ! Volume before the sweep [H L2 ~> m3 or kg].
+  real :: old_tracer(SZI_(G)) ! Tracer before the sweep, for debugging [conc].
+  real :: left_out, right_out, remaining ! Temporary volumes [H L2 ~> m3 or kg].
   real :: min_h         ! The minimum thickness that can be realized during
                         ! any of the passes [H ~> m or kg m-2].
   real :: tiny_h        ! The smallest numerically invertible thickness [H ~> m or kg m-2].
@@ -518,16 +669,23 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
   real, parameter :: C1_3 = 1.0/3.0, C1_6 = 1.0/6.0 ! Two rational constants [nondim]
   real, parameter :: C2_3 = 2.0/3.0 ! A rational constant [nondim]
   logical :: do_i(SZI_(G),SZJ_(G))     ! If true, work on given points.
+  logical :: nearly_empty(SZI_(G)) ! If true, evaluate the retained reconstruction directly.
+  logical, allocatable :: prescribed(:) ! Faces where an open boundary overrides the flux.
   logical :: usePLMslope
+  logical :: check_negative ! If true, report negative values for this tracer.
   integer :: i, j, m, n, i_up, stencil, ntr_id
   type(OBC_segment_type), pointer :: segment=>NULL()
   logical, dimension(SZJ_(G),SZK_(GV)) :: domore_u_initial
   logical :: keep_dry_donor ! If true, a remaining flux out of a dry donor sets domore_u.
+  character(len=1024) :: mesg ! Message for negative tracer diagnostics.
 
   ! keep a local copy of the initial values of domore_u, which is to be used when computing ad2d_x
   ! diagnostic at the end of this subroutine.
   domore_u_initial = domore_u
   keep_dry_donor = .false. ; if (present(complete_transport)) keep_dry_donor = complete_transport
+  if (CS%stable_near_empty .and. associated(OBC)) then
+    if (OBC%OBC_pe) allocate(prescribed(SZIB_(G)))
+  endif
 
   usePLMslope = .false.
   ! stencil for calculating slope values
@@ -546,6 +704,7 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
 
   do j=js,je ; if (domore_u(j,k)) then
     domore_u(j,k) = .false.
+    if (allocated(prescribed)) prescribed(:) = .false.
 
     ! Calculate the i-direction profiles (slopes) of each tracer that is being advected.
     if (usePLMslope) then
@@ -749,6 +908,7 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
               if ((uhr(I,j,k) > 0.0) .and. (segment%direction == OBC_DIRECTION_W) .or. &
                   (uhr(I,j,k) < 0.0) .and. (segment%direction == OBC_DIRECTION_E)) then
                 uhh(I) = uhr(I,j,k)
+                if (allocated(prescribed)) prescribed(I) = .true.
               ! should the reservoir evolve for this case Kate ?? - Nope
                 do m=1,segment%tr_Reg%ntseg
                   ntr_id = segment%tr_reg%Tr(m)%ntr_index
@@ -774,6 +934,7 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
             if ((uhr(I,j,k) > 0.0) .and. (G%mask2dT(i,j) < 0.5) .or. &
                 (uhr(I,j,k) < 0.0) .and. (G%mask2dT(i+1,j) < 0.5)) then
               uhh(I) = uhr(I,j,k)
+              if (allocated(prescribed)) prescribed(I) = .true.
               do m=1,segment%tr_Reg%ntseg
                 ntr_id = segment%tr_reg%Tr(m)%ntr_index
                 if (advect_this_tracer(ntr_id)) then
@@ -792,20 +953,55 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
       uhr(I,j,k) = uhr(I,j,k) - uhh(I)
       if (abs(uhr(I,j,k)) < uh_neglect(I,j)) uhr(I,j,k) = 0.0
     enddo
-    do i=is,ie
-      if ((uhh(I) /= 0.0) .or. (uhh(I-1) /= 0.0)) then
-        do_i(i,j) = .true.
-        hlst(i) = hprev(i,j,k)
-        hprev(i,j,k) = hprev(i,j,k) - (uhh(I) - uhh(I-1))
-        if (hprev(i,j,k) <= 0.0) then ; do_i(i,j) = .false.
-        elseif (hprev(i,j,k) < h_neglect*G%areaT(i,j)) then
-          hlst(i) = hlst(i) + (h_neglect*G%areaT(i,j) - hprev(i,j,k))
-          Ihnew(i) = 1.0 / (h_neglect*G%areaT(i,j))
-        else ;  Ihnew(i) = 1.0 / hprev(i,j,k) ; endif
-      else
-        do_i(i,j) = .false.
-      endif
-    enddo
+    if (CS%stable_near_empty) then
+      do i=is,ie
+        if ((uhh(I) /= 0.0) .or. (uhh(I-1) /= 0.0)) then
+          old_volume(i) = hprev(i,j,k)
+          left_out = max(-uhh(I-1), 0.0) ; right_out = max(uhh(I), 0.0)
+          remaining = (old_volume(i) - max(left_out,right_out)) - min(left_out,right_out)
+          nearly_empty(i) = (old_volume(i) > 0.0) .and. ((left_out + right_out) > 0.0) .and. &
+                            (remaining >= -8.0*epsilon(remaining)*old_volume(i)) .and. &
+                            (remaining <= sqrt(epsilon(remaining))*old_volume(i))
+          if (allocated(prescribed)) then
+            if ((left_out > 0.0) .and. prescribed(I-1)) nearly_empty(i) = .false.
+            if ((right_out > 0.0) .and. prescribed(I)) nearly_empty(i) = .false.
+          endif
+          retained(i) = max(remaining, 0.0)
+          added(i) = 0.0
+          hlst(i) = old_volume(i)
+          if (nearly_empty(i)) then
+            hprev(i,j,k) = retained(i) + (max(uhh(I-1),0.0) + max(-uhh(I),0.0))
+          else
+            hprev(i,j,k) = hprev(i,j,k) - (uhh(I) - uhh(I-1))
+          endif
+          if (hprev(i,j,k) <= 0.0) then
+            do_i(i,j) = .false.
+          else
+            do_i(i,j) = .true.
+            added(i) = max(h_neglect*G%areaT(i,j) - hprev(i,j,k), 0.0)
+            hlst(i) = hlst(i) + added(i)
+            Ihnew(i) = 1.0 / max(hprev(i,j,k), h_neglect*G%areaT(i,j))
+          endif
+        else
+          do_i(i,j) = .false.
+        endif
+      enddo
+    else
+      do i=is,ie
+        if ((uhh(I) /= 0.0) .or. (uhh(I-1) /= 0.0)) then
+          do_i(i,j) = .true.
+          hlst(i) = hprev(i,j,k)
+          hprev(i,j,k) = hprev(i,j,k) - (uhh(I) - uhh(I-1))
+          if (hprev(i,j,k) <= 0.0) then ; do_i(i,j) = .false.
+          elseif (hprev(i,j,k) < h_neglect*G%areaT(i,j)) then
+            hlst(i) = hlst(i) + (h_neglect*G%areaT(i,j) - hprev(i,j,k))
+            Ihnew(i) = 1.0 / (h_neglect*G%areaT(i,j))
+          else ;  Ihnew(i) = 1.0 / hprev(i,j,k) ; endif
+        else
+          do_i(i,j) = .false.
+        endif
+      enddo
+    endif
 
     ! Update do_i so that nothing changes outside of the OBC (problem for interior OBCs only)
     if (associated(OBC)) then
@@ -821,17 +1017,59 @@ subroutine advect_x(Tr, hprev, uhr, uh_neglect, OBC, domore_u, ntr, Idt, &
     ! update tracer concentration from i-flux and save some diagnostics
     do m=1,ntr
       if (advect_this_tracer(m)) then
+        check_negative = (CS%debug_negative_tracer /= "") .and. (Tr(m)%name == CS%debug_negative_tracer)
 
         ! update tracer
         if (flux_type == 0) then ! Only update tracer if using residual flux
-          do i=is,ie
-            if (do_i(i,j)) then
-              if (Ihnew(i) > 0.0) then
-                Tr(m)%t(i,j,k) = (Tr(m)%t(i,j,k) * hlst(i) - &
-                                  (flux_x(I,j,m) - flux_x(I-1,j,m))) * Ihnew(i)
+          if (check_negative) then
+            do i=is,ie ; old_tracer(i) = Tr(m)%t(i,j,k) ; enddo
+          endif
+          if (CS%stable_near_empty) then
+            do i=is,ie ; if (do_i(i,j)) then
+              Tc = Tr(m)%t(i,j,k)
+              ! A boundary may replace the reconstruction's donor concentration.
+              if (nearly_empty(i) .and. (Tc == T_tmp(i,m))) then
+                aL = 0.0 ; aR = 0.0 ; dA = 0.0
+                if (retained(i) > 0.0) then
+                  if (advect_schemes(m) == ADVECT_PLM) then
+                    dA = slope_x(i,m)
+                  elseif (advect_schemes(m) == ADVECT_PPM) then
+                    aL = slope_x(i-1,m) ; dA = slope_x(i,m) ; aR = slope_x(i+1,m)
+                  endif
+                endif
+                Tr(m)%t(i,j,k) = Ihnew(i)*near_empty_inventory( &
+                    T_tmp(i-1,m), Tc, T_tmp(i+1,m), aL, dA, aR, &
+                    G%mask2dCu(I,j)*G%mask2dCu(I-1,j), advect_schemes(m), CS%answer_date, &
+                    old_volume(i), uhh(I-1), uhh(I), retained(i), added(i), flux_x(I-1,j,m), flux_x(I,j,m))
+              else
+                Tr(m)%t(i,j,k) = (Tc * hlst(i) - (flux_x(I,j,m) - flux_x(I-1,j,m))) * Ihnew(i)
               endif
-            endif
-          enddo
+            endif ; enddo
+          else
+            do i=is,ie
+              if (do_i(i,j)) then
+                if (Ihnew(i) > 0.0) then
+                  Tr(m)%t(i,j,k) = (Tr(m)%t(i,j,k) * hlst(i) - &
+                                    (flux_x(I,j,m) - flux_x(I-1,j,m))) * Ihnew(i)
+                endif
+              endif
+            enddo
+          endif
+          if (check_negative .and. (j >= G%jsc) .and. (j <= G%jec)) then
+            do i=max(is,G%isc),min(ie,G%iec) ; if (do_i(i,j)) then
+              if (Tr(m)%t(i,j,k) < 0.0) then
+                write(mesg,'(A,A,A,3(1X,I0),A,2(1X,ES24.16),A,2(1X,ES24.16),A,2(1X,ES24.16),&
+                    &A,2(1X,ES24.16),A,2(1X,ES24.16))') &
+                    "MOM_tracer_advect.F90: advect_x: negative ", trim(Tr(m)%name), " at i j k", i, j, k, &
+                    "; old new concentration", old_tracer(i), Tr(m)%t(i,j,k), &
+                    "; effective old new volume", hlst(i), hprev(i,j,k), &
+                    "; west east transport", uhh(I-1), uhh(I), &
+                    "; west east tracer flux", flux_x(I-1,j,m), flux_x(I,j,m), &
+                    "; area h_neglect", G%areaT(i,j), h_neglect
+                call MOM_error(FATAL, trim(mesg))
+              endif
+            endif ; enddo
+          endif
         endif ! flux_type == 0
 
         ! diagnostics
@@ -937,6 +1175,11 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
     hlst, &             ! Work variable [H L2 ~> m3 or kg].
     Ihnew, &            ! Work variable [H-1 L-2 ~> m-3 or kg-1].
     CFL                 ! The absolute value of the advective upwind-cell CFL number [nondim].
+  real :: retained(SZI_(G)) ! Volume retained in a nearly emptied cell [H L2 ~> m3 or kg].
+  real :: added(SZI_(G)) ! Volume added by the minimum-volume treatment [H L2 ~> m3 or kg].
+  real :: old_volume(SZI_(G)) ! Volume before the sweep [H L2 ~> m3 or kg].
+  real :: old_tracer(SZI_(G)) ! Tracer before the sweep, for debugging [conc].
+  real :: left_out, right_out, remaining ! Temporary volumes [H L2 ~> m3 or kg].
   real :: min_h         ! The minimum thickness that can be realized during
                         ! any of the passes [H ~> m or kg m-2].
   real :: tiny_h        ! The smallest numerically invertible thickness [H ~> m or kg m-2].
@@ -955,11 +1198,15 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
   real, parameter :: C2_3 = 2.0/3.0 ! A rational constant [nondim]
   logical :: do_j_tr(SZJ_(G))   ! If true, calculate the tracer profiles.
   logical :: do_i(SZI_(G), SZJ_(G))     ! If true, work on given points.
+  logical :: nearly_empty(SZI_(G)) ! If true, evaluate the retained reconstruction directly.
+  logical, allocatable :: prescribed(:,:) ! Faces where an open boundary overrides the flux.
   logical :: usePLMslope
+  logical :: check_negative ! If true, report negative values for this tracer.
   integer :: i, j, j2, m, n, j_up, stencil, ntr_id
   type(OBC_segment_type), pointer :: segment=>NULL()
   logical :: domore_v_initial(SZJB_(G)) ! Initial state of domore_v
   logical :: keep_dry_donor ! If true, a remaining flux out of a dry donor sets domore_v.
+  character(len=1024) :: mesg ! Message for negative tracer diagnostics.
 
   usePLMslope = .false.
   ! stencil for calculating slope values
@@ -990,6 +1237,12 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
   enddo
   domore_v_initial(:) = domore_v(:,k)
   keep_dry_donor = .false. ; if (present(complete_transport)) keep_dry_donor = complete_transport
+  if (CS%stable_near_empty .and. associated(OBC)) then
+    if (OBC%OBC_pe) then
+      allocate(prescribed(SZI_(G),SZJB_(G)))
+      prescribed(:,:) = .false.
+    endif
+  endif
 
   ! Calculate the j-direction profiles (slopes) of each tracer that
   ! is being advected.
@@ -1201,6 +1454,7 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
                 if ((vhr(i,J,k) > 0.0) .and. (segment%direction == OBC_DIRECTION_S) .or. &
                     (vhr(i,J,k) < 0.0) .and. (segment%direction == OBC_DIRECTION_N)) then
                   vhh(i,J) = vhr(i,J,k)
+                  if (allocated(prescribed)) prescribed(i,J) = .true.
                   do m=1,segment%tr_Reg%ntseg
                     ntr_id = segment%tr_reg%Tr(m)%ntr_index
                     if (advect_this_tracer(ntr_id)) then
@@ -1225,6 +1479,7 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
               if ((vhr(i,J,k) > 0.0) .and. (G%mask2dT(i,j) < 0.5) .or. &
                   (vhr(i,J,k) < 0.0) .and. (G%mask2dT(i,j+1) < 0.5)) then
                 vhh(i,J) = vhr(i,J,k)
+                if (allocated(prescribed)) prescribed(i,J) = .true.
                 do m=1,segment%tr_Reg%ntseg
                   ntr_id = segment%tr_reg%Tr(m)%ntr_index
                   if (advect_this_tracer(ntr_id)) then
@@ -1255,18 +1510,53 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
   ! Calculate new tracer concentration in each cell after accounting
   ! for the j-direction fluxes.
   do j=js,je ; if (do_j_tr(j)) then
-    do i=is,ie
-      if ((vhh(i,J) /= 0.0) .or. (vhh(i,J-1) /= 0.0)) then
-        do_i(i,j) = .true.
-        hlst(i) = hprev(i,j,k)
-        hprev(i,j,k) = max(hprev(i,j,k) - (vhh(i,J) - vhh(i,J-1)), 0.0)
-        if (hprev(i,j,k) <= 0.0) then ; do_i(i,j) = .false.
-        elseif (hprev(i,j,k) < h_neglect*G%areaT(i,j)) then
-          hlst(i) = hlst(i) + (h_neglect*G%areaT(i,j) - hprev(i,j,k))
-          Ihnew(i) = 1.0 / (h_neglect*G%areaT(i,j))
-        else ;  Ihnew(i) = 1.0 / hprev(i,j,k) ; endif
-      else ; do_i(i,j) = .false. ; endif
-    enddo
+    if (CS%stable_near_empty) then
+      do i=is,ie
+        if ((vhh(i,J) /= 0.0) .or. (vhh(i,J-1) /= 0.0)) then
+          old_volume(i) = hprev(i,j,k)
+          left_out = max(-vhh(i,J-1), 0.0) ; right_out = max(vhh(i,J), 0.0)
+          remaining = (old_volume(i) - max(left_out,right_out)) - min(left_out,right_out)
+          nearly_empty(i) = (old_volume(i) > 0.0) .and. ((left_out + right_out) > 0.0) .and. &
+                            (remaining >= -8.0*epsilon(remaining)*old_volume(i)) .and. &
+                            (remaining <= sqrt(epsilon(remaining))*old_volume(i))
+          if (allocated(prescribed)) then
+            if ((left_out > 0.0) .and. prescribed(i,J-1)) nearly_empty(i) = .false.
+            if ((right_out > 0.0) .and. prescribed(i,J)) nearly_empty(i) = .false.
+          endif
+          retained(i) = max(remaining, 0.0)
+          added(i) = 0.0
+          hlst(i) = old_volume(i)
+          if (nearly_empty(i)) then
+            hprev(i,j,k) = retained(i) + (max(vhh(i,J-1),0.0) + max(-vhh(i,J),0.0))
+          else
+            hprev(i,j,k) = max(hprev(i,j,k) - (vhh(i,J) - vhh(i,J-1)), 0.0)
+          endif
+          if (hprev(i,j,k) <= 0.0) then
+            do_i(i,j) = .false.
+          else
+            do_i(i,j) = .true.
+            added(i) = max(h_neglect*G%areaT(i,j) - hprev(i,j,k), 0.0)
+            hlst(i) = hlst(i) + added(i)
+            Ihnew(i) = 1.0 / max(hprev(i,j,k), h_neglect*G%areaT(i,j))
+          endif
+        else
+          do_i(i,j) = .false.
+        endif
+      enddo
+    else
+      do i=is,ie
+        if ((vhh(i,J) /= 0.0) .or. (vhh(i,J-1) /= 0.0)) then
+          do_i(i,j) = .true.
+          hlst(i) = hprev(i,j,k)
+          hprev(i,j,k) = max(hprev(i,j,k) - (vhh(i,J) - vhh(i,J-1)), 0.0)
+          if (hprev(i,j,k) <= 0.0) then ; do_i(i,j) = .false.
+          elseif (hprev(i,j,k) < h_neglect*G%areaT(i,j)) then
+            hlst(i) = hlst(i) + (h_neglect*G%areaT(i,j) - hprev(i,j,k))
+            Ihnew(i) = 1.0 / (h_neglect*G%areaT(i,j))
+          else ;  Ihnew(i) = 1.0 / hprev(i,j,k) ; endif
+        else ; do_i(i,j) = .false. ; endif
+      enddo
+    endif
 
     ! Update do_i so that nothing changes outside of the OBC (problem for interior OBCs only)
     if (associated(OBC)) then
@@ -1282,11 +1572,53 @@ subroutine advect_y(Tr, hprev, vhr, vh_neglect, OBC, domore_v, ntr, Idt, &
     ! update tracer and save some diagnostics
     do m=1,ntr
       if (advect_this_tracer(m)) then
+        check_negative = (CS%debug_negative_tracer /= "") .and. (Tr(m)%name == CS%debug_negative_tracer)
         if (flux_type == 0) then ! Only update tracer if using residual flux
-          do i=is,ie ; if (do_i(i,j)) then
-            Tr(m)%t(i,j,k) = (Tr(m)%t(i,j,k) * hlst(i) - &
-                              (flux_y(i,m,J) - flux_y(i,m,J-1))) * Ihnew(i)
-          endif ; enddo
+          if (check_negative) then
+            do i=is,ie ; old_tracer(i) = Tr(m)%t(i,j,k) ; enddo
+          endif
+          if (CS%stable_near_empty) then
+            do i=is,ie ; if (do_i(i,j)) then
+              Tc = Tr(m)%t(i,j,k)
+              ! A boundary may replace the reconstruction's donor concentration.
+              if (nearly_empty(i) .and. (Tc == T_tmp(i,m,j))) then
+                aL = 0.0 ; aR = 0.0 ; dA = 0.0
+                if (retained(i) > 0.0) then
+                  if (advect_schemes(m) == ADVECT_PLM) then
+                    dA = slope_y(i,m,j)
+                  elseif (advect_schemes(m) == ADVECT_PPM) then
+                    aL = slope_y(i,m,j-1) ; dA = slope_y(i,m,j) ; aR = slope_y(i,m,j+1)
+                  endif
+                endif
+                Tr(m)%t(i,j,k) = Ihnew(i)*near_empty_inventory( &
+                    T_tmp(i,m,j-1), Tc, T_tmp(i,m,j+1), aL, dA, aR, &
+                    G%mask2dCv(i,J)*G%mask2dCv(i,J-1), advect_schemes(m), CS%answer_date, &
+                    old_volume(i), vhh(i,J-1), vhh(i,J), retained(i), added(i), flux_y(i,m,J-1), flux_y(i,m,J))
+              else
+                Tr(m)%t(i,j,k) = (Tc * hlst(i) - (flux_y(i,m,J) - flux_y(i,m,J-1))) * Ihnew(i)
+              endif
+            endif ; enddo
+          else
+            do i=is,ie ; if (do_i(i,j)) then
+              Tr(m)%t(i,j,k) = (Tr(m)%t(i,j,k) * hlst(i) - &
+                                (flux_y(i,m,J) - flux_y(i,m,J-1))) * Ihnew(i)
+            endif ; enddo
+          endif
+          if (check_negative .and. (j >= G%jsc) .and. (j <= G%jec)) then
+            do i=max(is,G%isc),min(ie,G%iec) ; if (do_i(i,j)) then
+              if (Tr(m)%t(i,j,k) < 0.0) then
+                write(mesg,'(A,A,A,3(1X,I0),A,2(1X,ES24.16),A,2(1X,ES24.16),A,2(1X,ES24.16),&
+                    &A,2(1X,ES24.16),A,2(1X,ES24.16))') &
+                    "MOM_tracer_advect.F90: advect_y: negative ", trim(Tr(m)%name), " at i j k", i, j, k, &
+                    "; old new concentration", old_tracer(i), Tr(m)%t(i,j,k), &
+                    "; effective old new volume", hlst(i), hprev(i,j,k), &
+                    "; south north transport", vhh(i,J-1), vhh(i,J), &
+                    "; south north tracer flux", flux_y(i,m,J-1), flux_y(i,m,J), &
+                    "; area h_neglect", G%areaT(i,j), h_neglect
+                call MOM_error(FATAL, trim(mesg))
+              endif
+            endif ; enddo
+          endif
 
           ! diagnose convergence of flux_y and add to convergence of flux_x.
           ! division by areaT to get into W/m2 for heat and kg/(s*m2) for salt.
@@ -1384,11 +1716,15 @@ subroutine tracer_advect_init(Time, G, US, param_file, diag, CS)
   call get_param(param_file, mdl, "DT", CS%dt, fail_if_missing=.true., &
           desc="The (baroclinic) dynamics time step.", units="s", scale=US%s_to_T)
   call get_param(param_file, mdl, "DEBUG", CS%debug, default=.false.)
-  call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
-          default=.true., do_not_log=.true.)
+  call get_param(param_file, mdl, "DEBUG_NEGATIVE_TRACER_ADVECTION", CS%debug_negative_tracer, &
+          "Name of a tracer to check for negative values after advection. A blank disables this check; "//&
+          "use only for tracers that should be nonnegative.", default="")
   call get_param(param_file, mdl, "TRACER_ADVECT_RESIDUAL_BUG", CS%residual_bug, &
           "If true, recover a bug that online tracer advection can discard remaining transports "//&
           "and interpret tracer concentrations on inconsistent layer thicknesses.", default=enable_bugs)
+  call get_param(param_file, mdl, "TRACER_ADVECT_STABLE_NEAR_EMPTY", CS%stable_near_empty, &
+          "If true, calculate tracer concentrations in nearly emptied cells from the retained "//&
+          "part of the limited reconstruction and incoming fluxes.", default=.false.)
   call get_param(param_file, mdl, "TRACER_ADVECTION_MAX_ITERATIONS", CS%max_iterations, &
           "Safety limit for completing online tracer transport when TRACER_ADVECT_RESIDUAL_BUG is false. "//&
           "The limit is at least twice the number of dynamics steps plus one; unfinished transport is fatal.", &
