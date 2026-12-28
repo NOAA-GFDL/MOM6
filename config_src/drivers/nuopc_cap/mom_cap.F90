@@ -37,6 +37,7 @@ use MOM_cap_methods,          only: med2mod_areacor, state_diagnose
 use MOM_cap_methods,          only: ChkErr
 use MOM_ensemble_manager,     only: ensemble_manager_init
 use MOM_coms,                 only: sum_across_PEs
+use MOM_diag_manager_infra, only: diag_manager_set_time_end_infra
 
 ! stub routines for CESMCOUPLED
 use mom_cap_outputlog,       only: outputlog_init, outputlog_run, outputlog_restart
@@ -512,6 +513,8 @@ subroutine InitializeAdvertise(gcomp, importState, exportState, clock, rc)
   real(8)                                :: MPI_Wtime, timeiads
 !--------------------------------
 
+  type(ESMF_Time) :: mstoptime
+
   rc = ESMF_SUCCESS
 
   if (localPet == 0) call cap_profiling("mom", "InitializeAdvertise", "B")
@@ -764,6 +767,10 @@ subroutine InitializeAdvertise(gcomp, importState, exportState, clock, rc)
   else
     call ocean_model_init(ocean_public, ocean_state, time0, time_start, input_restart_file=trim(adjustl(restartfiles)))
   endif
+
+  call ESMF_ClockGet(clock, stopTime=mstoptime, rc=rc)
+  if (ChkErr(rc,__LINE__,u_FILE_u)) return
+  call diag_manager_set_time_end_infra(esmf2fms_time(mstoptime))
 
   call ocean_model_init_sfc(ocean_state, ocean_public)
 
