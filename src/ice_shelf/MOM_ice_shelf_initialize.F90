@@ -63,7 +63,7 @@ subroutine initialize_ice_thickness(h_shelf, area_shelf_h, hmask, melt_mask, G, 
                  "Valid values are: CHANNEL, FILE, and USER.", &
                  fail_if_missing=.true.)
 
-  if (PRESENT(rotate_index)) rotate=rotate_index
+  if (PRESENT(rotate_index)) rotate = rotate_index
 
   if (rotate) then
     allocate(tmp1_2d(G_in%isd:G_in%ied,G_in%jsd:G_in%jed), source=0.0)
@@ -74,19 +74,19 @@ subroutine initialize_ice_thickness(h_shelf, area_shelf_h, hmask, melt_mask, G, 
       case ("CHANNEL") ; call initialize_ice_thickness_channel (tmp1_2d, tmp2_2d, tmp3_2d, G_in, US, PF)
       case ("FILE") ; call initialize_ice_thickness_from_file (tmp1_2d, tmp2_2d, tmp3_2d, tmp4_2d, G_in, US, PF)
       case ("USER") ; call USER_init_ice_thickness (tmp1_2d, tmp2_2d, tmp3_2d, G_in, US, PF)
-      case default  ; call MOM_error(FATAL,"MOM_initialize: Unrecognized ice profile setup "//trim(config))
+      case default  ; call MOM_error(FATAL, "MOM_initialize: Unrecognized ice profile setup "//trim(config))
     end select
-    call rotate_array(tmp1_2d,turns, h_shelf)
-    call rotate_array(tmp2_2d,turns, area_shelf_h)
-    call rotate_array(tmp3_2d,turns, hmask)
-    call rotate_array(tmp4_2d,turns, melt_mask)
-    deallocate(tmp1_2d,tmp2_2d,tmp3_2d)
+    call rotate_array(tmp1_2d, turns, h_shelf)
+    call rotate_array(tmp2_2d, turns, area_shelf_h)
+    call rotate_array(tmp3_2d, turns, hmask)
+    call rotate_array(tmp4_2d, turns, melt_mask)
+    deallocate(tmp1_2d, tmp2_2d, tmp3_2d)
   else
     select case ( trim(config) )
       case ("CHANNEL") ; call initialize_ice_thickness_channel (h_shelf, area_shelf_h, hmask, G, US, PF)
       case ("FILE") ; call initialize_ice_thickness_from_file (h_shelf, area_shelf_h, hmask, melt_mask, G, US, PF)
       case ("USER") ; call USER_init_ice_thickness (h_shelf, area_shelf_h, hmask, G, US, PF)
-      case default  ; call MOM_error(FATAL,"MOM_initialize: Unrecognized ice profile setup "//trim(config))
+      case default  ; call MOM_error(FATAL, "MOM_initialize: Unrecognized ice profile setup "//trim(config))
     end select
   endif
 
@@ -137,14 +137,14 @@ subroutine initialize_ice_thickness_from_file(h_shelf, area_shelf_h, hmask, melt
   call get_param(PF, mdl, "ICE_AREA_VARNAME", area_varname, &
                  "The name of the area variable in ICE_THICKNESS_FILE.", &
                  default="area_shelf_h")
-  hmask_varname="h_mask"
+  hmask_varname = "h_mask"
   call get_param(PF, mdl, "MELT_MASK_VARNAME", melt_mask_varname, &
                  "The name of the melt mask variable in ICE_THICKNESS_FILE.", &
                  default="melt_mask")
   if (.not.file_exists(filename, G%Domain)) call MOM_error(FATAL, &
        " initialize_topography_from_file: Unable to open "//trim(filename))
   call MOM_read_data(filename, trim(thickness_varname), h_shelf, G%Domain, scale=US%m_to_Z)
-  call MOM_read_data(filename,trim(area_varname), area_shelf_h, G%Domain, scale=US%m_to_L**2)
+  call MOM_read_data(filename, trim(area_varname), area_shelf_h, G%Domain, scale=US%m_to_L**2)
   if (field_exists(filename, trim(hmask_varname), MOM_domain=G%Domain)) then
     call MOM_read_data(filename, trim(hmask_varname), hmask, G%Domain)
     hmask_set = .true.
@@ -156,7 +156,7 @@ subroutine initialize_ice_thickness_from_file(h_shelf, area_shelf_h, hmask, melt
   if (field_exists(filename, trim(melt_mask_varname), MOM_domain=G%Domain)) then
     call MOM_read_data(filename, trim(melt_mask_varname), melt_mask, G%Domain)
   else
-    melt_mask(:,:)=1.0
+    melt_mask(:,:) = 1.0
   endif
 
   isc = G%isc ; jsc = G%jsc ; iec = G%iec ; jec = G%jec
@@ -190,13 +190,13 @@ subroutine initialize_ice_thickness_from_file(h_shelf, area_shelf_h, hmask, melt
 
         if (area_shelf_h(i,j) >= G%areaT(i,j)) then
           hmask(i,j) = 1.
-          area_shelf_h(i,j)=G%areaT(i,j)
+          area_shelf_h(i,j) = G%areaT(i,j)
         elseif (area_shelf_h(i,j) == 0.0) then
           hmask(i,j) = 0.
         elseif ((area_shelf_h(i,j) > 0) .and. (area_shelf_h(i,j) <= G%areaT(i,j))) then
           hmask(i,j) = 2.
         else
-          call MOM_error(FATAL,mdl// " AREA IN CELL OUT OF RANGE")
+          call MOM_error(FATAL, mdl// " AREA IN CELL OUT OF RANGE")
         endif
       enddo
     enddo
@@ -268,16 +268,16 @@ subroutine initialize_ice_thickness_channel(h_shelf, area_shelf_h, hmask, G, US,
         if (G%geoLonCu(i-1,j) >= edge_pos) then
         ! Everything past the edge is open ocean.
           area_shelf_h(i,j) = 0.0
-          hmask (i,j) = 0.0
-          h_shelf (i,j) = 0.0
+          hmask(i,j) = 0.0
+          h_shelf(i,j) = 0.0
         else
           if (G%geoLonCu(i,j) > edge_pos) then
             area_shelf_h(i,j) = G%areaT(i,j) * (edge_pos - G%geoLonCu(i-1,j)) / &
                                 (G%geoLonCu(i,j) - G%geoLonCu(i-1,j))
-            hmask (i,j) = 2.0
+            hmask(i,j) = 2.0
           else
             area_shelf_h(i,j) = G%areaT(i,j)
-            hmask (i,j) = 1.0
+            hmask(i,j) = 1.0
           endif
 
           if (G%geoLonT(i,j) > slope_pos) then
@@ -574,7 +574,7 @@ subroutine initialize_ice_shelf_boundary_from_file(u_face_mask_bdry, v_face_mask
   call MOM_read_data(filename, trim(vmask_varname), vmask, G%Domain, position=CORNER, scale=1.)
   filename = trim(inputdir)//trim(icethick_file)
 
-  call MOM_read_data(filename,trim(hmsk_varname), hmask, G%Domain, scale=1.)
+  call MOM_read_data(filename, trim(hmsk_varname), hmask, G%Domain, scale=1.)
   isc = G%isc ; jsc = G%jsc ; iec = G%iec ; jec = G%jec
 
   do j=jsc,jec

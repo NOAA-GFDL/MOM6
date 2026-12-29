@@ -3415,7 +3415,7 @@ subroutine diabatic_driver_init(Time, G, GV, US, param_file, useALEalgorithm, di
     case ('H_ePBL')
       CS%MLD_param_ePBL = .true.
     case default
-      call MOM_error(FATAL,"Invalid choice for BRINE_PLUME_MLD_DEF.  Valid options are"//&
+      call MOM_error(FATAL, "Invalid choice for BRINE_PLUME_MLD_DEF.  Valid options are"//&
                      "MLD_003, MLD_EN1, or H_ePBL.")
     end select
 
@@ -3444,7 +3444,7 @@ subroutine diabatic_driver_init(Time, G, GV, US, param_file, useALEalgorithm, di
   if (.not.CS%useALEalgorithm) then
     CS%id_wd = register_diag_field('ocean_model', 'wd', diag%axesTi, Time, &
       'Diapycnal velocity', 'm s-1', conversion=GV%H_to_m*US%s_to_T)
-    if (CS%id_wd > 0) call safe_alloc_ptr(CDp%diapyc_vel,isd,ied,jsd,jed,nz+1)
+    if (CS%id_wd > 0) call safe_alloc_ptr(CDp%diapyc_vel, isd, ied, jsd, jed, nz+1)
 
     CS%id_dudt_dia = register_diag_field('ocean_model', 'dudt_dia', diag%axesCuL, Time, &
         'Zonal Acceleration from Diapycnal Mixing', 'm s-2', conversion=US%L_T2_to_m_s2)
@@ -3454,44 +3454,44 @@ subroutine diabatic_driver_init(Time, G, GV, US, param_file, useALEalgorithm, di
     CS%id_hf_dudt_dia_2d = register_diag_field('ocean_model', 'hf_dudt_dia_2d', diag%axesCu1, Time, &
         'Depth-sum Fractional Thickness-weighted Zonal Acceleration from Diapycnal Mixing', &
         'm s-2', conversion=US%L_T2_to_m_s2)
-    if (CS%id_hf_dudt_dia_2d > 0) call safe_alloc_ptr(ADp%diag_hfrac_u,IsdB,IedB,jsd,jed,nz)
+    if (CS%id_hf_dudt_dia_2d > 0) call safe_alloc_ptr(ADp%diag_hfrac_u, IsdB, IedB, jsd, jed, nz)
 
     CS%id_hf_dvdt_dia_2d = register_diag_field('ocean_model', 'hf_dvdt_dia_2d', diag%axesCv1, Time, &
         'Depth-sum Fractional Thickness-weighted Meridional Acceleration from Diapycnal Mixing', &
         'm s-2', conversion=US%L_T2_to_m_s2)
-    if (CS%id_hf_dvdt_dia_2d > 0)  call safe_alloc_ptr(ADp%diag_hfrac_v,isd,ied,JsdB,JedB,nz)
+    if (CS%id_hf_dvdt_dia_2d > 0)  call safe_alloc_ptr(ADp%diag_hfrac_v, isd, ied, JsdB, JedB, nz)
 
     if ((CS%id_dudt_dia > 0) .or. (CS%id_hf_dudt_dia_2d > 0)) &
-      call safe_alloc_ptr(ADp%du_dt_dia,IsdB,IedB,jsd,jed,nz)
+      call safe_alloc_ptr(ADp%du_dt_dia, IsdB, IedB, jsd, jed, nz)
     if ((CS%id_dvdt_dia > 0) .or. (CS%id_hf_dvdt_dia_2d > 0)) &
-      call safe_alloc_ptr(ADp%dv_dt_dia,isd,ied,JsdB,JedB,nz)
+      call safe_alloc_ptr(ADp%dv_dt_dia, isd, ied, JsdB, JedB, nz)
   endif
 
   if (use_temperature) then
-    CS%id_Tdif = register_diag_field('ocean_model',"Tflx_dia_diff", diag%axesTi, &
+    CS%id_Tdif = register_diag_field('ocean_model', "Tflx_dia_diff", diag%axesTi, &
         Time, "Diffusive diapycnal temperature flux across interfaces", &
         units="degC m s-1", conversion=US%C_to_degC*GV%H_to_m*US%s_to_T)
     if (.not.CS%useALEalgorithm) then
-      CS%id_Tadv = register_diag_field('ocean_model',"Tflx_dia_adv", diag%axesTi, &
+      CS%id_Tadv = register_diag_field('ocean_model', "Tflx_dia_adv", diag%axesTi, &
           Time, "Advective diapycnal temperature flux across interfaces", &
           units="degC m s-1", conversion=US%C_to_degC*GV%H_to_m*US%s_to_T)
     endif
-    CS%id_Sdif = register_diag_field('ocean_model',"Sflx_dia_diff", diag%axesTi, &
+    CS%id_Sdif = register_diag_field('ocean_model', "Sflx_dia_diff", diag%axesTi, &
         Time, "Diffusive diapycnal salnity flux across interfaces", &
         units="psu m s-1", conversion=US%S_to_ppt*GV%H_to_m*US%s_to_T)
     if (.not.CS%useALEalgorithm) then
-      CS%id_Sadv = register_diag_field('ocean_model',"Sflx_dia_adv", diag%axesTi, &
+      CS%id_Sadv = register_diag_field('ocean_model', "Sflx_dia_adv", diag%axesTi, &
           Time, "Advective diapycnal salnity flux across interfaces", &
           units="psu m s-1", conversion=US%S_to_ppt*GV%H_to_m*US%s_to_T)
     endif
 
-    CS%id_N2_dd = register_diag_field('ocean_model',"N2_diabatic", diag%axesTi, &
+    CS%id_N2_dd = register_diag_field('ocean_model', "N2_diabatic", diag%axesTi, &
         Time, "Squared buoyancy frequency diagnosed after diffusion applied in thermodynamic timestep.", &
         "s-2", conversion=US%s_to_T**2)
-    CS%id_N2_temp_dd = register_diag_field('ocean_model',"N2_temp_diabatic", diag%axesTi, &
+    CS%id_N2_temp_dd = register_diag_field('ocean_model', "N2_temp_diabatic", diag%axesTi, &
          Time, "Squared buoyancy frequency due to temperature stratification diagnosed after diffusion applied "//&
          "in thermodynamic timestep.", "s-2", conversion=US%s_to_T**2)
-    CS%id_N2_salt_dd = register_diag_field('ocean_model',"N2_salt_diabatic", diag%axesTi, &
+    CS%id_N2_salt_dd = register_diag_field('ocean_model', "N2_salt_diabatic", diag%axesTi, &
          Time, "Squared buoyancy frequency due to salinity stratification diagnosed after diffusion applied "//&
          "in thermodynamic timestep.", "s-2", conversion=US%s_to_T**2)
     if (CS%id_N2_dd>0 .or. CS%id_N2_temp_dd>0 .or. CS%id_N2_salt_dd>0) CS%Use_N2_diag = .true.
@@ -3540,7 +3540,7 @@ subroutine diabatic_driver_init(Time, G, GV, US, param_file, useALEalgorithm, di
          units='m', conversion=US%Z_to_m)
     if ((CS%id_MLD_EN1>0).or. (CS%id_MLD_EN2>0).or. (CS%id_MLD_EN3>0).or. &
          (CS%id_BMLD_EN1>0).or.(CS%id_BMLD_EN2>0).or.(CS%id_BMLD_EN3>0)) then
-       call get_param(param_file, mdl, "USE_OM4_MLD_EN_ITER", CS%use_OM4_MLD_En_iter, &
+      call get_param(param_file, mdl, "USE_OM4_MLD_EN_ITER", CS%use_OM4_MLD_En_iter, &
             "If true, uses an older set of iteration coefficients in computing the PE based "//&
             "surface MLD to reproduce OM4 era models.  False uses an updated (general) method.",&
             default=.true.)
@@ -3734,7 +3734,7 @@ subroutine diabatic_driver_init(Time, G, GV, US, param_file, useALEalgorithm, di
         'boundary_forcing_salt_tendency', diag%axesTL, Time,             &
         'Boundary forcing salt tendency', &
         'kg m-2 s-1', conversion=US%S_to_ppt*0.001*GV%H_to_RZ*US%RZ_T_to_kg_m2s, &
-        v_extensive = .true.)
+        v_extensive=.true.)
     if (CS%id_boundary_forcing_salt_tend > 0) then
       CS%boundary_forcing_tendency_diag = .true.
     endif
@@ -3889,7 +3889,7 @@ subroutine register_diabatic_restarts(G, GV, US, param_file, int_tide_CSp, resta
     allocate(CS)
   endif
 
-  use_int_tides=.false.
+  use_int_tides = .false.
 
   call read_param(param_file, "INTERNAL_TIDES", use_int_tides)
 

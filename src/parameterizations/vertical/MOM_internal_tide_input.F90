@@ -133,10 +133,10 @@ subroutine set_int_tide_input(u, v, h, tv, fluxes, itide, dt, G, GV, US, CS)
   is = G%isc ; ie = G%iec ; js = G%jsc ; je = G%jec ; nz = GV%ke
   isd = G%isd ; ied = G%ied ; jsd = G%jsd ; jed = G%jed
 
-  if (.not.associated(CS)) call MOM_error(FATAL,"set_diffusivity: "//&
+  if (.not.associated(CS)) call MOM_error(FATAL, "set_diffusivity: "//&
          "Module must be initialized before it is used.")
 
-  if (.not.CS%initialized) call MOM_error(FATAL,"set_diffusivity: "//&
+  if (.not.CS%initialized) call MOM_error(FATAL, "set_diffusivity: "//&
          "Module must be initialized before it is used.")
 
   use_EOS = associated(tv%eqn_of_state)
@@ -192,7 +192,7 @@ subroutine set_int_tide_input(u, v, h, tv, fluxes, itide, dt, G, GV, US, CS)
 
   if (CS%debug) then
     call hchksum(N2_bot, "N2_bot", G%HI, haloshift=0, unscale=US%s_to_T**2)
-    call hchksum(CS%TKE_itidal_input,"TKE_itidal_input", G%HI, haloshift=0, &
+    call hchksum(CS%TKE_itidal_input, "TKE_itidal_input", G%HI, haloshift=0, &
                  unscale=HZ2_T3_to_W_m2)
   endif
 
@@ -462,7 +462,7 @@ subroutine int_tide_input_init(Time, G, GV, US, param_file, diag, CS, itide)
                units="m s-1", default=0.0, scale=US%m_s_to_L_T)
 
   call read_param(param_file, "INTERNAL_TIDE_FREQS", num_freq)
-  CS%nFreq= num_freq
+  CS%nFreq = num_freq
 
   allocate(itide%Nb(isd:ied,jsd:jed), source=0.0)
   allocate(itide%Rho_bot(isd:ied,jsd:jed), source=0.0)

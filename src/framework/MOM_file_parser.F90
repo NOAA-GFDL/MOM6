@@ -285,8 +285,8 @@ subroutine close_param_file(CS, quiet_close, component)
       CS%filename(i) = ''
       CS%NetCDF_file(i) = .false.
       do n=1,CS%param_data(i)%num_lines ; deallocate(CS%param_data(i)%fln(n)%line) ; enddo
-      deallocate (CS%param_data(i)%fln)
-      deallocate (CS%param_data(i)%line_used)
+      deallocate(CS%param_data(i)%fln)
+      deallocate(CS%param_data(i)%line_used)
     enddo
     CS%log_open = .false.
     call doc_end(CS%doc)
@@ -358,8 +358,8 @@ subroutine close_param_file(CS, quiet_close, component)
     CS%filename(i) = ''
     CS%NetCDF_file(i) = .false.
     do n=1,CS%param_data(i)%num_lines ; deallocate(CS%param_data(i)%fln(n)%line) ; enddo
-    deallocate (CS%param_data(i)%fln)
-    deallocate (CS%param_data(i)%line_used)
+    deallocate(CS%param_data(i)%fln)
+    deallocate(CS%param_data(i)%line_used)
   enddo
   deallocate(CS%blockName)
 
@@ -428,8 +428,8 @@ subroutine populate_param_data(iounit, filename, param_data)
 
   ! Set up the space for storing the actual lines.
   param_data%num_lines = num_lines
-  allocate (line_len(num_lines), source=0)
-  allocate (char_buf(total_chars), source=" ")
+  allocate(line_len(num_lines), source=0)
+  allocate(char_buf(total_chars), source=" ")
 
   ! Read the actual lines.
   if (is_root_pe()) then
@@ -505,7 +505,7 @@ function openMultiLineComment(string)
     openMultiLineComment = .true.
     last = last + icom + 1
   endif
-  icom = index(string(last:), "*/") ; if (icom > 0) openMultiLineComment=.false.
+  icom = index(string(last:), "*/") ; if (icom > 0) openMultiLineComment = .false.
 end function openMultiLineComment
 
 !> Return True if a */ appears on this line
@@ -579,7 +579,7 @@ function simplifyWhiteSpace(string)
   ! Local variables
   integer :: i, j
   logical :: nonBlank, insideString
-  character(len=1) :: quoteChar=" "
+  character(len=1) :: quoteChar = " "
 
   nonBlank  = .false. ; insideString = .false.
   i = 0
@@ -588,7 +588,7 @@ function simplifyWhiteSpace(string)
     if (insideString) then ! Do not change formatting inside strings
       i = i + 1
       simplifyWhiteSpace(i:i) = string(j:j)
-      if (string(j:j)==quoteChar) insideString=.false. ! End of string
+      if (string(j:j) == quoteChar) insideString = .false. ! End of string
     else ! The following is outside of string delimiters
       if (string(j:j)==" " .or. string(j:j)==achar(9)) then ! Space or tab
         if (nonBlank) then ! Only copy a blank if the preceding character was non-blank
