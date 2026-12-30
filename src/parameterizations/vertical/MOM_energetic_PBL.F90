@@ -63,6 +63,8 @@ type, public :: energetic_PBL_CS ; private
                              !! self-consistent mixed layer depth.  Otherwise use the false position
                              !! after a maximum and minimum bound have been evaluated and the
                              !! returned value from the previous guess or bisection before this.
+  logical :: shelf_TKE_bug   !< If true, use a bug that ignores the friction velocity under ice shelves
+                             !! when setting the mechanical TKE input to the surface boundary layer.
   logical :: MLD_iter_bug    !< If true use buggy logic that gives the wrong bounds for the next
                              !! iteration when successive guesses increase by exactly EPBL_MLD_TOLERANCE.
   integer :: max_MLD_its     !< The maximum number of iterations that can be used to find a
@@ -657,9 +659,18 @@ subroutine energetic_PBL(h_3d, u_3d, v_3d, tv, fluxes, visc, dt, Kd_int, G, GV, 
 
       B_flux = buoy_flux(i,j)
       if (associated(fluxes%ustar_shelf) .and. associated(fluxes%frac_shelf_h)) then
-        if (fluxes%frac_shelf_h(i,j) > 0.0) &
+        if (fluxes%frac_shelf_h(i,j) > 0.0) then
           u_star = (1.0 - fluxes%frac_shelf_h(i,j)) * u_star + &
                    fluxes%frac_shelf_h(i,j) * fluxes%ustar_shelf(i,j)
+          if (.not.CS%shelf_TKE_bug) then
+            ! Recalculate mech_TKE so that it is consistent with the friction velocity under the ice shelf.
+            if (allocated(tv%SpV_avg) .and. .not.GV%Boussinesq) then
+              mech_TKE = dt * u_star**3 / tv%SpV_avg(i,j,1)
+            else
+              mech_TKE = dt * GV%Rho0 * u_star**3
+            endif
+          endif
+        endif
       endif
       if (u_star < CS%ustar_min) u_star = CS%ustar_min
       if (CS%omega_frac >= 1.0) then
@@ -3994,6 +4005,11 @@ subroutine energetic_PBL_init(Time, G, GV, US, param_file, diag, CS)
                  "If true, use buggy logic that gives the wrong bounds for the next iteration "//&
                  "when successive guesses increase by exactly EPBL_MLD_TOLERANCE.", &
                  default=.false., do_not_log=.not.CS%Use_MLD_iteration)
+  call get_param(param_file, mdl, "EPBL_SHELF_TKE_BUG", CS%shelf_TKE_bug, &
+                 "If true, recover a bug that sets the mechanical TKE input to the surface boundary "//&
+                 "layer under ice shelves from the open-ocean wind stress and gustiness, instead of "//&
+                 "from the friction velocity at the base of the ice shelf.", &
+                 default=enable_bugs)
   call get_param(param_file, mdl, "EPBL_MLD_MAX_ITS", CS%max_MLD_its, &
                  "The maximum number of iterations that can be used to find a self-consistent "//&
                  "mixed layer depth.  If EPBL_MLD_BISECTION is true, the maximum number "//&
