@@ -42,6 +42,7 @@ use MOM_io, only : slasher, fieldtype, vardesc, var_desc
 use MOM_io, only : close_file, SINGLE_FILE, MULTIPLE
 use MOM_restart, only : register_restart_field, save_restart
 use MOM_restart, only : restart_init, restore_state, MOM_restart_CS, register_restart_pair
+use MOM_restart, only : query_initialized, restart_files_exist
 use MOM_time_manager, only : time_type, time_to_real, real_to_time, operator(>), operator(-)
 use MOM_transcribe_grid, only : copy_dyngrid_to_MOM_grid, copy_MOM_grid_to_dyngrid
 use MOM_transcribe_grid, only : rotate_dyngrid
@@ -255,6 +256,7 @@ type, public :: ice_shelf_CS ; private
 
   logical :: debug                !< If true, write verbose checksums for debugging purposes
                                   !! and use reproducible sums
+  logical :: frazil_restored = .false. !< True until the restored reservoir is first applied.
 end type ice_shelf_CS
 
 !>@{ CPU time clock IDs
@@ -1025,6 +1027,7 @@ subroutine shelf_calc_flux(sfc_state_in, fluxes_in, Time, time_step_in, CS)
         ISS%frazil(i,j) = max(ISS%frazil(i,j) - frazil_used(i,j), 0.0)
       enddo ; enddo
     endif
+    CS%frazil_restored = .false.
   endif
 
   call cpu_clock_end(id_clock_shelf)
@@ -1079,7 +1082,8 @@ subroutine adjust_ice_sheet_frazil(sfc_state_in, fluxes_in, CS)
     !Copy frazil to the ice sheet module where ice sheet is present.
     !No scaling to account for partial ice-sheet cells is necessary here, as
     !this is taken care of when applied to the ice sheet.
-    if (fluxes%frac_shelf_h(i,j)>0.0) then
+    ! A restored reservoir already contains the frazil from the last transfer.
+    if ((fluxes%frac_shelf_h(i,j)>0.0) .and. .not.CS%frazil_restored) then
       if (CS%frazil_refreeze_bug) then
         ISS%frazil(i,j) = sfc_state%frazil(i,j)
       else
@@ -2107,6 +2111,15 @@ subroutine initialize_ice_shelf(param_file, ocn_grid, Time, CS, diag, Time_init,
 
   call restart_init(param_file, CS%restart_CSp, "Shelf.res")
   restore_shelf_state = CS%shelf_mass_is_dynamic
+  if (.not.CS%frazil_refreeze_bug) then
+    call register_restart_field(ISS%frazil, "shelf_frazil", .false., CS%restart_CSp, &
+                                "Frazil heat awaiting refreezing onto the ice shelf", "J m-2", &
+                                conversion=US%Q_to_J_kg*US%RZ_to_kg_m2)
+    if (.not.new_sim) then
+      if (.not.restore_shelf_state) &
+        restore_shelf_state = restart_files_exist(dirs%input_filename, dirs%restart_input_dir, G, CS%restart_CSp)
+    endif
+  endif
   if (CS%shelf_mass_is_dynamic) then
     call register_restart_field(ISS%mass_shelf, "shelf_mass", .true., CS%restart_CSp, &
                                 "Ice shelf mass", "kg m-2", conversion=US%RZ_to_kg_m2)
@@ -2184,6 +2197,8 @@ subroutine initialize_ice_shelf(param_file, ocn_grid, Time, CS, diag, Time_init,
     ! This line calls a subroutine that reads the initial conditions from a restart file.
     call MOM_mesg("MOM_ice_shelf.F90, initialize_ice_shelf: Restoring ice shelf from file.")
     call restore_state(dirs%input_filename, dirs%restart_input_dir, Time, G, CS%restart_CSp)
+    if (.not.CS%frazil_refreeze_bug) &
+      CS%frazil_restored = query_initialized(ISS%frazil, "shelf_frazil", CS%restart_CSp)
 
   endif
 
