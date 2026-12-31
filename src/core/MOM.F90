@@ -3485,9 +3485,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%t
       call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
 
-    ! Set the data of the case selected by OBC_USER_CONFIG.  Cases with time-varying data are only
-    ! set in update_OBC_data.
-    if (.not. CS%OBC%update_OBC) &
+    ! Set the data of the case selected by OBC_USER_CONFIG.  With OBC_CASE_INIT_BUG, cases with
+    ! time-varying data are not set until the first call to update_OBC_data.
+    if (.not. (CS%OBC%update_OBC .and. CS%OBC%case_init_bug)) &
       call OBC_case_set_data(CS%OBC, CS%update_OBC_CSp, CS%tv, G, GV, US, CS%h, Time, param_file, CS%tracer_Reg)
   endif
 
