@@ -485,7 +485,8 @@ subroutine DOME_set_OBC_data(OBC, CS, tv, G, GV, US)
 
   !   The inflow values of temperature and salinity also need to be set here if
   ! these variables are used.  They are registered in register_temp_salt_segments.
-  ! The following code is just a naive example.
+  ! The following code is just a naive example.  It is an untested prototype and is never reached,
+  ! because DOME_OBC_init stops if temperature and salinity are used.
   if (associated(tv%S)) then
     ! In this example, all S inflows have values given by CS%S_ref.
     nt = get_segment_tracer_index(segment, 'salt')

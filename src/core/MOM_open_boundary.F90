@@ -1314,13 +1314,20 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
   integer :: idx
   character(len=256) :: routine_name ! Name of this subroutine
 
-  if (.not. OBC%use_segment_data) return
-
   routine_name = trim(mdl) // ', initialize_segment_data'
 
-  OBC%update_OBC = .true. ! Segment data are assumed to be time-dependent.
-
   check_ts_needed = use_temperature .and. (.not. OBC%ts_needed_bug)
+
+  if (.not. OBC%use_segment_data) then
+    if (check_ts_needed) &
+      call MOM_error(FATAL, trim(routine_name) // ", The case selected by OBC_USER_CONFIG does "//&
+                     "not support temperature and salinity at the open boundaries. Use "//&
+                     "ENABLE_THERMODYNAMICS = False, or set OBC_TEMP_SALT_NEEDED_BUG = True to "//&
+                     "use the interior T/S at initialization, which is not reproducible across restarts.")
+    return
+  endif
+
+  OBC%update_OBC = .true. ! Segment data are assumed to be time-dependent.
 
   call get_param(PF, mdl, "INPUTDIR", inputdir, default=".")
   inputdir = slasher(inputdir)
