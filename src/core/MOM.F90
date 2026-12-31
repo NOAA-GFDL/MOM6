@@ -3458,9 +3458,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     ! OBC_RESERVOIR_INIT_BUG means T/S reservoirs of a new run take interior values.
     ! Not applied when DIABATIC_FIRST=true.
     OBC_tres_init_bug = CS%OBC%reservoir_init_bug .and. (.not. CS%diabatic_first) .and. new_sim
-    !   Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or a global user config,
+    !   Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or if the segment data are not used,
     !   in which case they take interior values instead.  This is likely a bug or at least should be discouraged.
-    OBC_t_init_from_interior = CS%OBC%ts_needed_bug .or. CS%OBC%user_BCs_set_globally
+    OBC_t_init_from_interior = CS%OBC%ts_needed_bug .or. (.not. CS%OBC%use_segment_data)
     if (use_temperature) then
       if (OBC_t_init_from_interior) &
         ! Interior T/S -> segment%tr_Reg%Tr()%t

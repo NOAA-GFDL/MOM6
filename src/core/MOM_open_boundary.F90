@@ -350,8 +350,9 @@ type, public :: ocean_OBC_type
   logical :: specified_v_BCs_exist_globally = .false. !< True if any meridional velocity points
                                                       !! in the global domain use specified BCs.
   logical :: radiation_BCs_exist_globally = .false.   !< True if radiations BCs are in use anywhere.
-  logical :: user_BCs_set_globally = .false.          !< True if any OBC_USER_CONFIG is set
-                                                      !! for input from user directory.
+  logical :: use_segment_data = .true.                !< If true, use the data in the OBC_SEGMENT_xxx_DATA strings.
+                                                      !! Otherwise they are ignored, and the case selected by
+                                                      !! OBC_USER_CONFIG sets the data.
   logical :: update_OBC = .false.                     !< Is OBC data time-dependent
   logical :: update_OBC_seg_data = .false.            !< Is it the time for OBC segment data update for fields that
                                                       !! require less frequent update
@@ -574,7 +575,8 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   call check_case_switch(param_file, "USE_KELVIN_WAVE_OBC", "kelvin", config)
   call check_case_switch(param_file, "USE_SHELFWAVE_OBC", "shelfwave", config)
   call check_case_switch(param_file, "USE_DYED_CHANNEL_OBC", "dyed_channel", config)
-  if (config /= "none" .and. config /= "dyed_obcs") OBC%user_BCs_set_globally = .true.
+  ! All other cases set their own boundary data.
+  OBC%use_segment_data = (config == "none") .or. (config == "dyed_obcs")
 
   ! Configuration for OBC relative vorticity.
   !   Old setup method
@@ -721,7 +723,7 @@ subroutine open_boundary_config(G, US, param_file, OBC)
        "Number of tidal constituents being added to the open boundary.", &
        default=0)
   OBC%add_tide_constituents = (OBC%n_tide_constituents > 0)
-  if (OBC%add_tide_constituents .and. OBC%user_BCs_set_globally) &
+  if (OBC%add_tide_constituents .and. (.not. OBC%use_segment_data)) &
     call MOM_error(WARNING, "open_boundary_config: The tides requested by OBC_TIDE_N_CONSTITUENTS "//&
                    "are ignored, because OBC_USER_CONFIG selects a case that sets its own flow.")
 
@@ -777,7 +779,7 @@ subroutine open_boundary_config(G, US, param_file, OBC)
                  "If true, recover a bug that the cases selected by OBC_USER_CONFIG with "//&
                  "time-varying data (dyed_channel, Kelvin, shelfwave and tidal_bay) do not set "//&
                  "their data at startup, so that they are zero until they are first updated "//&
-                 "during the run.", default=enable_bugs, do_not_log=.not.OBC%user_BCs_set_globally)
+                 "during the run.", default=enable_bugs, do_not_log=OBC%use_segment_data)
   call get_param(param_file, mdl, "OBC_TEMP_SALT_NEEDED_BUG", OBC%ts_needed_bug, &
                  "If true, recover a bug that OBC temperature and salinity can be ignored "//&
                  "even if they are registered tracers in the rest of the model.", default=enable_bugs)
@@ -1312,11 +1314,11 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
   integer :: idx
   character(len=256) :: routine_name ! Name of this subroutine
 
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   routine_name = trim(mdl) // ', initialize_segment_data'
 
-  OBC%update_OBC = .true. ! Data is time-dependent if not using user BC.
+  OBC%update_OBC = .true. ! Segment data are assumed to be time-dependent.
 
   check_ts_needed = use_temperature .and. (.not. OBC%ts_needed_bug)
 
@@ -4719,7 +4721,7 @@ subroutine read_OBC_dynamics_data(G, GV, US, OBC, tv, h, Time)
   type(OBC_segment_type), pointer :: segment => NULL()
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   call update_OBC_segment_dz(G, GV, US, OBC, h, tv)
 
@@ -4757,7 +4759,7 @@ subroutine read_OBC_tracer_data(G, GV, US, OBC, Time, h, tv, include_bgc)
   type(OBC_segment_type), pointer :: segment => NULL()
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   do_bgc = .true. ; if (present(include_bgc)) do_bgc = include_bgc
 
@@ -4840,7 +4842,7 @@ subroutine update_OBC_dynamics_data(G, GV, US, OBC, h, Time)
   real :: tidal_amp, tidal_phase ! Tidal amplitude [Z ~> m] and phase [rad]
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   nz = GV%ke
 
@@ -5002,7 +5004,7 @@ subroutine update_OBC_tracer_data(OBC, include_bgc)
   integer :: is_seg, ie_seg, js_seg, je_seg ! Orientation-agnostic loop ranges
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   do_bgc = .true. ; if (present(include_bgc)) do_bgc = include_bgc
 
@@ -6638,7 +6640,7 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   ! Scalar and logical transfer
   OBC%number_of_segments = OBC_in%number_of_segments
   OBC%ke = OBC_in%ke
-  OBC%user_BCs_set_globally = OBC_in%user_BCs_set_globally
+  OBC%use_segment_data = OBC_in%use_segment_data
 
   ! These are conditionally read and set if number_of_segments > 0
   OBC%vorticity_config = OBC_in%vorticity_config
@@ -7030,7 +7032,7 @@ subroutine write_OBC_info(OBC, G, GV, US)
 
   if (OBC%oblique_BCs_exist_globally) call MOM_mesg("oblique_BCs_exist_globally", verb=1)
   if (OBC%radiation_BCs_exist_globally) call MOM_mesg("radiation_BCs_exist_globally", verb=1)
-  if (OBC%user_BCs_set_globally) call MOM_mesg("user_BCs_set_globally", verb=1)
+  if (OBC%use_segment_data) call MOM_mesg("use_segment_data", verb=1)
   if (OBC%update_OBC) call MOM_mesg("update_OBC", verb=1)
   if (OBC%update_OBC_seg_data) call MOM_mesg("update_OBC_seg_data", verb=1)
   if (OBC%any_needs_IO_for_data) call MOM_mesg("any_needs_IO_for_data", verb=1)
