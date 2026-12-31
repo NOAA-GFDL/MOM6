@@ -62,7 +62,7 @@ use MOM_ALE,                   only : ALE_update_regrid_weights, pre_ALE_diagnos
 use MOM_ALE,                   only : ALE_set_extrap_boundaries
 use MOM_ALE_sponge,            only : rotate_ALE_sponge, update_ALE_sponge_field
 use MOM_barotropic,            only : Barotropic_CS
-use MOM_boundary_update,       only : OBC_case_init, initialize_user_OBCs, update_OBC_CS
+use MOM_boundary_update,       only : OBC_case_init, OBC_case_set_data, update_OBC_CS
 use MOM_boundary_update,       only : OBC_case_end
 use MOM_check_scaling,         only : check_MOM6_scaling_factors
 use MOM_coord_initialization,  only : MOM_initialize_coord, write_vertgrid_file
@@ -3485,7 +3485,10 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
       ! [T/S] segment%field()%buffer_dst -> segment%tr_Reg%Tr()%t
       call update_OBC_tracer_data(CS%OBC, include_bgc=.false.)
 
-    call initialize_user_OBCs(CS%tv, CS%OBC, CS%update_OBC_CSp, G, GV, US, param_file, CS%tracer_Reg)
+    ! Set the data of the case selected by OBC_USER_CONFIG.  Cases with time-varying data are only
+    ! set in update_OBC_data.
+    if (.not. CS%OBC%update_OBC) &
+      call OBC_case_set_data(CS%OBC, CS%update_OBC_CSp, CS%tv, G, GV, US, CS%h, Time, param_file, CS%tracer_Reg)
   endif
 
   if (use_ice_shelf .and. CS%debug) then

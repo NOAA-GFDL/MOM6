@@ -8,7 +8,6 @@ module MOM_boundary_update
 use MOM_cpu_clock,             only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
 use MOM_diag_mediator,         only : time_type
 use MOM_error_handler,         only : MOM_mesg, MOM_error, FATAL, WARNING
-use MOM_error_handler,         only : callTree_enter, callTree_leave
 use MOM_file_parser,           only : get_param, log_version, param_file_type, log_param
 use MOM_grid,                  only : ocean_grid_type
 use MOM_dyn_horgrid,           only : dyn_horgrid_type
@@ -39,7 +38,7 @@ implicit none ; private
 
 #include <MOM_memory.h>
 
-public OBC_case_init, initialize_user_OBCs, update_OBC_data, OBC_case_end
+public OBC_case_init, OBC_case_set_data, update_OBC_data, OBC_case_end
 
 !> The control structure for the MOM_boundary_update module
 type, public :: update_OBC_CS ; private
@@ -140,41 +139,40 @@ subroutine OBC_case_init(G, GV, US, param_file, CS, OBC, tr_Reg)
 
 end subroutine OBC_case_init
 
-!> Set the initial open boundary data of the configuration selected by OBC_USER_CONFIG.
-subroutine initialize_user_OBCs(tv, OBC, CS, G, GV, US, PF, tracer_Reg)
-  type(ocean_grid_type),      intent(inout) :: G    !< The ocean's grid structure.
-  type(verticalGrid_type),    intent(in)    :: GV   !< The ocean's vertical grid structure.
-  type(unit_scale_type),      intent(in)    :: US   !< A dimensional unit scaling type
-  type(thermo_var_ptrs),      intent(inout) :: tv   !< A structure pointing to various thermodynamic
-                                                    !! variables
-  type(ocean_OBC_type),       pointer       :: OBC   !< The open boundary condition control structure.
-  type(update_OBC_CS),        pointer       :: CS   !< Control structure for OBCs
-  type(param_file_type),      intent(in)    :: PF   !< A structure indicating the open file to parse
-                                                    !! for model parameter values.
-  type(tracer_registry_type), pointer       :: tracer_Reg !< A pointer to the tracer registry
+!> Set the open boundary data of the case selected by OBC_USER_CONFIG.  Nothing is done for "none"
+!! and "dyed_obcs", which use the general OBC segment data.
+subroutine OBC_case_set_data(OBC, CS, tv, G, GV, US, h, Time, param_file, tr_Reg)
+  type(ocean_OBC_type),       pointer    :: OBC  !< Open boundary structure
+  type(update_OBC_CS),        pointer    :: CS   !< Control structure for OBCs
+  type(thermo_var_ptrs),      intent(in) :: tv   !< Thermodynamics structure
+  type(ocean_grid_type),      intent(in) :: G    !< Ocean grid structure
+  type(verticalGrid_type),    intent(in) :: GV   !< Ocean vertical grid structure
+  type(unit_scale_type),      intent(in) :: US   !< A dimensional unit scaling type
+  real, dimension(SZI_(G),SZJ_(G),SZK_(GV)), &
+                              intent(in) :: h    !< Layer thicknesses [H ~> m or kg m-2]
+  type(time_type),            intent(in) :: Time !< Model time
+  type(param_file_type),      optional, intent(in) :: param_file !< Parameter file to parse
+  type(tracer_registry_type), optional, pointer    :: tr_Reg     !< Tracer registry
 
-  ! Local variables
-  character(len=200) :: config
-  character(len=40)  :: mdl = "MOM_boundary_update" ! This module's name.
+  select case (trim(CS%case_config))
+    case ("dome")
+      call DOME_set_OBC_data(OBC, CS%DOME_OBC, tv, G, GV, US)
+    case ("supercritical")
+      call supercritical_set_OBC_data(OBC, CS%supercritical_OBC, G, GV)
+    case ("dyed_channel")
+      call dyed_channel_set_OBC_data(OBC, CS%dyed_channel_OBC, G, GV, US, h, Time)
+    case ("kelvin")
+      call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC, G, GV, US, h, Time)
+    case ("shelfwave")
+      call shelfwave_set_OBC_data(OBC, CS%shelfwave_OBC, G, GV, US, h, Time)
+    case ("tidal_bay")
+      call tidal_bay_set_OBC_data(OBC, CS%tidal_bay_OBC, G, GV, US, h, Time)
+    case ("user")  ! This is only called at initialization.
+      if (present(param_file) .and. present(tr_Reg)) &
+        call user_set_OBC_data(OBC, tv, G, GV, param_file, tr_Reg)
+  end select
 
-  if (.not. associated(OBC)) return
-
-  call callTree_enter('initialize_user_OBCs()')
-
-  ! This controls user code for setting open boundary data
-  call get_param(PF, mdl, "OBC_USER_CONFIG", config, default="none", do_not_log=.true.)
-  config = lowercase(config)
-  if (trim(config) == "dome") then
-    call DOME_set_OBC_data(OBC, CS%DOME_OBC, tv, G, GV, US)
-  elseif (lowercase(trim(config)) == "supercritical") then
-    call supercritical_set_OBC_data(OBC, CS%supercritical_OBC, G, GV)
-  elseif (trim(config) == "user") then
-    call user_set_OBC_data(OBC, tv, G, GV, PF, tracer_Reg)
-  endif
-
-  call callTree_leave('initialize_user_OBCs()')
-
-end subroutine initialize_user_OBCs
+end subroutine OBC_case_set_data
 
 !> Calls appropriate routine to update the open boundary conditions.
 subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
@@ -187,16 +185,7 @@ subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
   type(update_OBC_CS),                       pointer       :: CS   !< Control structure for OBCs
   type(time_type),                           intent(in)    :: Time !< Model time
 
-  select case (trim(CS%case_config))
-    case ("dyed_channel")
-      call dyed_channel_set_OBC_data(OBC, CS%dyed_channel_OBC, G, GV, US, h, Time)
-    case ("kelvin")
-      call Kelvin_set_OBC_data(OBC, CS%Kelvin_OBC, G, GV, US, h, Time)
-    case ("shelfwave")
-      call shelfwave_set_OBC_data(OBC, CS%shelfwave_OBC, G, GV, US, h, Time)
-    case ("tidal_bay")
-      call tidal_bay_set_OBC_data(OBC, CS%tidal_bay_OBC, G, GV, US, h, Time)
-  end select
+  call OBC_case_set_data(OBC, CS, tv, G, GV, US, h, Time)
 
   if (.not. OBC%user_BCs_set_globally) then
     ! Update dynamics
