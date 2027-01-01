@@ -273,10 +273,10 @@ subroutine distribute_residual_uh_barotropic(G, GV, hvol, uh)
       uh_neglect = GV%Angstrom_H * min(G%areaT(i,j), G%areaT(i+1,j))
       abs_uh_sum = 0.0 ; new_uh_sum = 0.0
       do k=1,nz
-        abs_uh_sum = abs_uh_sum + abs(uh2d(j,k))
-        new_uh_sum = new_uh_sum + uh2d(j,k)
+        abs_uh_sum = abs_uh_sum + abs(uh2d(I,k))
+        new_uh_sum = new_uh_sum + uh2d(I,k)
       enddo
-      if ( abs(new_uh_sum - uh2d_sum(j)) > max(uh_neglect, (5.0e-16*nz)*abs_uh_sum) ) &
+      if ( abs(new_uh_sum - uh2d_sum(I)) > max(uh_neglect, (5.0e-16*nz)*abs_uh_sum) ) &
         call MOM_error(WARNING, "Column integral of uh does not match after "//&
                                 "barotropic redistribution")
     enddo
