@@ -394,10 +394,9 @@ subroutine horizontal_viscosity_block(u, v, h, uh, vh, diffu, diffv, MEKE, VarMi
     h_v, &        ! Thickness interpolated to v points [H ~> m or kg m-2].
     vh_hA         ! The v-transport divided by the v-cell mass or volume giving a rate of frictional
                   ! work when combined with a stress [T-1 ~> s-1]
-  real, dimension(SZI_(G),SZJB_(G)) :: &
+  real, dimension(SZI_(G),SZJ_(G)) :: &
     dudx_bt, dvdy_bt ! components in the barotropic horizontal tension [T-1 ~> s-1]
   real, dimension(SZI_(G),SZJ_(G),nkk) :: &
-    div_xx_dy, &  ! y-derivative of horizontal divergence (d/dy(du/dx + dv/dy)) [L-1 T-1 ~> m-1 s-1]
     div_xx, &     ! Estimate of horizontal divergence at h-points [T-1 ~> s-1]
     Kh_div, &     ! Divergence damping viscosity at h-points [L2 T-1 ~> m2 s-1]
     sh_xx, &      ! horizontal tension (du/dx - dv/dy) including metric terms [T-1 ~> s-1]
@@ -2772,10 +2771,10 @@ subroutine hor_visc_GME_setup(G, GV, US, CS, h, BT, TD, nkk, dudx_bt, &
   type(barotropic_CS),           optional, intent(in) :: BT !< Barotropic control structure
   type(thickness_diffuse_CS),    optional, intent(in) :: TD !< Thickness diffusion control structure
   integer,                       intent(in)    :: nkk !< The k-block size used to size the following arrays [nondim]
-  real, dimension(SZI_(G),SZJB_(G)), &
+  real, dimension(SZI_(G),SZJ_(G)), &
                                   intent(out)   :: dudx_bt !< x-component in the barotropic
                                                        !! horizontal tension [T-1 ~> s-1]
-  real, dimension(SZI_(G),SZJB_(G)), &
+  real, dimension(SZI_(G),SZJ_(G)), &
                                   intent(out)   :: dvdy_bt !< y-component in the barotropic
                                                        !! horizontal tension [T-1 ~> s-1]
   real, dimension(SZIB_(G),SZJB_(G)), &
