@@ -709,7 +709,7 @@ subroutine write_v_accel(i, J, vm, hin, ADp, CDp, dt, G, GV, US, CS, vel_rpt, st
       do k=ks,ke ; if (do_k(k)) write(file,'(F10.6," ")', advance='no') &
                                       (dt*ADp%diffv(i,J,k) * Inorm(k)) ; enddo
 
-      if (associated(ADp%gradKEu)) then
+      if (associated(ADp%gradKEv)) then
         write(file,'(/,"KEv:   ")', advance='no')
         do k=ks,ke ; if (do_k(k)) write(file,'(F10.6," ")', advance='no') &
                                         (dt*ADp%gradKEv(i,J,k) * Inorm(k)) ; enddo
