@@ -24,7 +24,7 @@ use MOM_diag_mediator,        only : set_axes_info, diag_ctrl, diag_masks_set
 use MOM_diag_mediator,        only : set_masks_for_axes
 use MOM_diag_mediator,        only : diag_grid_storage, diag_grid_storage_init
 use MOM_diag_mediator,        only : diag_save_grids, diag_restore_grids
-use MOM_diag_mediator,        only : diag_copy_storage_to_diag, diag_copy_diag_to_storage
+use MOM_diag_mediator,        only : diag_copy_storage_to_diag, diag_copy_diag_to_storage, MOM_diag_send_complete
 use MOM_domains,              only : MOM_domains_init, MOM_domain_type
 use MOM_domains,              only : sum_across_PEs, pass_var, pass_vector
 use MOM_domains,              only : clone_MOM_domain, deallocate_MOM_domain
@@ -1102,7 +1102,10 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
     endif
 
     if (do_dyn .and. .not.CS%count_calls) CS%nstep_tot = CS%nstep_tot + 1
+
     if (showCallTree) call callTree_leave("DT cycles (step_MOM)")
+
+    call MOM_diag_send_complete()
 
   enddo ! complete the n loop
 
