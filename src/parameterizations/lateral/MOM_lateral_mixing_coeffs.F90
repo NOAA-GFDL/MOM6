@@ -157,6 +157,8 @@ type, public :: VarMix_CS
   real :: Visbeck_L_scale !< Fixed length scale in Visbeck formula [L ~> m], or if negative a scaling
                           !! factor [nondim] relating this length scale squared to the cell area
   real :: Eady_GR_D_scale !< Depth over which to average SN [Z ~> m]
+  logical :: Eady_GR_weight_bug !< If true, recover a bug that squares the layer weights at v-points
+                          !! in the 2D Eady growth rate.
   real :: Res_coef_khth   !< A coefficient [nondim] that determines the function
                           !! of resolution, used for thickness and tracer mixing, as:
                           !!  F = 1 / (1 + (Res_coef_khth*Ld/dx)^Res_fn_power)
@@ -1050,6 +1052,7 @@ subroutine calc_Eady_growth_rate_2D(CS, G, GV, US, h, e, dzu, dzv, dzSxN, dzSyN,
   real :: dnew ! Depth of bottom of layer [Z ~> m]
   real :: dz ! Limited thickness of this layer [Z ~> m]
   real :: weight ! Fraction of this layer that contributes to integral [nondim]
+  real :: weight_SN ! The weight of SN at v-points, which differs from weight only to recover a bug [nondim]
   real :: sum_dz(SZI_(G)) ! Cumulative sum of z-thicknesses [Z ~> m]
   real :: vint_SN(SZIB_(G)) ! Cumulative integral of SN [Z T-1 ~> m s-1]
   real, dimension(SZIB_(G),SZJ_(G)) :: SN_cpy !< SN at u-points [T-1 ~> s-1]
@@ -1120,7 +1123,7 @@ subroutine calc_Eady_growth_rate_2D(CS, G, GV, US, h, e, dzu, dzv, dzSxN, dzSyN,
     enddo
   enddo
 
-  !$OMP parallel do default(shared) private(dnew,dz,weight,vint_SN,sum_dz,dT,dB)
+  !$OMP parallel do default(shared) private(dnew,dz,weight,weight_SN,vint_SN,sum_dz,dT,dB)
   do J=G%jsc-1,G%jec
     do i=G%isc-1,G%iec+1
       vint_SN(i) = 0.
@@ -1141,7 +1144,8 @@ subroutine calc_Eady_growth_rate_2D(CS, G, GV, US, h, e, dzu, dzv, dzSxN, dzSyN,
         dT = min( e(i,j,K), e(i,j+1,K) )! Deepest interface
         dB = max( e(i,j,GV%ke+1), e(i,j+1,GV%ke+1) ) ! Shallowest topography
         weight = weight * min( max( 0., (dT-dB)*r_crp_dist ), 1. )
-        vint_SN(I) = vint_SN(I) + weight**2 * dzSyN(i,J,K)
+        weight_SN = weight ; if (CS%Eady_GR_weight_bug) weight_SN = weight**2
+        vint_SN(i) = vint_SN(i) + weight_SN * dzSyN(i,J,K)
         sum_dz(i) = sum_dz(i) + weight * dzv(i,J,K)
       enddo ; enddo
     else
@@ -1153,7 +1157,8 @@ subroutine calc_Eady_growth_rate_2D(CS, G, GV, US, h, e, dzu, dzv, dzSxN, dzSyN,
                                        ! When sum_dz<D_scale<dnew, 0<dz<dzu.
                                        ! When D_scale<sum_dz, dz=0.
         weight = dz / ( dzv(i,J,K) + dz_neglect ) ! Fraction of this layer to include
-        vint_SN(I) = vint_SN(I) + weight**2 * dzSyN(i,J,K)
+        weight_SN = weight ; if (CS%Eady_GR_weight_bug) weight_SN = weight**2
+        vint_SN(i) = vint_SN(i) + weight_SN * dzSyN(i,J,K)
         sum_dz(i) = sum_dz(i) + weight * dzv(i,J,K)
       enddo ; enddo
     endif
@@ -1815,6 +1820,9 @@ subroutine VarMix_init(Time, G, GV, US, param_file, diag, CS)
                      "Distance from surface or bottom to filter out outcropped or "//&
                      "incropped interfaces for the Eady growth rate calc. "//&
                      "Negative values disables cropping.", units="m", default=0., scale=US%m_to_Z)
+      call get_param(param_file, mdl, "EADY_GROWTH_RATE_WEIGHT_BUG", CS%Eady_GR_weight_bug, &
+                     "If true, recover a bug that squares the fractional weights of layers at "//&
+                     "v-points when calculating a 2D Eady growth rate.", default=enable_bugs)
     else
       call get_param(param_file, mdl, "VARMIX_KTOP", CS%VarMix_Ktop, &
                      "The layer number at which to start vertical integration "//&
