@@ -327,7 +327,7 @@ subroutine distribute_residual_vh_barotropic(G, GV, hvol, vh)
       if (hvol(i,j,k)>0.) then
         h2d_sum(j) = h2d_sum(j) + h2d(j,k)
       else
-        h2d(i,k) = GV%H_subroundoff * G%areaT(i,j)
+        h2d(j,k) = GV%H_subroundoff * G%areaT(i,j)
       endif
     enddo ; enddo
 
