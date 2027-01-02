@@ -176,6 +176,7 @@ type, public :: MOM_dyn_split_RK2_CS ; private
   logical :: calculate_SAL        !< If true, calculate self-attraction and loading.
   logical :: use_tides            !< If true, tidal forcing is enabled.
   logical :: use_HA               !< If true, perform inline harmonic analysis.
+  logical :: aux_restart_bug      !< If true, retain incomplete split-RK2 auxiliary restart handling.
   logical :: remap_aux            !< If true, apply ALE remapping to all of the auxiliary 3-D
                                   !! variables that are needed to reproduce across restarts,
                                   !! similarly to what is done with the primary state variables.
@@ -1237,6 +1238,7 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
   character(len=48) :: thickness_units, flux_units
 
   integer :: isd, ied, jsd, jed, nz, IsdB, IedB, JsdB, JedB
+  logical :: bt_use_layer_fluxes, enable_bugs
 
   isd  = HI%isd  ; ied  = HI%ied  ; jsd  = HI%jsd  ; jed  = HI%jed ; nz = GV%ke
   IsdB = HI%IsdB ; IedB = HI%IedB ; JsdB = HI%JsdB ; JedB = HI%JedB
@@ -1273,6 +1275,14 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
                  "If true, calculate the Coriolis accelerations at the end of each "//&
                  "timestep for use in the predictor step of the next split RK2 timestep.", &
                  default=.true., do_not_log=.true.)
+  call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
+                 default=.true., do_not_log=.true.)
+  call get_param(param_file, mdl, "SPLIT_RK2_AUX_RESTART_BUG", CS%aux_restart_bug, &
+                 default=enable_bugs, do_not_log=.true.)
+  call get_param(param_file, mdl, "BT_USE_LAYER_FLUXES", bt_use_layer_fluxes, &
+                 "If true, use the summed layered fluxes plus an "//&
+                 "adjustment due to the change in the barotropic velocity "//&
+                 "in the barotropic continuity equation.", default=.true., do_not_log=.true.)
 
   if (GV%Boussinesq) then
     call register_restart_field(CS%eta, "sfc", .false., restart_CS, &
@@ -1294,6 +1304,12 @@ subroutine register_restarts_dyn_split_RK2(HI, GV, US, param_file, CS, restart_C
     vd(2) = var_desc("CAv", "m s-2", "Meridional Coriolis and advactive  acceleration", 'v', 'L')
     call register_restart_pair(CS%CAu_pred, CS%CAv_pred, vd(1), vd(2), .false., restart_CS, &
                                conversion=US%L_T2_to_m_s2)
+    if (bt_use_layer_fluxes .and. .not.CS%aux_restart_bug) then
+      vd(1) = var_desc("uh", flux_units, "Zonal thickness flux", 'u', 'L')
+      vd(2) = var_desc("vh", flux_units, "Meridional thickness flux", 'v', 'L')
+      call register_restart_pair(uh, vh, vd(1), vd(2), .false., restart_CS, &
+                                 conversion=GV%H_to_MKS*US%L_to_m**2*US%s_to_T)
+    endif
   else
     call register_restart_field(CS%h_av, "h2", .false., restart_CS, &
            longname="Auxiliary Layer Thickness", units=thickness_units, conversion=GV%H_to_mks)
@@ -1529,6 +1545,11 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
                  default=.false.)
   call get_param(param_file, mdl, "ENABLE_BUGS_BY_DEFAULT", enable_bugs, &
                  default=.true., do_not_log=.true.)  ! This is logged from MOM.F90.
+  call get_param(param_file, mdl, "SPLIT_RK2_AUX_RESTART_BUG", CS%aux_restart_bug, &
+                 "If true, recover a bug that omits transports from split-RK2 restart state "//&
+                 "with stored Coriolis accelerations and leaves restored transport halos "//&
+                 "unrefreshed when BT_USE_LAYER_FLUXES is enabled.", default=enable_bugs, &
+                 do_not_log=.not.(CS%remap_aux .or. CS%BT_use_layer_fluxes))
   call get_param(param_file, mdl, "VISC_REM_BUG", visc_rem_bug, &
                  "If true, visc_rem_[uv] in split mode is incorrectly calculated or accounted "//&
                  "for in two places. This parameter controls the defaults of two individual "//&
@@ -1662,6 +1683,17 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
     if (query_initialized(CS%CAu_pred, "CAu", restart_CS) .and. &
         query_initialized(CS%CAv_pred, "CAv", restart_CS)) then
       CS%CAu_pred_stored = .true.
+      if (CS%BT_use_layer_fluxes .and. .not.CS%aux_restart_bug) then
+        if (.not.query_initialized(uh, "uh", restart_CS) .or. &
+            .not.query_initialized(vh, "vh", restart_CS)) then
+          ! Estimate transports only for older restart files that did not save them.
+          call pass_vector(CS%u_av, CS%v_av, G%Domain, clock=id_clock_pass_init)
+          do k=1,nz ; do j=jsd,jed ; do i=isd,ied ; h_tmp(i,j,k) = h(i,j,k) ; enddo ; enddo ; enddo
+          call continuity(CS%u_av, CS%v_av, h, h_tmp, uh, vh, dt, G, GV, US, CS%continuity_CSp, CS%OBC, pbv)
+          call set_initialized(uh, "uh", restart_CS)
+          call set_initialized(vh, "vh", restart_CS)
+        endif
+      endif
     else
       call only_read_from_restarts(uh, vh, 'uh', 'vh', G, restart_CS, stagger=CGRID_NE, &
                    filename=dirs%input_filename, directory=dirs%restart_input_dir, &
@@ -1716,6 +1748,9 @@ subroutine initialize_dyn_split_RK2(u, v, h, tv, uh, vh, eta, Time, G, GV, US, p
   call create_group_pass(pass_av_h_uvh, CS%u_av, CS%v_av, G%Domain, halo=2)
   if (CS%CAu_pred_stored) then
     call create_group_pass(pass_av_h_uvh, CS%CAu_pred, CS%CAv_pred, G%Domain, halo=2)
+    ! Preserve restored transports; remapped u_av and v_av cannot reconstruct them exactly.
+    if (CS%BT_use_layer_fluxes .and. .not.CS%aux_restart_bug) &
+      call create_group_pass(pass_av_h_uvh, uh, vh, G%Domain, halo=2)
   else
     call create_group_pass(pass_av_h_uvh, CS%h_av, G%Domain, halo=2)
     call create_group_pass(pass_av_h_uvh, uh, vh, G%Domain, halo=2)
