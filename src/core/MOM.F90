@@ -3237,10 +3237,8 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     if (CS%OBC%use_h_res) &
       call segment_thickness_reservoir_init(GV, US, CS%OBC, param_file)
 
-    ! This needs the number of tracers and to have called any code that sets whether
-    ! reservoirs are used.
-    call open_boundary_register_restarts(HI, GV, US, CS%OBC, CS%tracer_Reg, &
-                          param_file, restart_CSp, use_temperature, G%Domain)
+    ! This must follow all calls that register tracers on the segments.
+    call open_boundary_register_restarts(HI, GV, US, CS%OBC, restart_CSp, G%Domain)
 
     ! This call allocates the arrays on the segments for open boundary data, but it must occur
     ! after any calls to call_tracer_register_obc_segments.
@@ -3458,9 +3456,9 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
     ! OBC_RESERVOIR_INIT_BUG means T/S reservoirs of a new run take interior values.
     ! Not applied when DIABATIC_FIRST=true.
     OBC_tres_init_bug = CS%OBC%reservoir_init_bug .and. (.not. CS%diabatic_first) .and. new_sim
-    !   Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG or a global user config,
-    !   in which case they take interior values instead.  This is likely a bug or at least should be discouraged.
-    OBC_t_init_from_interior = CS%OBC%ts_needed_bug .or. CS%OBC%user_BCs_set_globally
+    !   Segment T/S may lack external data only with OBC_TEMP_SALT_NEEDED_BUG, in which case they take
+    !   interior values instead.  This is likely a bug or at least should be discouraged.
+    OBC_t_init_from_interior = CS%OBC%ts_needed_bug
     if (use_temperature) then
       if (OBC_t_init_from_interior) &
         ! Interior T/S -> segment%tr_Reg%Tr()%t

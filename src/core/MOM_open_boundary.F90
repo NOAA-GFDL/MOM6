@@ -6,7 +6,7 @@
 module MOM_open_boundary
 
 use MOM_array_transform,      only : rotate_array, rotate_array_pair
-use MOM_coms,                 only : sum_across_PEs, any_across_PEs
+use MOM_coms,                 only : sum_across_PEs, max_across_PEs, any_across_PEs
 use MOM_coms,                 only : Set_PElist, Get_PElist, PE_here, num_PEs
 use MOM_cpu_clock,            only : cpu_clock_id, cpu_clock_begin, cpu_clock_end, CLOCK_ROUTINE
 use MOM_debugging,            only : hchksum, uvchksum, chksum
@@ -350,8 +350,9 @@ type, public :: ocean_OBC_type
   logical :: specified_v_BCs_exist_globally = .false. !< True if any meridional velocity points
                                                       !! in the global domain use specified BCs.
   logical :: radiation_BCs_exist_globally = .false.   !< True if radiations BCs are in use anywhere.
-  logical :: user_BCs_set_globally = .false.          !< True if any OBC_USER_CONFIG is set
-                                                      !! for input from user directory.
+  logical :: use_segment_data = .true.                !< If true, use the data in the OBC_SEGMENT_xxx_DATA strings.
+                                                      !! Otherwise they are ignored, and the case selected by
+                                                      !! OBC_USER_CONFIG sets the data.
   logical :: update_OBC = .false.                     !< Is OBC data time-dependent
   logical :: update_OBC_seg_data = .false.            !< Is it the time for OBC segment data update for fields that
                                                       !! require less frequent update
@@ -361,13 +362,10 @@ type, public :: ocean_OBC_type
   logical :: zero_biharmonic = .false.                !< If True, zeros the Laplacian of flow on open boundaries for
                                                       !! use in the biharmonic viscosity term.
   logical :: brushcutter_mode = .false.               !< If True, read data on supergrid.
-  logical, allocatable :: tracer_x_reservoirs_used(:) !< Dimensioned by the number of tracers, set globally,
-                                                      !! true for those with x reservoirs (needed for restarts).
-  logical, allocatable :: tracer_y_reservoirs_used(:) !< Dimensioned by the number of tracers, set globally,
-                                                      !! true for those with y reservoirs (needed for restarts).
   logical :: thickness_x_reservoirs_used = .false.    !< True for thichness reservoirs in x (needed for restarts).
   logical :: thickness_y_reservoirs_used = .false.    !< True for thichness reservoirs in y (needed for restarts).
-  integer                       :: ntr = 0            !< number of tracers
+  integer                       :: ntr = 0            !< The largest number of tracers on any segment, set globally,
+                                                      !! which is the number of tracers in tres_x and tres_y.
   integer :: n_tide_constituents = 0                  !< Number of tidal constituents to add to the boundary.
   logical :: add_tide_constituents = .false.          !< If true, add tidal constituents to the boundary elevation
                                                       !! and velocity. Will be set to true if n_tide_constituents > 0.
@@ -574,7 +572,8 @@ subroutine open_boundary_config(G, US, param_file, OBC)
   call check_case_switch(param_file, "USE_KELVIN_WAVE_OBC", "kelvin", config)
   call check_case_switch(param_file, "USE_SHELFWAVE_OBC", "shelfwave", config)
   call check_case_switch(param_file, "USE_DYED_CHANNEL_OBC", "dyed_channel", config)
-  if (config /= "none" .and. config /= "dyed_obcs") OBC%user_BCs_set_globally = .true.
+  ! All other cases set their own boundary data.
+  OBC%use_segment_data = (config == "none") .or. (config == "dyed_obcs")
 
   ! Configuration for OBC relative vorticity.
   !   Old setup method
@@ -721,7 +720,7 @@ subroutine open_boundary_config(G, US, param_file, OBC)
        "Number of tidal constituents being added to the open boundary.", &
        default=0)
   OBC%add_tide_constituents = (OBC%n_tide_constituents > 0)
-  if (OBC%add_tide_constituents .and. OBC%user_BCs_set_globally) &
+  if (OBC%add_tide_constituents .and. (.not. OBC%use_segment_data)) &
     call MOM_error(WARNING, "open_boundary_config: The tides requested by OBC_TIDE_N_CONSTITUENTS "//&
                    "are ignored, because OBC_USER_CONFIG selects a case that sets its own flow.")
 
@@ -777,7 +776,7 @@ subroutine open_boundary_config(G, US, param_file, OBC)
                  "If true, recover a bug that the cases selected by OBC_USER_CONFIG with "//&
                  "time-varying data (dyed_channel, Kelvin, shelfwave and tidal_bay) do not set "//&
                  "their data at startup, so that they are zero until they are first updated "//&
-                 "during the run.", default=enable_bugs, do_not_log=.not.OBC%user_BCs_set_globally)
+                 "during the run.", default=enable_bugs, do_not_log=OBC%use_segment_data)
   call get_param(param_file, mdl, "OBC_TEMP_SALT_NEEDED_BUG", OBC%ts_needed_bug, &
                  "If true, recover a bug that OBC temperature and salinity can be ignored "//&
                  "even if they are registered tracers in the rest of the model.", default=enable_bugs)
@@ -1312,13 +1311,20 @@ subroutine initialize_segment_data(GV, US, OBC, PF, turns, use_temperature)
   integer :: idx
   character(len=256) :: routine_name ! Name of this subroutine
 
-  if (OBC%user_BCs_set_globally) return
-
   routine_name = trim(mdl) // ', initialize_segment_data'
 
-  OBC%update_OBC = .true. ! Data is time-dependent if not using user BC.
-
   check_ts_needed = use_temperature .and. (.not. OBC%ts_needed_bug)
+
+  if (.not. OBC%use_segment_data) then
+    if (check_ts_needed) &
+      call MOM_error(FATAL, trim(routine_name) // ", The case selected by OBC_USER_CONFIG does "//&
+                     "not support temperature and salinity at the open boundaries. Use "//&
+                     "ENABLE_THERMODYNAMICS = False, or set OBC_TEMP_SALT_NEEDED_BUG = True to "//&
+                     "use the interior T/S at initialization, which is not reproducible across restarts.")
+    return
+  endif
+
+  OBC%update_OBC = .true. ! Segment data are assumed to be time-dependent.
 
   call get_param(PF, mdl, "INPUTDIR", inputdir, default=".")
   inputdir = slasher(inputdir)
@@ -2265,92 +2271,6 @@ subroutine parse_segment_data_str(segment_str, idx, var, value, filename, fieldn
 987 call MOM_error(FATAL, 'Error while parsing segment data specification! '//trim(segment_str))
 end subroutine parse_segment_data_str
 
-!> Parse all the OBC_SEGMENT_%%%_DATA strings again
-!! to see which need tracer reservoirs (all pes need to know).
-subroutine parse_for_tracer_reservoirs(OBC, PF, use_temperature)
-  type(ocean_OBC_type), target, intent(inout) :: OBC !< Open boundary control structure
-  type(param_file_type),  intent(in) :: PF  !< Parameter file handle
-  logical,                intent(in) :: use_temperature !< If true, T and S are used
-
-  ! Local variables
-  integer :: n      ! The segment number used to read in input data
-  integer :: n_seg  ! The internal segment number
-  integer :: m, num_fields  ! Used to loop over the fields on a segment
-  integer :: na
-  character(len=1024) :: segstr
-  character(len=256) :: filename
-  character(len=20)  :: segname, suffix
-  character(len=32)  :: fieldname
-  real               :: value  ! A value that is parsed from the segment data string [various units]
-  character(len=32), dimension(NUM_PHYS_FIELDS) :: fields  ! segment field names
-  type(OBC_segment_type), pointer :: segment => NULL() ! pointer to segment type list
-
-  do n=1,OBC%number_of_segments
-    n_seg = n ; if (OBC%reverse_segment_order) n_seg = OBC%number_of_segments + 1 - n
-    segment => OBC%segment(n_seg)
-    write(segname, "('OBC_SEGMENT_',i3.3,'_DATA')") n
-    write(suffix, "('_segment_',i3.3)") n
-    ! Clear out any old values
-    segstr = ''
-    call get_param(PF, mdl, segname, segstr)
-    if (segstr == '') cycle
-
-    call parse_segment_manifest_str(trim(segstr), num_fields, fields)
-    if (num_fields == 0) cycle
-
-    ! At this point, just search for TEMP and SALT as tracers 1 and 2.
-    do m=1,num_fields
-      call parse_segment_data_str(trim(segstr), m, trim(fields(m)), value, filename, fieldname)
-      if (trim(filename) /= 'none') then
-        if (fields(m) == 'TEMP') then
-          if (segment%is_E_or_W_2) then
-            OBC%tracer_x_reservoirs_used(1) = .true.
-          else
-            OBC%tracer_y_reservoirs_used(1) = .true.
-          endif
-        endif
-        if (fields(m) == 'SALT') then
-          if (segment%is_E_or_W_2) then
-            OBC%tracer_x_reservoirs_used(2) = .true.
-          else
-            OBC%tracer_y_reservoirs_used(2) = .true.
-          endif
-        endif
-      endif
-    enddo
-    ! Alternately, set first two to true if use_temperature is true
-    if (use_temperature) then
-      if (segment%is_E_or_W_2) then
-        OBC%tracer_x_reservoirs_used(1) = .true.
-        OBC%tracer_x_reservoirs_used(2) = .true.
-      else
-        OBC%tracer_y_reservoirs_used(1) = .true.
-        OBC%tracer_y_reservoirs_used(2) = .true.
-      endif
-    endif
-    !Add reservoirs for external/obgc tracers
-    !There is a diconnect in the above logic between tracer index and reservoir index.
-    !It arbitarily assigns reservoir indexes 1&2 to tracers T&S,
-    !So we need to start from reservoir index for non-native tracers from 3, hence na=2 below.
-    !num_fields is the number of vars in segstr (6 of them now,   U,V,SSH,TEMP,SALT,dye)
-    !but OBC%tracer_x_reservoirs_used is allocated to size Reg%ntr, which is the total number of tracers
-    na = 2 ! Number of native MOM6 tracers (T&S) with reservoirs
-    do m=1,OBC%num_obgc_tracers
-       !This logic assumes all external tarcers need a reservoir
-       !The segments for tracers are not initialized yet (that happens later in initialize_segment_data())
-       !so we cannot query to determine if this tracer needs a reservoir.
-      if (segment%is_E_or_W_2) then
-        OBC%tracer_x_reservoirs_used(m+na) = .true.
-      else
-        OBC%tracer_y_reservoirs_used(m+na) = .true.
-      endif
-    enddo
-  enddo
-
-  return
-
-end subroutine parse_for_tracer_reservoirs
-
 !> Do any necessary halo updates on OBC-related fields.
 subroutine open_boundary_halo_update(G, OBC)
   type(ocean_grid_type), intent(in) :: G   !< Ocean grid structure
@@ -2632,35 +2552,32 @@ subroutine store_OBC_tracer_reservoirs(OBC)
   type(OBC_segment_type), pointer :: segment => NULL()
   real :: I_scale         ! The inverse of the scaling factor for the tracers.
                           ! For salinity the units would be [ppt S-1 ~> 1]
-  logical :: set_tres_x, set_tres_y
-  integer :: i, j, k, m, n, nz
+  integer :: i, j, k, m, n, is, ie, js, je, nz
+
+  if (.not. (allocated(OBC%tres_x) .or. allocated(OBC%tres_y))) return
 
   nz = OBC%ke
-
-  do m=1,OBC%ntr
-
-    set_tres_x = allocated(OBC%tres_x) .and. OBC%tracer_x_reservoirs_used(m)
-    set_tres_y = allocated(OBC%tres_y) .and. OBC%tracer_y_reservoirs_used(m)
-
-    do n=1,OBC%number_of_segments
-      segment => OBC%segment(n)
-      if (associated(segment%tr_Reg)) then ; if (allocated(segment%tr_Reg%Tr(m)%tres)) then
+  do n=1, OBC%number_of_segments
+    segment => OBC%segment(n)
+    if (.not. (segment%on_pe .and. associated(segment%tr_Reg))) cycle
+    if (segment%is_E_or_W .and. allocated(OBC%tres_x)) then ! EW segment
+      I = segment%HI%IsdB ; js = segment%HI%jsd ; je = segment%HI%jed
+      do m=1,segment%tr_Reg%ntseg
         I_scale = 1.0 ; if (segment%tr_Reg%Tr(m)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(m)%scale
-
-        if (segment%is_E_or_W .and. set_tres_x) then
-          I = segment%HI%IsdB
-          do k=1,nz ; do j=segment%HI%jsd,segment%HI%jed
-            OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,j,k)
-          enddo ; enddo
-        elseif (segment%is_N_or_S .and. set_tres_y) then
-          J = segment%HI%JsdB
-          do k=1,nz ; do i=segment%HI%isd,segment%HI%ied
-            OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
-          enddo ; enddo
-        endif
-      endif ; endif
-    enddo
-  enddo
+        do k=1,nz ; do j=js,je
+          OBC%tres_x(I,j,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(I,j,k)
+        enddo ; enddo
+      enddo ! m-loop for tracers
+    elseif (segment%is_N_or_S .and. allocated(OBC%tres_y)) then ! NS segment
+      J = segment%HI%JsdB ; is = segment%HI%isd ; ie = segment%HI%ied
+      do m=1,segment%tr_Reg%ntseg
+        I_scale = 1.0 ; if (segment%tr_Reg%Tr(m)%scale /= 0.0) I_scale = 1.0 / segment%tr_Reg%Tr(m)%scale
+        do k=1,nz ; do i=is,ie
+          OBC%tres_y(i,J,k,m) = I_scale * segment%tr_Reg%Tr(m)%tres(i,J,k)
+        enddo ; enddo
+      enddo ! m-loop for tracers
+    endif
+  enddo ! end segment loop
 
 end subroutine store_OBC_tracer_reservoirs
 
@@ -2763,6 +2680,7 @@ subroutine load_OBC_radiation_coefs(OBC)
 end subroutine load_OBC_radiation_coefs
 
 !> Load the tracer reservoirs read from a restart file from OBC%tres_x/y to the segments.
+!! All other reservoirs keep their initialized values.
 subroutine load_OBC_tracer_reservoirs(OBC, G, restart_CS)
   type(ocean_OBC_type), pointer    :: OBC        !< Open boundary control structure
   type(ocean_grid_type), intent(in) :: G         !< Ocean grid structure
@@ -2770,26 +2688,18 @@ subroutine load_OBC_tracer_reservoirs(OBC, G, restart_CS)
 
   ! Local variables
   type(OBC_segment_type), pointer :: segment => NULL()
-  logical, allocatable :: read_x(:), read_y(:) ! True if tres_x/y of a tracer is read from a restart file
-  logical :: do_copy, do_zero
-  character(len=12) :: x_var_name, y_var_name
+  character(len=7) :: x_prefix, y_prefix ! The names of tres_x/y in a restart file without the tracer number
+  character(len=10) :: var_name          ! The name of a reservoir in a restart file
   integer :: n, m, i, j, k, is, ie, js, je, nz
 
   if (.not. associated(OBC)) return
   if (.not. (allocated(OBC%tres_x) .or. allocated(OBC%tres_y))) return
 
-  allocate(read_x(OBC%ntr), read_y(OBC%ntr), source=.false.)
-  do m=1,OBC%ntr
-    if (modulo(G%HI%turns, 2) == 0) then
-      write(x_var_name,'("tres_x_",I3.3)') m
-      write(y_var_name,'("tres_y_",I3.3)') m
-    else
-      write(x_var_name,'("tres_y_",I3.3)') m
-      write(y_var_name,'("tres_x_",I3.3)') m
-    endif
-    if (OBC%tracer_x_reservoirs_used(m)) read_x(m) = query_initialized(x_var_name, restart_CS)
-    if (OBC%tracer_y_reservoirs_used(m)) read_y(m) = query_initialized(y_var_name, restart_CS)
-  enddo
+  if (modulo(G%HI%turns, 2) == 0) then
+    x_prefix = "tres_x_" ; y_prefix = "tres_y_"
+  else
+    x_prefix = "tres_y_" ; y_prefix = "tres_x_"
+  endif
 
   nz = OBC%ke
   do n=1, OBC%number_of_segments
@@ -2797,44 +2707,25 @@ subroutine load_OBC_tracer_reservoirs(OBC, G, restart_CS)
     if (.not. (segment%on_pe .and. associated(segment%tr_Reg))) cycle
     if (segment%is_E_or_W .and. allocated(OBC%tres_x)) then ! EW segment
       I = segment%HI%IsdB ; js = segment%HI%jsd ; je = segment%HI%jed
-      do m=1, segment%tr_Reg%ntseg
-        do_copy = .false. ; do_zero = .true.
-        if (m <= OBC%ntr) then
-          do_copy = read_x(m) ; do_zero = .not. OBC%tracer_x_reservoirs_used(m)
-        endif
-        if (do_copy) then
-          do k=1,nz ; do j=js,je
-            segment%tr_Reg%Tr(m)%tres(I,j,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_x(I,j,k,m)
-          enddo ; enddo
-        elseif (do_zero) then
-          !### Reservoirs without restart fields are zeroed, which retains old answers.
-          do k=1,nz ; do j=js,je
-            segment%tr_Reg%Tr(m)%tres(I,j,k) = 0.0
-          enddo ; enddo
-        endif ! Otherwise %tres keeps its initialized values.
-      enddo
+      do m=1,segment%tr_Reg%ntseg
+        write(var_name,'(A,I3.3)') x_prefix, m
+        if (.not. query_initialized(var_name, restart_CS)) cycle
+        do k=1,nz ; do j=js,je
+          segment%tr_Reg%Tr(m)%tres(I,j,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_x(I,j,k,m)
+        enddo ; enddo
+      enddo ! m-loop for tracers
     elseif (segment%is_N_or_S .and. allocated(OBC%tres_y)) then ! NS segment
       J = segment%HI%JsdB ; is = segment%HI%isd ; ie = segment%HI%ied
-      do m=1, segment%tr_Reg%ntseg
-        do_copy = .false. ; do_zero = .true.
-        if (m <= OBC%ntr) then
-          do_copy = read_y(m) ; do_zero = .not. OBC%tracer_y_reservoirs_used(m)
-        endif
-        if (do_copy) then
-          do k=1,nz ; do i=is,ie
-            segment%tr_Reg%Tr(m)%tres(i,J,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_y(i,J,k,m)
-          enddo ; enddo
-        elseif (do_zero) then
-          !### Reservoirs without restart fields are zeroed, which retains old answers.
-          do k=1,nz ; do i=is,ie
-            segment%tr_Reg%Tr(m)%tres(i,J,k) = 0.0
-          enddo ; enddo
-        endif ! Otherwise %tres keeps its initialized values.
-      enddo
+      do m=1,segment%tr_Reg%ntseg
+        write(var_name,'(A,I3.3)') y_prefix, m
+        if (.not. query_initialized(var_name, restart_CS)) cycle
+        do k=1,nz ; do i=is,ie
+          segment%tr_Reg%Tr(m)%tres(i,J,k) = segment%tr_Reg%Tr(m)%scale * OBC%tres_y(i,J,k,m)
+        enddo ; enddo
+      enddo ! m-loop for tracers
     endif
   enddo ! end segment loop
 
-  deallocate(read_x, read_y)
 end subroutine load_OBC_tracer_reservoirs
 
 !> Load the thickness reservoirs read from a restart file from OBC%h_res_x/y to the segments.
@@ -4719,7 +4610,7 @@ subroutine read_OBC_dynamics_data(G, GV, US, OBC, tv, h, Time)
   type(OBC_segment_type), pointer :: segment => NULL()
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   call update_OBC_segment_dz(G, GV, US, OBC, h, tv)
 
@@ -4757,7 +4648,7 @@ subroutine read_OBC_tracer_data(G, GV, US, OBC, Time, h, tv, include_bgc)
   type(OBC_segment_type), pointer :: segment => NULL()
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   do_bgc = .true. ; if (present(include_bgc)) do_bgc = include_bgc
 
@@ -4840,7 +4731,7 @@ subroutine update_OBC_dynamics_data(G, GV, US, OBC, h, Time)
   real :: tidal_amp, tidal_phase ! Tidal amplitude [Z ~> m] and phase [rad]
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   nz = GV%ke
 
@@ -5002,7 +4893,7 @@ subroutine update_OBC_tracer_data(OBC, include_bgc)
   integer :: is_seg, ie_seg, js_seg, je_seg ! Orientation-agnostic loop ranges
 
   if (.not. associated(OBC)) return
-  if (OBC%user_BCs_set_globally) return
+  if (.not. OBC%use_segment_data) return
 
   do_bgc = .true. ; if (present(include_bgc)) do_bgc = include_bgc
 
@@ -5853,25 +5744,25 @@ subroutine flood_fill2(G, color, cin, cout, cland)
 end subroutine flood_fill2
 
 !> Register OBC segment data for restarts
-subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, restart_CS, &
-                                           use_temperature, Domain)
+subroutine open_boundary_register_restarts(HI, GV, US, OBC, restart_CS, Domain)
   type(hor_index_type),    intent(in) :: HI !< Horizontal indices
   type(verticalGrid_type), pointer    :: GV !< Container for vertical grid information
   type(unit_scale_type),   intent(in) :: US  !< A dimensional unit scaling type
   type(ocean_OBC_type),    pointer    :: OBC !< OBC data structure, data intent(inout)
-  type(tracer_registry_type), pointer :: Reg !< pointer to tracer registry
-  type(param_file_type),   intent(in) :: param_file !< Parameter file handle
   type(MOM_restart_CS),    intent(inout) :: restart_CS !< MOM restart control structure
-  logical,                 intent(in) :: use_temperature !< If true, T and S are used
   type(MOM_domain_type),   intent(inout) :: Domain !< The domain used for OBC halo updates
   ! Local variables
   type(vardesc) :: vd(2)
-  integer       :: m
-  character(len=100) :: mesg, var_name
+  integer :: m, n, nz
+  integer :: isd, ied, jsd, jed, IsdB, IedB, JsdB, JedB
+  character(len=100) :: var_name
 
   if (.not. associated(OBC)) &
     call MOM_error(FATAL, "open_boundary_register_restarts: Called with "//&
                       "uninitialized OBC control structure")
+
+  isd = HI%isd ; ied = HI%ied ; jsd = HI%jsd ; jed = HI%jed ; nz = GV%ke
+  IsdB = HI%IsdB ; IedB = HI%IedB ; JsdB = HI%JsdB ; JedB = HI%JedB
 
   id_clock_pass = cpu_clock_id('(Ocean OBC halo updates)', grain=CLOCK_ROUTINE)
 
@@ -5880,8 +5771,8 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   ! to be able to add 2D ( x,z or y,z ) data to restarts to avoid using
   ! so much memory and disk space.
   if (OBC%radiation_BCs_exist_globally) then
-    allocate(OBC%rx_normal(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%ry_normal(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
+    allocate(OBC%rx_normal(IsdB:IedB,jsd:jed,nz), source=0.0)
+    allocate(OBC%ry_normal(isd:ied,JsdB:JedB,nz), source=0.0)
 
     vd(1) = var_desc("rx_normal", "gridpoint timestep-1", "Normal Phase Speed for EW radiation OBCs", 'u', 'L')
     vd(2) = var_desc("ry_normal", "gridpoint timestep-1", "Normal Phase Speed for NS radiation OBCs", 'v', 'L')
@@ -5896,12 +5787,12 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   endif
 
   if (OBC%oblique_BCs_exist_globally) then
-    allocate(OBC%rx_oblique_u(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%ry_oblique_u(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%cff_normal_u(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
-    allocate(OBC%rx_oblique_v(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
-    allocate(OBC%ry_oblique_v(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
-    allocate(OBC%cff_normal_v(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
+    allocate(OBC%rx_oblique_u(IsdB:IedB,jsd:jed,nz), source=0.0)
+    allocate(OBC%ry_oblique_u(IsdB:IedB,jsd:jed,nz), source=0.0)
+    allocate(OBC%cff_normal_u(IsdB:IedB,jsd:jed,nz), source=0.0)
+    allocate(OBC%rx_oblique_v(isd:ied,JsdB:JedB,nz), source=0.0)
+    allocate(OBC%ry_oblique_v(isd:ied,JsdB:JedB,nz), source=0.0)
+    allocate(OBC%cff_normal_v(isd:ied,JsdB:JedB,nz), source=0.0)
 
     vd(1) = var_desc("rx_oblique_u", "m2 s-2", "X-Direction Radiation Speed Squared for EW oblique OBCs", 'u', 'L')
     vd(2) = var_desc("ry_oblique_v", "m2 s-2", "Y-Direction Radiation Speed Squared for NS oblique OBCs", 'v', 'L')
@@ -5925,7 +5816,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
   endif
 
   if (OBC%thickness_x_reservoirs_used) then
-    allocate(OBC%h_res_x(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke), source=0.0)
+    allocate(OBC%h_res_x(IsdB:IedB,jsd:jed,nz), source=0.0)
     if (modulo(HI%turns, 2) /= 0) then
       write(var_name,'("h_res_y")')
       call register_restart_field(OBC%h_res_x(:,:,:), var_name, .false., restart_CS, &
@@ -5937,7 +5828,7 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
     endif
   endif
   if (OBC%thickness_y_reservoirs_used) then
-    allocate(OBC%h_res_y(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke), source=0.0)
+    allocate(OBC%h_res_y(isd:ied,JsdB:JedB,nz), source=0.0)
     if (modulo(HI%turns, 2) /= 0) then
       write(var_name,'("h_res_x")')
       call register_restart_field(OBC%h_res_y(:,:,:), var_name, .false., restart_CS, &
@@ -5949,51 +5840,44 @@ subroutine open_boundary_register_restarts(HI, GV, US, OBC, Reg, param_file, res
     endif
   endif
 
-  if (Reg%ntr == 0) return
-  if (.not. allocated(OBC%tracer_x_reservoirs_used)) then
-    OBC%ntr = Reg%ntr
-    allocate(OBC%tracer_x_reservoirs_used(Reg%ntr), source=.false.)
-    allocate(OBC%tracer_y_reservoirs_used(Reg%ntr), source=.false.)
-    call parse_for_tracer_reservoirs(OBC, param_file, use_temperature)
-  else
-    ! This would be coming from user code such as DOME.
-    if (OBC%ntr /= Reg%ntr) then
-!        call MOM_error(FATAL, "open_boundary_register_restarts: Inconsistent value for ntr")
-      write(mesg,'("Inconsistent values for ntr ", I0," and ",I0,".")') OBC%ntr, Reg%ntr
-      call MOM_error(WARNING, 'open_boundary_register_restarts: '//mesg)
-    endif
-  endif
+  ! All segment tracers have been registered by now, but only on the PEs with the segment.
+  ! No more can be added, because their number sets the restart fields.
+  OBC%ntr = 0
+  do n=1,OBC%number_of_segments ; if (associated(OBC%segment(n)%tr_Reg)) then
+    OBC%ntr = max(OBC%ntr, OBC%segment(n)%tr_Reg%ntseg)
+    OBC%segment(n)%tr_Reg%locked = .true.
+  endif ; enddo
+  call max_across_PEs(OBC%ntr)
+  if (OBC%ntr == 0) return
 
   ! Still painfully inefficient, now in four dimensions.
-  if (any(OBC%tracer_x_reservoirs_used)) then
-    allocate(OBC%tres_x(HI%IsdB:HI%IedB,HI%jsd:HI%jed,GV%ke,OBC%ntr), source=0.0)
+  ! There is at least one E/W segment in the global domain.
+  if (any(OBC%segment(:)%is_E_or_W_2)) then
+    allocate(OBC%tres_x(IsdB:IedB,jsd:jed,nz,OBC%ntr), source=0.0)
     do m=1,OBC%ntr
-      if (OBC%tracer_x_reservoirs_used(m)) then
-        if (modulo(HI%turns, 2) /= 0) then
-          write(var_name,'("tres_y_",I3.3)') m
-          call register_restart_field(OBC%tres_x(:,:,:,m), var_name, .false., restart_CS, &
-                   longname="Tracer concentration for NS OBCs", units="Conc", hor_grid='v')
-        else
-          write(var_name,'("tres_x_",I3.3)') m
-          call register_restart_field(OBC%tres_x(:,:,:,m), var_name, .false., restart_CS, &
-                   longname="Tracer concentration for EW OBCs", units="Conc", hor_grid='u')
-        endif
+      if (modulo(HI%turns, 2) /= 0) then
+        write(var_name,'("tres_y_",I3.3)') m
+        call register_restart_field(OBC%tres_x(:,:,:,m), var_name, .false., restart_CS, &
+                 longname="Tracer concentration for NS OBCs", units="Conc", hor_grid='v')
+      else
+        write(var_name,'("tres_x_",I3.3)') m
+        call register_restart_field(OBC%tres_x(:,:,:,m), var_name, .false., restart_CS, &
+                 longname="Tracer concentration for EW OBCs", units="Conc", hor_grid='u')
       endif
     enddo
   endif
-  if (any(OBC%tracer_y_reservoirs_used)) then
-    allocate(OBC%tres_y(HI%isd:HI%ied,HI%JsdB:HI%JedB,GV%ke,OBC%ntr), source=0.0)
+  ! There is at least one N/S segment in the global domain.
+  if (.not. all(OBC%segment(:)%is_E_or_W_2)) then
+    allocate(OBC%tres_y(isd:ied,JsdB:JedB,nz,OBC%ntr), source=0.0)
     do m=1,OBC%ntr
-      if (OBC%tracer_y_reservoirs_used(m)) then
-        if (modulo(HI%turns, 2) /= 0) then
-          write(var_name,'("tres_x_",I3.3)') m
-          call register_restart_field(OBC%tres_y(:,:,:,m), var_name, .false., restart_CS, &
-                   longname="Tracer concentration for EW OBCs", units="Conc", hor_grid='u')
-        else
-          write(var_name,'("tres_y_",I3.3)') m
-          call register_restart_field(OBC%tres_y(:,:,:,m), var_name, .false., restart_CS, &
-                   longname="Tracer concentration for NS OBCs", units="Conc", hor_grid='v')
-        endif
+      if (modulo(HI%turns, 2) /= 0) then
+        write(var_name,'("tres_x_",I3.3)') m
+        call register_restart_field(OBC%tres_y(:,:,:,m), var_name, .false., restart_CS, &
+                 longname="Tracer concentration for EW OBCs", units="Conc", hor_grid='u')
+      else
+        write(var_name,'("tres_y_",I3.3)') m
+        call register_restart_field(OBC%tres_y(:,:,:,m), var_name, .false., restart_CS, &
+                 longname="Tracer concentration for NS OBCs", units="Conc", hor_grid='v')
       endif
     enddo
   endif
@@ -6260,12 +6144,11 @@ subroutine remap_OBC_fields(G, GV, h_old, h_new, OBC, PCM_cell)
   real :: h1(GV%ke)     ! A column of source grid layer thicknesses [H ~> m or kg m-2]
   real :: h2(GV%ke)     ! A column of target grid layer thicknesses [H ~> m or kg m-2]
   logical :: PCM(GV%ke) ! If true, do PCM remapping from a cell.
-  integer :: i, j, k, m, n, ntr, nz
+  integer :: i, j, k, m, n, nz
 
   if (.not.associated(OBC)) return
 
   nz = GV%ke
-  ntr = OBC%ntr
 
   if (.not.present(PCM_cell)) PCM(:) = .false.
 
@@ -6631,14 +6514,14 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   type(dyn_horgrid_type),        intent(in)    :: G     !< Rotated grid
   integer,                       intent(in)    :: turns !< Number of quarter turns
 
-  integer :: c, n, l_seg
+  integer :: c, l_seg
 
   if (OBC_in%number_of_segments == 0) return
 
   ! Scalar and logical transfer
   OBC%number_of_segments = OBC_in%number_of_segments
   OBC%ke = OBC_in%ke
-  OBC%user_BCs_set_globally = OBC_in%user_BCs_set_globally
+  OBC%use_segment_data = OBC_in%use_segment_data
 
   ! These are conditionally read and set if number_of_segments > 0
   OBC%vorticity_config = OBC_in%vorticity_config
@@ -6691,22 +6574,6 @@ subroutine rotate_OBC_config(OBC_in, G_in, OBC, G, turns)
   OBC%any_needs_IO_for_data = OBC_in%any_needs_IO_for_data
 
   OBC%update_OBC_seg_data = OBC_in%update_OBC_seg_data
-  OBC%ntr = OBC_in%ntr
-  if (OBC%ntr > 0) then
-    allocate(OBC%tracer_x_reservoirs_used(OBC%ntr), source=.false.)
-    allocate(OBC%tracer_y_reservoirs_used(OBC%ntr), source=.false.)
-    if (modulo(turns, 2) == 0) then
-      do n=1,OBC%ntr
-        OBC%tracer_x_reservoirs_used(n) = OBC_in%tracer_x_reservoirs_used(n)
-        OBC%tracer_y_reservoirs_used(n) = OBC_in%tracer_y_reservoirs_used(n)
-      enddo
-    else  ! Swap information for u- and v- OBCs
-      do n=1,OBC%ntr
-        OBC%tracer_x_reservoirs_used(n) = OBC_in%tracer_y_reservoirs_used(n)
-        OBC%tracer_y_reservoirs_used(n) = OBC_in%tracer_x_reservoirs_used(n)
-      enddo
-    endif
-  endif
 
   OBC%gamma_uv = OBC_in%gamma_uv
   OBC%rx_max = OBC_in%rx_max
@@ -7030,7 +6897,7 @@ subroutine write_OBC_info(OBC, G, GV, US)
 
   if (OBC%oblique_BCs_exist_globally) call MOM_mesg("oblique_BCs_exist_globally", verb=1)
   if (OBC%radiation_BCs_exist_globally) call MOM_mesg("radiation_BCs_exist_globally", verb=1)
-  if (OBC%user_BCs_set_globally) call MOM_mesg("user_BCs_set_globally", verb=1)
+  if (OBC%use_segment_data) call MOM_mesg("use_segment_data", verb=1)
   if (OBC%update_OBC) call MOM_mesg("update_OBC", verb=1)
   if (OBC%update_OBC_seg_data) call MOM_mesg("update_OBC_seg_data", verb=1)
   if (OBC%any_needs_IO_for_data) call MOM_mesg("any_needs_IO_for_data", verb=1)

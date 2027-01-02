@@ -187,7 +187,7 @@ subroutine update_OBC_data(OBC, G, GV, US, tv, h, CS, Time)
 
   call OBC_case_set_data(OBC, CS, tv, G, GV, US, h, Time)
 
-  if (.not. OBC%user_BCs_set_globally) then
+  if (OBC%use_segment_data) then
     ! Update dynamics
     if (OBC%any_needs_IO_for_data) &
       call read_OBC_dynamics_data(G, GV, US, OBC, tv, h, Time)
