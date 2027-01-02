@@ -648,7 +648,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     uh_b          ! A block-sized copy of uh [H L2 T-1 ~> m3 s-1 or kg s-1].
   real, dimension(nIIB,njj) :: &
     uhbt_b        ! A block-sized copy of uhbt [H L2 T-1 ~> m3 s-1 or kg s-1].
-  real, dimension(nIIB,njj) :: FAuI  ! A list of sums of zonal face areas [H L ~> m2 or kg m-1].
   real :: FA_u    ! A sum of zonal face areas [H L ~> m2 or kg m-1].
   real :: I_vrm   ! 1.0 / visc_rem_max [nondim]
   real :: CFL_dt  ! The maximum CFL ratio of the adjusted velocities divided by
@@ -660,8 +659,7 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
   integer :: i, j, k, ish, ieh, jsh, jeh, n, nz, II, jj
   integer :: l_seg ! The OBC segment number
   logical :: use_visc_rem, set_BT_cont
-  logical :: local_specified_BC, local_Flather_OBC, local_open_BC, any_simple_OBC  ! OBC-related logicals
-  logical :: simple_OBC_pt(nIIB,njj)  ! Indicates points in a row with specified transport OBCs
+  logical :: local_specified_BC, local_open_BC  ! OBC-related logicals
   integer :: jsb, jeb !< The j-index bounds of the current block.
   integer :: IsbB, IebB !< The I-index bounds of the current block.
   integer :: jje, IIe !< The block-local j- and I-index end bounds.
@@ -673,10 +671,9 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
 
   set_BT_cont = .false. ; if (present(BT_cont)) set_BT_cont = (associated(BT_cont))
 
-  local_specified_BC = .false. ; local_Flather_OBC = .false. ; local_open_BC = .false.
+  local_specified_BC = .false. ; local_open_BC = .false.
   if (associated(OBC)) then ; if (OBC%OBC_pe) then
     local_specified_BC = OBC%specified_u_BCs_exist_globally
-    local_Flather_OBC = OBC%Flather_u_BCs_exist_globally
     local_open_BC = OBC%open_u_BCs_exist_globally
   endif ; endif
 
@@ -712,6 +709,15 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
     do jj=1,jje ; do II=1,IIe
       do_ij(II,jj) = .true.
     enddo ; enddo
+    if (local_specified_BC) then
+      ! Avoid reconciling barotropic/baroclinic transports if transport is specified
+      do jj=1,jje ; do II=1,IIe
+        I = IsbB + II - 1
+        j = jsb + jj - 1
+        l_seg = abs(OBC%segnum_u(I,j))
+        if (l_seg /= OBC_NONE) do_ij(II,jj) = .not.OBC%segment(l_seg)%specified
+      enddo ; enddo
+    endif
 
     ! Set uh and duhdu.
     do k=1,nz
@@ -739,19 +745,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
               por_face_areaU(I,j,k), G%dy_Cu(I,j), OBC, OBC%segnum_u(I,j), &
               CS%h_marg_min)
       enddo ; enddo
-
-      if (local_specified_BC) then
-        do jj=1,jje ; do II=1,IIe
-          I = IsbB + II - 1
-          j = jsb + jj - 1
-
-          if (OBC%segnum_u(I,j) /= 0) then
-            l_seg = abs(OBC%segnum_u(I,j))
-            if (OBC%segment(l_seg)%specified) &
-              uh_b(II,jj,k) = OBC%segment(l_seg)%normal_trans(I,j,k)
-          endif
-        enddo ; enddo
-      endif
     enddo
 
     if (present(uhbt) .or. set_BT_cont) then
@@ -873,28 +866,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
         du_min_CFL(II,jj) = min(du_min_CFL(II,jj), 0.0)
       enddo ; enddo
 
-      any_simple_OBC = .false.
-      if (present(uhbt) .or. set_BT_cont) then
-        if (local_specified_BC .or. local_Flather_OBC) then
-          do jj=1,jje ; do II=1,IIe
-            I = IsbB + II - 1
-            j = jsb + jj - 1
-
-            l_seg = abs(OBC%segnum_u(I,j))
-
-            ! Avoid reconciling barotropic/baroclinic transports if transport is specified
-            simple_OBC_pt(II,jj) = .false.
-            if (l_seg /= OBC_NONE) simple_OBC_pt(II,jj) = OBC%segment(l_seg)%specified
-            do_ij(II,jj) = .not.simple_OBC_pt(II,jj)
-            any_simple_OBC = any_simple_OBC .or. simple_OBC_pt(II,jj)
-          enddo ; enddo
-        else
-          do jj=1,jje ; do II=1,IIe
-            do_ij(II,jj) = .true.
-          enddo ; enddo
-        endif
-      endif
-
       if (present(uhbt)) then
         do jj=1,jje ; do II=1,IIe
           I = IsbB + II - 1
@@ -914,16 +885,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
             j = jsb + jj - 1
             u_cor(I,j,k) = u(I,j,k) + du(II,jj) * visc_rem(II,jj,k)
           enddo ; enddo ; enddo
-
-          if (any_simple_OBC) then
-            do k=1,nz ; do jj=1,jje ; do II=1,IIe
-              if (simple_OBC_pt(II,jj)) then
-                I = IsbB + II - 1
-                j = jsb + jj - 1
-                u_cor(I,j,k) = OBC%segment(abs(OBC%segnum_u(I,j)))%normal_vel(I,j,k)
-              endif
-            enddo ; enddo ; enddo
-          endif
         endif ! u-corrected
 
         if (present(du_cor)) then
@@ -941,41 +902,6 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
                               du_max_CFL, du_min_CFL, dt, G, GV, US, CS, visc_rem, &
                               visc_rem_max, IsbB, IebB, jsb, jeb, do_ij, &
                               por_face_areaU, nIIB, njj)
-        if (any_simple_OBC) then
-          do jj=1,jje ; do II=1,IIe
-            if (simple_OBC_pt(II,jj)) then
-              I = IsbB + II - 1
-              j = jsb + jj - 1
-              FAuI(II,jj) = GV%H_subroundoff*G%dy_Cu(I,j)
-            endif
-          enddo ; enddo
-
-          ! NOTE: simple_OBC_pt should prevent access to segment OBC_NONE
-          do k=1,nz
-            do jj=1,jje ; do II=1,IIe
-              if (simple_OBC_pt(II,jj)) then
-                I = IsbB + II - 1
-                j = jsb + jj - 1
-
-                l_seg = abs(OBC%segnum_u(I,j))
-                if ((abs(OBC%segment(l_seg)%normal_vel(I,j,k)) > 0.0) .and. &
-                    (OBC%segment(l_seg)%specified)) &
-                  FAuI(II,jj) = FAuI(II,jj) + &
-                    OBC%segment(l_seg)%normal_trans(I,j,k) / OBC%segment(l_seg)%normal_vel(I,j,k)
-              endif
-            enddo ; enddo
-          enddo
-
-          do jj=1,jje ; do II=1,IIe
-            if (simple_OBC_pt(II,jj)) then
-              I = IsbB + II - 1
-              j = jsb + jj - 1
-              BT_cont%FA_u_W0(I,j) = FAuI(II,jj) ; BT_cont%FA_u_E0(I,j) = FAuI(II,jj)
-              BT_cont%FA_u_WW(I,j) = FAuI(II,jj) ; BT_cont%FA_u_EE(I,j) = FAuI(II,jj)
-              BT_cont%uBT_WW(I,j) = 0.0 ; BT_cont%uBT_EE(I,j) = 0.0
-            endif
-          enddo ; enddo
-        endif
       endif ! set_BT_cont
     endif ! present(uhbt) or set_BT_cont
 
@@ -984,6 +910,28 @@ subroutine zonal_mass_flux(u, h_in, h_W, h_E, uh, dt, G, GV, US, CS, OBC, por_fa
       j = jsb + jj - 1
       uh(I,j,k) = uh_b(II,jj,k)
     enddo ; enddo ; enddo
+
+    if (local_specified_BC) then
+      ! Set the transports, corrected velocities and face areas where the transport is specified.
+      do jj=1,jje ; do II=1,IIe ; if (.not.do_ij(II,jj)) then
+        I = IsbB + II - 1
+        j = jsb + jj - 1
+        l_seg = abs(OBC%segnum_u(I,j))
+        do k=1,nz ; uh(I,j,k) = OBC%segment(l_seg)%normal_trans(I,j,k) ; enddo
+        if (present(u_cor)) then
+          do k=1,nz ; u_cor(I,j,k) = OBC%segment(l_seg)%normal_vel(I,j,k) ; enddo
+        endif
+        if (set_BT_cont) then
+          FA_u = GV%H_subroundoff*G%dy_Cu(I,j)
+          do k=1,nz ; if (abs(OBC%segment(l_seg)%normal_vel(I,j,k)) > 0.0) then
+            FA_u = FA_u + OBC%segment(l_seg)%normal_trans(I,j,k) / OBC%segment(l_seg)%normal_vel(I,j,k)
+          endif ; enddo
+          BT_cont%FA_u_W0(I,j) = FA_u ; BT_cont%FA_u_E0(I,j) = FA_u
+          BT_cont%FA_u_WW(I,j) = FA_u ; BT_cont%FA_u_EE(I,j) = FA_u
+          BT_cont%uBT_WW(I,j) = 0.0 ; BT_cont%uBT_EE(I,j) = 0.0
+        endif
+      endif ; enddo ; enddo
+    endif
   enddo ; enddo ! ij block loop
 
   if (local_open_BC .and. set_BT_cont) then
@@ -1833,8 +1781,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     vh_tot_0, &   ! Summed transport with no barotropic correction [H L2 T-1 ~> m3 s-1 or kg s-1].
     visc_rem_max  ! The column maximum of visc_rem [nondim]
   logical, dimension(nii,nJJB) :: do_ij
-  real, dimension(nii,nJJB) :: FAvi  ! A list of sums of meridional face areas
-                                                   ! [H L ~> m2 or kg m-1].
   real :: FA_v    ! A sum of meridional face areas [H L ~> m2 or kg m-1].
   real, dimension(nii,nJJB,SZK_(GV)) :: &
     visc_rem      ! A 2-D copy of visc_rem_v or an array of 1's [nondim]
@@ -1848,9 +1794,7 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
   integer :: i, j, k, ish, ieh, jsh, jeh, n, nz
   integer :: l_seg ! The OBC segment number
   logical :: use_visc_rem, set_BT_cont
-  logical :: local_specified_BC, local_Flather_OBC ! OBC-related logicals
-  logical :: local_open_BC, any_simple_OBC          ! OBC-related logicals
-  logical :: simple_OBC_pt(nii,nJJB) ! Indicates points with specified transport OBCs
+  logical :: local_specified_BC, local_open_BC ! OBC-related logicals
   type(OBC_segment_type), pointer :: segment => NULL()
   integer :: isb, ieb, JsbB, JebB, ii, JJ, iie, JJe
   integer :: nteams
@@ -1861,10 +1805,9 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
 
   set_BT_cont = .false. ; if (present(BT_cont)) set_BT_cont = (associated(BT_cont))
 
-  local_specified_BC = .false. ; local_Flather_OBC = .false. ; local_open_BC = .false.
+  local_specified_BC = .false. ; local_open_BC = .false.
   if (associated(OBC)) then ; if (OBC%OBC_pe) then
     local_specified_BC = OBC%specified_v_BCs_exist_globally
-    local_Flather_OBC = OBC%Flather_v_BCs_exist_globally
     local_open_BC = OBC%open_v_BCs_exist_globally
   endif ; endif
 
@@ -1900,6 +1843,15 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
     do JJ=1,JJe ; do ii=1,iie
       do_ij(ii,JJ) = .true.
     enddo ; enddo
+    if (local_specified_BC) then
+      ! Avoid reconciling barotropic/baroclinic transports if transport is specified
+      do JJ=1,JJe ; do ii=1,iie
+        i = isb + ii - 1
+        J = JsbB + JJ - 1
+        l_seg = abs(OBC%segnum_v(i,J))
+        if (l_seg /= OBC_NONE) do_ij(ii,JJ) = .not.OBC%segment(l_seg)%specified
+      enddo ; enddo
+    endif
 
     ! This sets vh and dvhdv.
     do k=1,nz
@@ -1927,19 +1879,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
               por_face_areaV(i,J,k), G%dx_Cv(i,J), OBC, OBC%segnum_v(i,J), &
               CS%h_marg_min)
       enddo ; enddo
-
-      if (local_specified_BC) then
-        do JJ=1,JJe ; do ii=1,iie
-          i = isb + ii - 1
-          J = JsbB + JJ - 1
-
-          if (OBC%segnum_v(i,J) /= 0) then
-            l_seg = abs(OBC%segnum_v(i,J))
-            if (OBC%segment(l_seg)%specified) &
-              vh_b(ii,JJ,k) = OBC%segment(l_seg)%normal_trans(i,J,k)
-          endif
-        enddo ; enddo
-      endif
     enddo ! k-loop
 
     if (present(vhbt) .or. set_BT_cont) then
@@ -2060,28 +1999,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
         dv_min_CFL(ii,JJ) = min(dv_min_CFL(ii,JJ), 0.0)
       enddo ; enddo
 
-      any_simple_OBC = .false.
-      if (present(vhbt) .or. set_BT_cont) then
-        if (local_specified_BC .or. local_Flather_OBC) then
-          do JJ=1,JJe ; do ii=1,iie
-            i = isb + ii - 1
-            J = JsbB + JJ - 1
-
-            l_seg = abs(OBC%segnum_v(i,J))
-
-            ! Avoid reconciling barotropic/baroclinic transports if transport is specified
-            simple_OBC_pt(ii,JJ) = .false.
-            if (l_seg /= 0) simple_OBC_pt(ii,JJ) = OBC%segment(l_seg)%specified
-            do_ij(ii,JJ) = .not.simple_OBC_pt(ii,JJ)
-            any_simple_OBC = any_simple_OBC .or. simple_OBC_pt(ii,JJ)
-          enddo ; enddo
-        else
-          do JJ=1,JJe ; do ii=1,iie
-            do_ij(ii,JJ) = .true.
-          enddo ; enddo
-        endif
-      endif
-
       if (present(vhbt)) then
         do JJ=1,JJe ; do ii=1,iie
           i = isb + ii - 1
@@ -2100,16 +2017,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
             J = JsbB + JJ - 1
             v_cor(i,J,k) = v(i,J,k) + dv(ii,JJ) * visc_rem(ii,JJ,k)
           enddo ; enddo ; enddo
-
-          if (any_simple_OBC) then
-            do k=1,nz ; do JJ=1,JJe ; do ii=1,iie
-              if (simple_OBC_pt(ii,JJ)) then
-                i = isb + ii - 1
-                J = JsbB + JJ - 1
-                v_cor(i,J,k) = OBC%segment(abs(OBC%segnum_v(i,J)))%normal_vel(i,J,k)
-              endif
-            enddo ; enddo ; enddo
-          endif
         endif
 
         if (present(dv_cor)) then
@@ -2126,41 +2033,6 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
                                dv_max_CFL, dv_min_CFL, dt, G, GV, US, CS, visc_rem, &
                                visc_rem_max, isb, ieb, JsbB, JebB, do_ij, &
                                por_face_areaV, nii, nJJB)
-        if (any_simple_OBC) then
-          do JJ=1,JJe ; do ii=1,iie
-            if (simple_OBC_pt(ii,JJ)) then
-              i = isb + ii - 1
-              J = JsbB + JJ - 1
-              FAvi(ii,JJ) = GV%H_subroundoff*G%dx_Cv(i,J)
-            endif
-          enddo ; enddo
-
-          ! NOTE: simple_OBC_pt should prevent access to segment OBC_NONE
-          do k=1,nz
-            do JJ=1,JJe ; do ii=1,iie
-              if (simple_OBC_pt(ii,JJ)) then
-                i = isb + ii - 1
-                J = JsbB + JJ - 1
-
-                l_seg = abs(OBC%segnum_v(i,J))
-                if ((abs(OBC%segment(l_seg)%normal_vel(i,J,k)) > 0.0) .and. &
-                    (OBC%segment(l_seg)%specified)) &
-                  FAvi(ii,JJ) = FAvi(ii,JJ) + &
-                    OBC%segment(l_seg)%normal_trans(i,J,k) / OBC%segment(l_seg)%normal_vel(i,J,k)
-              endif
-            enddo ; enddo
-          enddo
-
-          do JJ=1,JJe ; do ii=1,iie
-            if (simple_OBC_pt(ii,JJ)) then
-              i = isb + ii - 1
-              J = JsbB + JJ - 1
-              BT_cont%FA_v_S0(i,J) = FAvi(ii,JJ) ; BT_cont%FA_v_N0(i,J) = FAvi(ii,JJ)
-              BT_cont%FA_v_SS(i,J) = FAvi(ii,JJ) ; BT_cont%FA_v_NN(i,J) = FAvi(ii,JJ)
-              BT_cont%vBT_SS(i,J) = 0.0 ; BT_cont%vBT_NN(i,J) = 0.0
-            endif
-          enddo ; enddo
-        endif
       endif ! set_BT_cont
 
     endif ! present(vhbt) or set_BT_cont
@@ -2170,6 +2042,28 @@ subroutine meridional_mass_flux(v, h_in, h_S, h_N, vh, dt, G, GV, US, CS, OBC, p
       J = JsbB + JJ - 1
       vh(i,J,k) = vh_b(ii,JJ,k)
     enddo ; enddo ; enddo
+
+    if (local_specified_BC) then
+      ! Set the transports, corrected velocities and face areas where the transport is specified.
+      do JJ=1,JJe ; do ii=1,iie ; if (.not.do_ij(ii,JJ)) then
+        i = isb + ii - 1
+        J = JsbB + JJ - 1
+        l_seg = abs(OBC%segnum_v(i,J))
+        do k=1,nz ; vh(i,J,k) = OBC%segment(l_seg)%normal_trans(i,J,k) ; enddo
+        if (present(v_cor)) then
+          do k=1,nz ; v_cor(i,J,k) = OBC%segment(l_seg)%normal_vel(i,J,k) ; enddo
+        endif
+        if (set_BT_cont) then
+          FA_v = GV%H_subroundoff*G%dx_Cv(i,J)
+          do k=1,nz ; if (abs(OBC%segment(l_seg)%normal_vel(i,J,k)) > 0.0) then
+            FA_v = FA_v + OBC%segment(l_seg)%normal_trans(i,J,k) / OBC%segment(l_seg)%normal_vel(i,J,k)
+          endif ; enddo
+          BT_cont%FA_v_S0(i,J) = FA_v ; BT_cont%FA_v_N0(i,J) = FA_v
+          BT_cont%FA_v_SS(i,J) = FA_v ; BT_cont%FA_v_NN(i,J) = FA_v
+          BT_cont%vBT_SS(i,J) = 0.0 ; BT_cont%vBT_NN(i,J) = 0.0
+        endif
+      endif ; enddo ; enddo
+    endif
 
   enddo ; enddo ! ij block loops
 
